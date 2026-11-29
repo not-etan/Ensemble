@@ -9034,6 +9034,20 @@ do
   UI:OnListingUpdate("LFG_LIST_ACTIVE_ENTRY_UPDATE"); RunTimers()
   T:Rescan(); RunTimers(); UI:RefreshFinderPanel()
   ok(not FG.armed and not UI.fp:IsShown(), "changed to a raid listing: Auto-fill off, panel hidden")
+  -- The tooltip asks the game itself: right after a listing change, before the tracker's next
+  -- update, the old dungeon listing's applicants are still in the tracker.
+  LISTING, LISTING_INFO = "Voidscar Arena (Mythic Keystone)", nil
+  T:Rescan(); RunTimers()
+  local function TipLines()
+    local lines, add = {}, GameTooltip.AddLine
+    GameTooltip.AddLine = function(_, t) lines[#lines + 1] = t end
+    UI:AddApplicantTooltip({ applicantID = 1 })
+    GameTooltip.AddLine = add
+    return lines
+  end
+  ok(#TipLines() > 0, "dungeon listing: the tooltip gets Ensemble's lines")
+  LISTING, LISTING_INFO = RAID, { categoryID = 3 }
+  ok(#T.applicants == 2 and #TipLines() == 0, "listing just changed to a raid, tracker not yet updated: no tooltip lines")
   PVEFrame:Hide(); RunTimers()
 
   EnsembleDB = nil

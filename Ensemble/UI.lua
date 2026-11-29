@@ -5212,6 +5212,9 @@ UI.Plain = Plain
 
 function UI:AddApplicantTooltip(member)
   if not ns.db or ns.db.settings.finderTooltip == false or not GameTooltip then return end
+  -- A Mythic+ (dungeon) listing only (1.7.1): asked of the game on every hover, not taken from
+  -- the tracker, whose applicant list can trail a listing change by an update.
+  if not (ns.Tracker and ns.Tracker:HostingDungeon()) then return end
   local parent = member and member.GetParent and member:GetParent()
   local id = (parent and parent.applicantID) or (member and member.applicantID)
   if not id then return end
