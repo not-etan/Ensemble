@@ -3097,13 +3097,13 @@ do
   ROSTER = { player = { guid = "P", name = "Me", class = "WARRIOR", spec = 73, role = "TANK" } }
 end
 
--- 56. Patch 12.1.5 data: Living Bomb dispel, data date
+-- 56. Patch data: Living Bomb dispel (12.1.5), data date (12.1.7)
 do
   EnsembleDB = nil
   local nsP = boot()
   local DDp = nsP.Dungeons
-  ok(DDp.DATA_PATCH == "12.1.5" and DDp.DATA_CHECKED == "November 6, 2026"
-    and DDp:FreshnessText():find("patch 12.1.5", 1, true), "data dated to patch 12.1.5")
+  ok(DDp.DATA_PATCH == "12.1.7" and DDp.DATA_CHECKED == "November 24, 2026"
+    and DDp:FreshnessText():find("patch 12.1.7", 1, true), "data dated to patch 12.1.7")
   local lb
   for _, q in ipairs(DDp.list.RubyLifePools.requirements) do if q.id == "RLP_LIVING_BOMB" then lb = q end end
   ok(lb and lb.need == "dispel_magic" and not lb.invalid and lb.confidence == "verified"
@@ -8943,10 +8943,10 @@ do
   local guide = slurp(ADDON_DIR .. "/../docs/Guide.md") or ""
   ok(not guide:find("Post assignments covers", 1, true) and not guide:find("matched the kill is matched", 1, true), "nit: the guide's stale button name and doubled words are gone")
 
-  -- The TOC lists live 12.1.5 and 12.1.7 (December 1), so the addon isn't marked out of date.
+  -- The TOC lists 12.1.7 (live December 1); 12.1.5 was dropped once it was gone.
   local toc = slurp(ADDON_DIR .. "/Ensemble.toc") or ""
   local iface = toc:match("## Interface:%s*([^\r\n]+)") or ""
-  ok(iface == "120105, 120107", "the TOC's interface line lists 12.1.5 and 12.1.7: " .. iface)
+  ok(iface == "120107", "the TOC's interface line lists 12.1.7 only: " .. iface)
 
   KEEP_VIEW = nil
   EnsembleDB = nil

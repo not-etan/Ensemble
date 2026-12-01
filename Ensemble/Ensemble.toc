@@ -1,4 +1,4 @@
-## Interface: 120105, 120107
+## Interface: 120107
 ## Title: Ensemble
 ## Notes: A Mythic+ Companion. Learn the dungeon. Build the group. Time the key. Type /ens to open.
 ## Author: Ensemble
@@ -12,9 +12,9 @@
 ## X-Curse-Project-ID: 1745945
 
 # The "## Interface:" line above is the ONLY place the client build number lives.
-# For a point release (e.g. 120105) change that single line. Multiple builds are
-# listed comma-separated: 120105 is live 12.1.5, 120107 is 12.1.7 (live December 1,
-# 2026). Drop the old number once its patch is gone.
+# For a point release (e.g. 120107) change that single line. Multiple builds can be
+# listed comma-separated while two patches are live (120105 and 120107 were, until 12.1.7
+# went live on December 1, 2026). Drop the old number once its patch is gone.
 
 Core.lua
 UtilityDatabase.lua

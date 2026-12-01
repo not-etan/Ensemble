@@ -70,6 +70,11 @@
 -- tuning (Feral, Restoration Druid, Marksmanship, Fire, Subtlety, Affliction, Destruction), a
 -- Mistweaver Mistline fix and PvP-only changes, none of it a tracked utility; October 30 is
 -- housing, items and the Labyrinth; November 5 and 6 are The Venomous Abyss (the raid) and a delve.
+-- Patch 12.1.7 (December 1, 2026): Blizzard's 12.1.7 content update notes (Wowhead's copy,
+-- November 30) have no class, dungeon, Mythic+ or affix section (story, Talebound, Lorewalking,
+-- Timewalking, the Omnium Folio, housing, professions, interface), and the hotfix thread's only
+-- post after November 6 (November 24: more Ascendant Venomstones from raid bosses, +10/+14/+18
+-- keys and delves) is loot. Nothing changes this file.
 
 local _, ns = ...
 
@@ -78,8 +83,8 @@ ns.Dungeons = DD
 
 -- How current the game data is: shown in the Dungeons tab, Settings > Data, /ens report and
 -- /ens report. Update both with every data pass.
-DD.DATA_PATCH = "12.1.5"
-DD.DATA_CHECKED = "November 6, 2026"   -- newest hotfix post the data was checked against
+DD.DATA_PATCH = "12.1.7"
+DD.DATA_CHECKED = "November 24, 2026"   -- newest hotfix post the data was checked against
 function DD:FreshnessText()
   return "Data for patch " .. self.DATA_PATCH .. ", checked against Blizzard's hotfixes through " .. self.DATA_CHECKED .. "."
 end

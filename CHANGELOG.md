@@ -2,6 +2,7 @@
 
 ## 1.7.1
 - **Fixed, raid and other listings:** a Group Finder listing for a raid, a quest, PvP or a custom group no longer counts as hosting a key. The Applicant fit panel no longer opens beside the Group Finder for it, its applicants aren't rated (on the Applicants tab, under Composition's slots or in Blizzard's tooltips), and Fill group, Auto-fill and reserved slots stay off; the Applicants tab says why. A Mythic+ key for a dungeon outside Ensemble's data still counts when the game marks it as a dungeon.
+- **Patch 12.1.7:** updated for 12.1.7, now that it's live. The patch changes no class utility, dungeon or affix the addon tracks, and the dungeon data is checked against Blizzard's hotfixes through November 24.
 
 ## 1.7.0
 ### Highlights

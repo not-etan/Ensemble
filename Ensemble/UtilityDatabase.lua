@@ -8,7 +8,8 @@
 -- baseline vs talent, and stated cooldowns. Earlier sources: the spec's reference notes
 -- plus long-standing class kits. Patch 12.1.5 (October 13, 2026): Blizzard's patch notes and
 -- the hotfix thread change no tracked utility (Marksmanship's Unload was removed and
--- Merithra's Blessing lasts 30s, neither tracked here). Any entry
+-- Merithra's Blessing lasts 30s, neither tracked here). Patch 12.1.7 (December 1, 2026): its
+-- notes have no class section and the hotfixes since November 6 change no class. Any entry
 -- tagged `verify = true` is one the maintainer could not confirm for 12.1 -- check it
 -- against Warcraft Wiki / in-game tooltips and drop the flag once confirmed.
 --

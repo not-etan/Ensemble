@@ -10,6 +10,7 @@
 -- October 6, 2026: no line needed changing (the changes were timing and damage only).
 -- Rechecked against patch 12.1.5's dungeon tuning (October 13, 2026): no line needed
 -- changing (damage, health and cooldown numbers; Living Bomb is trash, in DungeonData).
+-- Patch 12.1.7 (December 1, 2026) and the hotfixes through November 24 change no dungeon.
 --
 -- Card fields
 --   name     boss name as the game shows it (also used to match encounters by name)
