@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- **Dungeon data:** Murder Row's Chaos Bolt (Lithiel Cinderfury) and Den of Nalorakk's Lightning Bolt from Loa Speaker Nanea now have their own rows, high like the other casts the guides ask you to keep a kick rotation on, so they show in Essentials and get owners on the Plan. Altar of Fangs asks for a healing cooldown or group defensive for Blood Sacrifice and Rattle. Kings' Rest's Minion of Zul purge row now names Shadow of Zul's Dark Revelation, which spawns them. Voidscar Arena's Shell Guard and the Blinding Vale's Potad-Toss no longer say to stop them with CC.
+
 ## 1.7.1
 - **Fixed, raid and other listings:** a Group Finder listing for a raid, a quest, PvP or a custom group no longer counts as hosting a key. The Applicant fit panel no longer opens beside the Group Finder for it, its applicants aren't rated (on the Applicants tab, under Composition's slots or in Blizzard's tooltips), and Fill group, Auto-fill and reserved slots stay off; the Applicants tab says why. A Mythic+ key for a dungeon outside Ensemble's data still counts when the game marks it as a dungeon.
 - **Patch 12.1.7:** updated for 12.1.7, now that it's live. The patch changes no class utility, dungeon or affix the addon tracks, and the dungeon data is checked against Blizzard's hotfixes through November 24.

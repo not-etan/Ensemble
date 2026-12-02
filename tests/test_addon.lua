@@ -9054,5 +9054,33 @@ do
   ROSTER, LISTING, APPLICANTS, INSPECT_CACHE, LISTING_INFO = savedRoster, savedListing, savedApps, savedCache, savedInfo
 end
 
+-- 90. 1.7.2 severity audit follow-up (December 2, 2026): Chaos Bolt and Nanea's Lightning Bolt
+-- have their own high rows, Altar of Fangs asks for a group defensive, Dark Revelation's minions
+-- are on the purge row, and Shell Guard / Potad-Toss no longer say to CC them.
+do
+  EnsembleDB = nil
+  local e = boot()
+  local DD = e.Dungeons
+  ok(#DD:Validate() == 0, "1.7.2 data validates")
+  local function req(key, id) for _, r in ipairs(DD.list[key].requirements) do if r.id == id then return r end end end
+  local cb, mrs = req("MurderRow", "MR_CHAOS_BOLT"), req("MurderRow", "MR_SPARE")
+  ok(cb and cb.need == "interrupt" and cb.severity == "high" and cb.minProviders == 2
+    and cb.source:find("Chaos Bolt", 1, true), "Chaos Bolt: its own high interrupt row")
+  ok(mrs and not mrs.source:find("Chaos Bolt", 1, true) and mrs.severity == "medium", "Murder Row's spare kicks no longer list Chaos Bolt")
+  local nb, dns = req("DenOfNalorakk", "DN_NANEA_BOLT"), req("DenOfNalorakk", "DN_SPARE")
+  ok(nb and nb.need == "interrupt" and nb.severity == "high" and nb.source:find("Nanea", 1, true), "Nanea's Lightning Bolt: its own high row")
+  ok(dns and not dns.source:find("Nanea", 1, true) and not dns.note:find("Nanea", 1, true), "Den's spare kicks no longer name Nanea")
+  ok(DD.AREAS.MurderRow.MR_CHAOS_BOLT[1] == 4 and DD.AREAS.DenOfNalorakk.DN_NANEA_BOLT[1] == 3, "the new rows sit in their guide sections")
+  local gd = req("AltarOfFangs", "AOF_GROUP_DAMAGE")
+  ok(gd and gd.need == "group_defensive" and gd.source:find("Blood Sacrifice", 1, true) and gd.source:find("Rattle", 1, true),
+    "Altar of Fangs: Blood Sacrifice and Rattle ask for a group defensive")
+  ok(req("KingsRest", "KR_BOUND_SHADOW").source:find("Dark Revelation", 1, true), "Dark Revelation's minions are on the purge row")
+  for _, x in ipairs({ { "VoidscarArena", "VA_SHELL_GUARD" }, { "TheBlindingVale", "BV_POTAD_TOSS" } }) do
+    local r = req(x[1], x[2])
+    ok(r and r.severity == "low" and not r.note:find("CC", 1, true), x[2] .. ": low, and no longer says to CC it")
+  end
+  EnsembleDB = nil
+end
+
 print(string.format("%d passed, %d failed", passes, fails))
 return fails
