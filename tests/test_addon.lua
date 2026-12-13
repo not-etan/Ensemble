@@ -2829,7 +2829,7 @@ do
   ok(not vt:find("Mythic Dungeon Tools", 1, true) and not vt:find("== Route", 1, true) and not vt:find("enemy forces", 1, true),
     "verify: no Route section")
   -- 21 since 1.5.0: SCENARIO_CRITERIA_UPDATE is back, for History's boss splits (not the route).
-  ok(vt:find("all 21 game events the addon uses accepted", 1, true), "verify: 21 events (boss splits; the route is still gone)")
+  ok(vt:find("all 22 game events the addon uses accepted", 1, true), "verify: 22 events (boss splits, listing updates since 1.7.2; the route is still gone)")
   -- Dungeon names with or without the apostrophe still find Kings' Rest (the aliases were MDT's).
   ok(nsR.Dungeons:FindKey("King's Rest") == "KingsRest" and nsR.Dungeons:FindKey("Kings Rest") == "KingsRest"
     and nsR.Dungeons:FindKey("Kings' Rest (Mythic Keystone)") == "KingsRest", "Kings' Rest found by any spelling")
@@ -7120,10 +7120,11 @@ do
   -- The key's objectives catch the window up (a /reload, or a kill whose event was hidden).
   BC.state = { dk = dk, killed = {}, index = 1 }
   CRITERIA = { crit(2124, "Adderis and Aspix", true), crit(3207, "?", true), crit(2126, "Galvazzt", false) }
-  fire(BC.frame, "SCENARIO_CRITERIA_UPDATE")
+  fire(hf, "SCENARIO_CRITERIA_UPDATE")
   ok(BC.state.killed[1] and BC.state.killed[2] and not BC.state.killed[3] and BC.state.index == 3 and BC.matches.objectives == 2,
     "objectives: both bosses down marked killed, the window on the next one")
-  ok(BC.frame._events.SCENARIO_CRITERIA_UPDATE, "the boss window listens for the key's objectives")
+  ok(hf._events.SCENARIO_CRITERIA_UPDATE and not BC.frame._events.SCENARIO_CRITERIA_UPDATE,
+    "1.7.2: History reads the key's objectives once and hands them to the boss window")
   BC.EncounterIDs = realIDs
   -- Verify: the last wipe's raw health and how kills were matched.
   local vt = nsW.Verify:Build()
@@ -9079,6 +9080,141 @@ do
     local r = req(x[1], x[2])
     ok(r and r.severity == "low" and not r.note:find("CC", 1, true), x[2] .. ": low, and no longer says to CC it")
   end
+  EnsembleDB = nil
+end
+
+-- 91. 1.7.2 security and performance review (December 13, 2026): pasted comp names are
+-- cleaned, the single Invite button counts invites still out, a reset lets go of the tracker,
+-- the season check redraws only on a change, the listing stripes trust a fresh result, the
+-- key's objectives are read once per update, and the friends events wait for the picker.
+do
+  EnsembleDB = nil
+  local e = boot()
+  local Share, UI = e.Share, e.UI
+  -- S1: a pasted string's name can't carry escape codes, line breaks or any length.
+  local function Signed(body)
+    local sum = 0
+    for i = 1, #body do sum = (sum * 31 + body:byte(i)) % 999983 end
+    return body .. ":" .. sum
+  end
+  local evil = Signed("ENS1:|TInterface\\Icons\\Spell_Nature_Bloodlust:2000:2000|t|cffff0000Big|r" .. string.rep("x", 80) .. ":NONE:73,264,62,0,259")
+  local d = Share.Decode(evil)
+  ok(d and not d.name:find("|", 1, true) and #d.name <= Share.NAME_MAX, "S1: a pasted name loses its escape codes and is capped: " .. tostring(d and d.name))
+  ok(d and d.slots[2] == 264, "S1: the rest of the string still imports")
+  local okImp, msg = UI:ImportString(evil)
+  ok(okImp and not msg:find("|", 1, true) and not e.db.savedComps[#e.db.savedComps].name:find("|", 1, true), "S1: nothing with an escape code is saved or printed")
+  local accents = Share.CleanName(string.rep("é", 45))
+  ok(#accents == 80 and accents == string.rep("é", 40), "S1: the cap counts letters and never cuts one in half")
+  ok(Share.CleanName("Tues\nnight|r") == "Tues night r", "S1: line breaks and pipes become spaces")
+  -- A comp imported by an older version is cleaned when the data loads.
+  EnsembleDB.savedComps[#EnsembleDB.savedComps + 1] = { name = "|T1:2000:2000|tOld", slots = { 0, 0, 0, 0, 0 } }
+  local e2 = boot()
+  local last = e2.db.savedComps[#e2.db.savedComps]
+  ok(last.name == "T1 2000 2000 tOld", "S1: an older saved name with escape codes is cleaned on load: " .. tostring(last.name))
+  e = e2; Share, UI = e.Share, e.UI
+
+  -- B1: invites still out take their spots.
+  local ev2 = { applicantID = 7, members = { { status = "applied" }, { status = "applied" } } }
+  local ctx = { open = { TANK = 0, HEALER = 0, DAMAGER = 3 } }
+  local oldInv, oldNum = C_LFGList.InviteApplicant, C_LFGList.GetNumInvitedApplicantMembers
+  C_LFGList.InviteApplicant = function() end
+  C_LFGList.GetNumInvitedApplicantMembers = function() return 0 end
+  ok(UI:CanInvite(ev2, ctx), "B1: two players, three spots, nothing out: can invite")
+  C_LFGList.GetNumInvitedApplicantMembers = function() return 2 end
+  local can, why = UI:CanInvite(ev2, ctx)
+  ok(not can and why:find("Only 1 open spot", 1, true), "B1: two invites out leave one spot: " .. tostring(why))
+  C_LFGList.GetNumInvitedApplicantMembers = function() return 3 end
+  can, why = UI:CanInvite({ applicantID = 8, members = { { status = "applied" } } }, ctx)
+  ok(not can and why:find("full", 1, true), "B1: three invites out: the group counts as full")
+  -- Without the game's count: the tracker's applicants marked invited.
+  C_LFGList.GetNumInvitedApplicantMembers = nil
+  local oldApps = e.Tracker.applicants
+  e.Tracker.applicants = { { applicantID = 1, members = { { status = "invited" }, { status = "invited" } } }, ev2 }
+  ok(UI:PendingInviteCount() == 2 and not UI:CanInvite(ev2, ctx), "B1: without the game's count, invited applicants count")
+  e.Tracker.applicants = oldApps
+  C_LFGList.InviteApplicant, C_LFGList.GetNumInvitedApplicantMembers = oldInv, oldNum
+
+  -- B2: /ens reset during a key lets go of the roster tracker History held.
+  e.Tracker:Acquire("history")
+  e.db.activeRun = { key = "KingsRest", started = 1 }
+  e:ResetDB()
+  ok(not e.Tracker:IsHeldBy("history") and e.db.activeRun == nil, "B2: a reset mid-key releases the tracker")
+
+  -- B3: the season check redraws only when the mismatch is new or changes.
+  local changes = 0
+  e:On("DUNGEON_CHANGED", function() changes = changes + 1 end)
+  local saved = DUNGEON_MAPS[399]
+  DUNGEON_MAPS[399] = nil
+  e:CheckSeason()
+  ok(changes == 1, "B3: a new mismatch redraws once")
+  e:CheckSeason(); e:CheckSeason()
+  ok(changes == 1, "B3: the same mismatch on later loading screens doesn't redraw")
+  DUNGEON_MAPS[399] = saved
+  e:CheckSeason()
+  ok(changes == 2 and e.state.seasonMismatch == nil, "B3: the mismatch ending redraws once (the banner goes)")
+  e:CheckSeason()
+  ok(changes == 2, "B3: no mismatch, nothing to redraw")
+
+  -- P1: a listing checked a moment ago isn't re-read on every scroll; an update marks it.
+  local LF = e.ListingFit
+  local savedPlayer = ROSTER.player
+  ROSTER.player = { guid = "P", name = "Me", class = "ROGUE", spec = 259, role = "DAMAGER" }
+  local oldInfoTable, oldInfo, oldPI = C_LFGList.GetActivityInfoTable, C_LFGList.GetSearchResultInfo, C_LFGList.GetSearchResultPlayerInfo
+  C_LFGList.GetActivityInfoTable = function(id) if id == 9001 then return { mapID = 2813, fullName = "Murder Row" } end return oldInfoTable(id) end
+  local MEMBERS = { { classFilename = "DEATHKNIGHT", specID = 250, assignedRole = "TANK" } }
+  local reads = 0
+  C_LFGList.GetSearchResultInfo = function(id) if id == 51 then reads = reads + 1; return { activityIDs = { 9001 }, numMembers = #MEMBERS } end end
+  C_LFGList.GetSearchResultPlayerInfo = function(id, i) return id == 51 and MEMBERS[i] or nil end
+  LF:ClearCache()
+  local r = LF:ForResult(51)
+  ok(r and LF:Cached(51) == r, "P1: evaluated and cached")
+  reads = 0
+  for _ = 1, 10 do LF:Cached(51) end
+  ok(reads == 0, "P1: ten redraws of a fresh result read nothing")
+  MEMBERS[2] = { classFilename = "PRIEST", specID = 256, assignedRole = "HEALER" }
+  local lff
+  for _, fr in ipairs(ALLFRAMES) do if fr._events.LFG_LIST_SEARCH_RESULT_UPDATED then lff = fr end end
+  ok(lff ~= nil, "P1: listing fit listens for a result's updates")
+  lff._scripts.OnEvent(lff, "LFG_LIST_SEARCH_RESULT_UPDATED", 51)
+  ok(LF:Cached(51) == nil and reads > 0, "P1: an updated listing is checked again (a new member: no stale answer)")
+  local r2 = LF:ForResult(51)
+  ok(r2 and r2 ~= r and LF:Cached(51) == r2, "P1: re-evaluated with the new member")
+  local oldNOW = NOW
+  NOW = NOW + LF.FRESH_SECONDS + 1
+  reads = 0
+  ok(LF:Cached(51) == r2 and reads > 0, "P1: after a few seconds the stripe checks the listing again")
+  NOW = oldNOW
+  lff._scripts.OnEvent(lff, "LFG_LIST_SEARCH_RESULT_UPDATED", nil)
+  reads = 0; LF:Cached(51)
+  ok(reads > 0, "P1: an update without a readable ID checks every listing again")
+  C_LFGList.GetActivityInfoTable, C_LFGList.GetSearchResultInfo, C_LFGList.GetSearchResultPlayerInfo = oldInfoTable, oldInfo, oldPI
+  ROSTER.player = savedPlayer
+  LF:ClearCache()
+
+  -- P2: one read of the key's objectives per update, shared by History and the boss window.
+  local H, BC = e.History, e.BossCards
+  local hf
+  for _, fr in ipairs(ALLFRAMES) do if fr._events.CHALLENGE_MODE_COMPLETED and fr._events.SCENARIO_CRITERIA_UPDATE then hf = fr end end
+  local realCrit = H.BossCriteria
+  local critReads = 0
+  H.BossCriteria = function() critReads = critReads + 1; return { { enc = 2124, completed = false, name = "x" } }, 1 end
+  e.db.activeRun = { key = "TempleOfSethraliss", started = 1 }
+  local oldState = BC.state
+  BC.state = { dk = "TempleOfSethraliss", killed = {}, index = 1 }
+  hf._scripts.OnEvent(hf, "SCENARIO_CRITERIA_UPDATE")
+  ok(critReads == 1, "P2: the objectives are read once for both: " .. critReads)
+  e.db.activeRun = nil; BC.state = { killed = {} }
+  hf._scripts.OnEvent(hf, "SCENARIO_CRITERIA_UPDATE")
+  ok(critReads == 1, "P2: no key and no boss window: nothing read")
+  H.BossCriteria = realCrit; BC.state = oldState
+
+  -- P3: the friends and guild events are registered only while the picker is open.
+  local Fr = e.Friends
+  ok(not Fr.frame._events.GUILD_ROSTER_UPDATE, "P3: guild events not registered at login")
+  UI:OpenFriendsPicker({ mode = "reserve" })
+  ok(Fr.frame._events.GUILD_ROSTER_UPDATE and Fr.frame._events.BN_FRIEND_INFO_CHANGED, "P3: registered while the picker is open")
+  UI.friendsPicker:Hide()
+  ok(not Fr.frame._events.GUILD_ROSTER_UPDATE and not Fr.frame._events.FRIENDLIST_UPDATE, "P3: unregistered when it closes")
   EnsembleDB = nil
 end
 

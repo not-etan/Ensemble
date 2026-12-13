@@ -200,10 +200,11 @@ end
 
 -- Record every boss the criteria say is down. approx: kills seen only now (after a /reload or
 -- a loading screen), so their time is when we looked, not when the boss died.
-function H:CheckSplits(approx)
+-- list: the objectives already read for this event (false when they couldn't be), else read here.
+function H:CheckSplits(approx, list)
   local run = ns.db and ns.db.activeRun
   if not run then return end
-  local list = self:BossCriteria()
+  if list == nil then list = self:BossCriteria() end
   local added = false
   for _, c in ipairs(list or {}) do
     if c.completed and AddSplit(run, c.enc, "criteria", c.name, approx) then added = true end
@@ -501,7 +502,15 @@ end
 f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5, a6)
   if not ns.db or not C_ChallengeMode then return end
   if event == "SCENARIO_CRITERIA_UPDATE" then
-    if ns.db.activeRun then pcall(H.CheckSplits, H) end
+    -- Fires on every enemy-forces tick: read the objectives once and hand them to both the
+    -- splits and the boss window (1.7.2; each used to read them on its own).
+    local BC = ns.BossCards
+    local window = BC and BC.state and BC.state.dk and BC.SyncObjectives
+    if not (ns.db.activeRun or window) then return end
+    local okL, list = pcall(H.BossCriteria, H)
+    list = (okL and list) or false
+    if ns.db.activeRun then pcall(H.CheckSplits, H, nil, list) end
+    if window then pcall(BC.SyncObjectives, BC, list) end
   elseif event == "ENCOUNTER_END" then
     if ns.db.activeRun then pcall(H.OnEncounterEnd, H, Plain(a1), Plain(a2), Plain(a5), a6) end
   elseif event == "CHALLENGE_MODE_START" then H:OnStart()

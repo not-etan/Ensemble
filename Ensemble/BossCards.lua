@@ -668,10 +668,12 @@ end
 -- matched by its encounter ID (then the objective's name), so the window catches up after a
 -- /reload or a kill whose ENCOUNTER_END was hidden. Reads through History:BossCriteria (every
 -- value checked with issecretvalue).
-function BC:SyncObjectives()
+-- list: the objectives History already read for this event (false when they couldn't be);
+-- left out, they're read here. History's SCENARIO_CRITERIA_UPDATE handler calls this (1.7.2).
+function BC:SyncObjectives(list)
   local dk = self.state.dk
   if not dk or not (ns.History and ns.History.BossCriteria) then return false end
-  local list = ns.History:BossCriteria()
+  if list == nil then list = ns.History:BossCriteria() end
   local changed, shownDied = false, false
   for _, c in ipairs(list or {}) do
     if c.completed then
@@ -708,8 +710,9 @@ end
 local frame = CreateFrame("Frame")
 BC.frame = frame
 local EVENTS = { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ENCOUNTER_START", "ENCOUNTER_END",
-                 "CHALLENGE_MODE_START", "CHALLENGE_MODE_COMPLETED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
-                 "SCENARIO_CRITERIA_UPDATE" }
+                 "CHALLENGE_MODE_START", "CHALLENGE_MODE_COMPLETED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED" }
+-- SCENARIO_CRITERIA_UPDATE (the key's objectives) is History's: it reads them once and calls
+-- BC:SyncObjectives with them.
 BC.eventsOK = {}
 function BC:RegisterEvents()
   for _, ev in ipairs(EVENTS) do
@@ -747,8 +750,6 @@ frame:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
     BC:OnEncounterStart(a1, a2)
   elseif event == "ENCOUNTER_END" then
     BC:OnEncounterEnd(a1, a2, a3, a4, a5)
-  elseif event == "SCENARIO_CRITERIA_UPDATE" then
-    if BC.state.dk then pcall(BC.SyncObjectives, BC) end
   elseif event == "CHALLENGE_MODE_START" then
     BC:CheckZone(); BC:NewRun(); ns:Fire("BOSS_CARD_CHANGED")
   elseif event == "CHALLENGE_MODE_COMPLETED" then

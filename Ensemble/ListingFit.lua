@@ -431,13 +431,34 @@ local function Prepare(self, resultID)
 end
 
 -- The cached answer if it is still current, else nil (never computes).
+-- Every visible row asks on every scroll and redraw, so a result checked within the last
+-- FRESH_SECONDS, with no LFG_LIST_SEARCH_RESULT_UPDATED for it since, is trusted without
+-- re-reading its members (1.7.2). The tooltip (ForResult) always checks.
+LF.FRESH_SECONDS = 5
+local function Now() return GetTime and GetTime() or 0 end
 function LF:Cached(resultID)
   Init()
   local c = cache[resultID]
   if not c then return nil end
+  if c.freshUntil and Now() < c.freshUntil then return c.res end
   local _, _, _, sig = Prepare(self, resultID)
-  if sig and c.sig == sig then return c.res end
+  if sig and c.sig == sig then c.freshUntil = Now() + self.FRESH_SECONDS; return c.res end
   return nil
+end
+
+-- A listing changed (members, delisted): check it again on its next redraw.
+function LF:MarkStale(resultID)
+  local secret = false
+  if resultID ~= nil and issecretvalue then
+    local ok, s = pcall(issecretvalue, resultID)
+    secret = not ok or s
+  end
+  if resultID == nil or secret or type(resultID) ~= "number" then
+    for _, x in pairs(cache) do x.freshUntil = nil end   -- can't tell which: check them all again
+    return
+  end
+  local c = cache[resultID]
+  if c then c.freshUntil = nil end
 end
 
 function LF:ForResult(resultID)
@@ -445,21 +466,23 @@ function LF:ForResult(resultID)
   local members, dungeonKey, me, sig, level, source = Prepare(self, resultID)
   if not sig then return nil end
   local c = cache[resultID]
-  if c and c.sig == sig then return c.res end
+  if c and c.sig == sig then c.freshUntil = Now() + self.FRESH_SECONDS; return c.res end
   local res = self:Evaluate(members, dungeonKey, me, ns.db.settings, level, source)
   res.resultID = resultID
-  cache[resultID] = { sig = sig, res = res }
+  cache[resultID] = { sig = sig, res = res, freshUntil = Now() + self.FRESH_SECONDS }
   return res
 end
 
 -- Clear on anything that changes the answer: your spec or talents, settings, weekly affixes.
 -- (The dungeon picked in the addon doesn't matter here: each listing names its own.)
 local f = CreateFrame("Frame")
-for _, ev in ipairs({ "PLAYER_SPECIALIZATION_CHANGED", "TRAIT_CONFIG_UPDATED", "LFG_LIST_SEARCH_RESULTS_RECEIVED" }) do
+for _, ev in ipairs({ "PLAYER_SPECIALIZATION_CHANGED", "TRAIT_CONFIG_UPDATED", "LFG_LIST_SEARCH_RESULTS_RECEIVED",
+  "LFG_LIST_SEARCH_RESULT_UPDATED" }) do
   pcall(f.RegisterEvent, f, ev)
 end
 f:SetScript("OnEvent", function(_, event, unit)
-  if event == "LFG_LIST_SEARCH_RESULTS_RECEIVED" then cache = {}; gainCache = {}
+  if event == "LFG_LIST_SEARCH_RESULT_UPDATED" then LF:MarkStale(unit)
+  elseif event == "LFG_LIST_SEARCH_RESULTS_RECEIVED" then cache = {}; gainCache = {}
   elseif event == "PLAYER_SPECIALIZATION_CHANGED" and unit and unit ~= "player" then return  -- a party member's spec
   else LF:ClearCache() end
 end)

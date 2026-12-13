@@ -396,6 +396,11 @@ local function SanitizeDB(db)
       table.remove(db.savedComps, i)
     else
       c.name = tostring(c.name or ("Comp " .. i))
+      -- A comp imported before 1.7.2 could carry escape codes in its name: clean it once.
+      if c.name:find("[|%c]") or #c.name > 64 then
+        c.name = ns.Share and ns.Share.CleanName(c.name) or c.name
+        if c.name == "" then c.name = "Comp " .. i end
+      end
       for s = 1, ns.NUM_SLOTS do
         if type(c.slots[s]) ~= "number" then c.slots[s] = 0 end
       end
@@ -611,6 +616,9 @@ function ns:ResetDB()
   -- Session state that would otherwise outlive the reset: assignments chosen by hand and the
   -- boss window's progress through the current key.
   if ns.Assignments and ns.Assignments.ClearOverrides then ns.Assignments:ClearOverrides() end
+  -- The key being recorded is gone with the old data, so History will never finish it:
+  -- let go of the roster tracker it held (1.7.2; it kept its events and inspects until /reload).
+  if ns.Tracker and ns.Tracker.IsHeldBy and ns.Tracker:IsHeldBy("history") then ns.Tracker:Release("history") end
   local BC = ns.BossCards
   if BC and BC.state then
     BC.state.killed = {}
@@ -832,18 +840,28 @@ function ns:CheckSeason()
     if not inGame[DD.CHALLENGE_MAP_IDS[key]] then gone[#gone + 1] = DD.list[key].name end
   end
   if #newMaps == 0 and #gone == 0 then
+    local was = self.state.seasonMismatch ~= nil
     self.state.seasonMismatch = nil
+    self.state.seasonSig = nil
     self.db.seasonWarnedSig = nil
+    if was then self:Fire("DUNGEON_CHANGED") end   -- the banner goes
     return
   end
-  table.sort(maps)
-  local sig = table.concat(maps, ",")
+  local sorted = {}
+  for i, id in ipairs(maps) do sorted[i] = id end
+  table.sort(sorted)
+  local sig = table.concat(sorted, ",")
   self.state.seasonMismatch = { newMaps = newMaps, gone = gone }
   if self.db.seasonWarnedSig ~= sig then
     self.db.seasonWarnedSig = sig
     self:Print(self:SeasonWarningText())
   end
-  self:Fire("DUNGEON_CHANGED")
+  -- Refresh only when the mismatch is new this session or changed: this runs on every
+  -- loading screen (1.7.2; it used to redraw the open tab and the finder panel each time).
+  if self.state.seasonSig ~= sig then
+    self.state.seasonSig = sig
+    self:Fire("DUNGEON_CHANGED")
+  end
 end
 
 function ns:SeasonWarningText()
@@ -869,8 +887,28 @@ local function Checksum(s)
   return sum
 end
 
+-- A comp name as it may be shown or saved: no UI escape codes ("|" starts textures, links and
+-- colors), no field separator, no line breaks, at most NAME_MAX characters. A pasted string
+-- comes from anywhere (Discord, a website), so Decode cleans its name the same way (1.7.2).
+Share.NAME_MAX = 40
+function Share.CleanName(name)
+  name = Util.Trim((tostring(name or ""):gsub("[:|%c]", " ")))
+  if #name > Share.NAME_MAX then
+    -- Cut at NAME_MAX characters, never inside one (names can hold accented letters).
+    local out, n = {}, 0
+    for ch in name:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+      n = n + 1
+      if n > Share.NAME_MAX then break end
+      out[n] = ch
+    end
+    name = Util.Trim(table.concat(out))
+  end
+  return name
+end
+
 function Share.Encode(name, slots, dungeonKey)
-  name = Util.Trim(tostring(name or "Comp")):gsub("[:|\n\r]", " ")
+  name = Share.CleanName(name)
+  if name == "" then name = "Comp" end
   local ids = {}
   for i = 1, ns.NUM_SLOTS do ids[i] = tostring(tonumber(slots and slots[i]) or 0) end
   local body = string.format("ENS1:%s:%s:%s", name, dungeonKey or "NONE", table.concat(ids, ","))
@@ -893,6 +931,7 @@ function Share.Decode(str)
   end
   for s = i + 1, ns.NUM_SLOTS do slots[s] = 0 end
   if dungeon ~= "NONE" and not (ns.Dungeons and ns.Dungeons.list[dungeon]) then dungeon = "NONE" end
+  name = Share.CleanName(name)
   return { name = name ~= "" and name or "Imported", slots = slots, dungeon = dungeon }
 end
 

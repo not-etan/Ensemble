@@ -15,9 +15,6 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
-    env:
-      CF_API_KEY: ${{ secrets.CF_API_KEY }}
-      GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,4 +26,8 @@ jobs:
       - name: Write this version's release notes
         run: python3 tools/release_notes.py "${GITHUB_REF_NAME}" > RELEASE_NOTES.md
 
+      # The upload keys reach only the step that uploads (not the checks above).
       - uses: BigWigsMods/packager@v2
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
