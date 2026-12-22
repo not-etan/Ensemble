@@ -3102,7 +3102,7 @@ do
   EnsembleDB = nil
   local nsP = boot()
   local DDp = nsP.Dungeons
-  ok(DDp.DATA_PATCH == "12.1.7" and DDp.DATA_CHECKED == "November 24, 2026"
+  ok(DDp.DATA_PATCH == "12.1.7" and DDp.DATA_CHECKED == "December 21, 2026"
     and DDp:FreshnessText():find("patch 12.1.7", 1, true), "data dated to patch 12.1.7")
   local lb
   for _, q in ipairs(DDp.list.RubyLifePools.requirements) do if q.id == "RLP_LIVING_BOMB" then lb = q end end
@@ -9071,7 +9071,21 @@ do
   local nb, dns = req("DenOfNalorakk", "DN_NANEA_BOLT"), req("DenOfNalorakk", "DN_SPARE")
   ok(nb and nb.need == "interrupt" and nb.severity == "high" and nb.source:find("Nanea", 1, true), "Nanea's Lightning Bolt: its own high row")
   ok(dns and not dns.source:find("Nanea", 1, true) and not dns.note:find("Nanea", 1, true), "Den's spare kicks no longer name Nanea")
-  ok(DD.AREAS.MurderRow.MR_CHAOS_BOLT[1] == 4 and DD.AREAS.DenOfNalorakk.DN_NANEA_BOLT[1] == 3, "the new rows sit in their guide sections")
+  ok(DD.AREAS.DenOfNalorakk.DN_NANEA_BOLT[1] == 3, "Nanea's row sits in its guide section")
+  -- Chaos Bolt is only Lithiel's: on her card, in full at the boss (not the trash before her),
+  -- and one of Fill group's default musts (December 22, 2026 review).
+  local atBoss, atTrash
+  for _, st in ipairs(e.Walkthrough:Build("MurderRow").steps) do
+    for _, q in ipairs(st.reqs) do
+      if q.id == "MR_CHAOS_BOLT" then
+        if st.kind == "boss" and st.boss == 4 and not st.also[q.id] then atBoss = true else atTrash = true end
+      end
+    end
+  end
+  ok(atBoss and not atTrash, "Chaos Bolt shows in full at Lithiel and nowhere else")
+  local must
+  for _, x in ipairs(e.FillGroup:Musts("MurderRow").rows) do if x.req.id == "MR_CHAOS_BOLT" then must = x end end
+  ok(must and must.boss and must.on, "Chaos Bolt is a default Fill group must")
   local gd = req("AltarOfFangs", "AOF_GROUP_DAMAGE")
   ok(gd and gd.need == "group_defensive" and gd.source:find("Blood Sacrifice", 1, true) and gd.source:find("Rattle", 1, true),
     "Altar of Fangs: Blood Sacrifice and Rattle ask for a group defensive")
@@ -9129,7 +9143,8 @@ do
   -- Without the game's count: the tracker's applicants marked invited.
   C_LFGList.GetNumInvitedApplicantMembers = nil
   local oldApps = e.Tracker.applicants
-  e.Tracker.applicants = { { applicantID = 1, members = { { status = "invited" }, { status = "invited" } } }, ev2 }
+  e.Tracker.applicants = { { applicantID = 1, memberIndex = 1, status = "invited" },
+    { applicantID = 1, memberIndex = 2, status = "invited" }, { applicantID = 7, memberIndex = 1, status = "applied" } }
   ok(UI:PendingInviteCount() == 2 and not UI:CanInvite(ev2, ctx), "B1: without the game's count, invited applicants count")
   e.Tracker.applicants = oldApps
   C_LFGList.InviteApplicant, C_LFGList.GetNumInvitedApplicantMembers = oldInv, oldNum
@@ -9215,6 +9230,47 @@ do
   ok(Fr.frame._events.GUILD_ROSTER_UPDATE and Fr.frame._events.BN_FRIEND_INFO_CHANGED, "P3: registered while the picker is open")
   UI.friendsPicker:Hide()
   ok(not Fr.frame._events.GUILD_ROSTER_UPDATE and not Fr.frame._events.FRIENDLIST_UPDATE, "P3: unregistered when it closes")
+  EnsembleDB = nil
+end
+
+-- 92. December 22, 2026 review: a finished key reads its deaths through the secret-value guard,
+-- and the open slot's reason line names a new raid buff only when the class closes no gap.
+do
+  EnsembleDB = nil
+  local e = boot()
+  local H, UI = e.History, e.UI
+  local oldSecret, oldDeaths = issecretvalue, DEATHS
+  DEATHS = 7
+  issecretvalue = function(v) return v == 7 end
+  e.db.activeRun = { key = "KingsRest", mapID = 249, level = 10, started = 1, deaths = 3 }
+  H:Finish("timed", nil)
+  issecretvalue = oldSecret
+  local run
+  for _, x in ipairs(e.db.history) do if x.key == "KingsRest" then run = x end end
+  ok(run and run.deaths == 3, "a hidden death count keeps the last one read: " .. tostring(run and run.deaths))
+  e.db.activeRun = { key = "KingsRest", mapID = 249, level = 10, started = 1, deaths = 3 }
+  H:Finish("timed", nil)
+  DEATHS = oldDeaths
+  local seven = false
+  for _, x in ipairs(e.db.history) do if x.deaths == 7 then seven = true end end
+  ok(seven, "a readable death count is saved")
+
+  local lines, L = {}, {}
+  function L:Header() end
+  function L:Add(text) lines[#lines + 1] = text end
+  local oldSuggest = e.Analysis.SuggestClasses
+  local buff = e.Links:Buff("arcane_intellect") .. ": new, boosts 3 members"
+  e.Analysis.SuggestClasses = function()
+    return { { role = "DAMAGER", open = 1, slot = 5, classes = {
+      { classFile = "MAGE", best = 63, specs = { 63 }, reasons = { "adds purge", buff } },
+      { classFile = "MAGE", best = 62, specs = { 62 }, reasons = { buff } } } } }
+  end
+  UI:RenderBestForSlot(L, {}, e.SLOT_ROLES, nil, e.db.settings, false)
+  e.Analysis.SuggestClasses = oldSuggest
+  local text = table.concat(lines, "\n")
+  local _, named = text:gsub(": new, boosts 3 members", "")
+  ok(text:find("Adds purge (+1 on hover)", 1, true) and named == 1,
+    "best for the open slot: a new raid buff is the reason line only when no gap is closed")
   EnsembleDB = nil
 end
 

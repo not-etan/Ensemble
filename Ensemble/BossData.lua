@@ -79,7 +79,7 @@ BD.list.MurderRow = {
     L("HEAL", "Cooldown for Demonic Rage plus Infernal Crush."),
     L("DPS", "Kill the Legion Axe fast; burst during Demonic Rage."),
   } },
-  { name = "Lithiel Cinderfury", reqs = { "MR_SPARE" }, lines = {
+  { name = "Lithiel Cinderfury", reqs = { "MR_CHAOS_BOLT", "MR_SPARE" }, lines = {
     L("ALL", "Malefic Wave: after the cast, take the gateway to the safe side."),
     L("ALL", "Fingers of Gul'dan: stay close, circles overlapping."),
     L("TANK", "Kite the Infernal away; pick up the Vilefiends."),

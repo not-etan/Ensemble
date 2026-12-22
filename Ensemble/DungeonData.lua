@@ -82,6 +82,10 @@
 -- Timewalking, the Omnium Folio, housing, professions, interface), and the hotfix thread's only
 -- post after November 6 (November 24: more Ascendant Venomstones from raid bosses, +10/+14/+18
 -- keys and delves) is loot. Nothing changes this file.
+-- Hotfix cross-check (December 22, 2026): Blizzard's hotfix thread for December 2-21 (entries on
+-- December 2, 4, 7, 8, 9, 11, 15 and 21). No Mythic+ section, no Season 2 dungeon and no change
+-- to a tracked utility (the class lines are Parry and Dodge from stats, Death Knight Runeforging
+-- and a Hunter stable slot). Nothing changes this file.
 
 local _, ns = ...
 
@@ -91,7 +95,7 @@ ns.Dungeons = DD
 -- How current the game data is: shown in the Dungeons tab, Settings > Data, /ens report and
 -- /ens report. Update both with every data pass.
 DD.DATA_PATCH = "12.1.7"
-DD.DATA_CHECKED = "November 24, 2026"   -- newest hotfix post the data was checked against
+DD.DATA_CHECKED = "December 21, 2026"   -- newest hotfix post the data was checked against
 function DD:FreshnessText()
   return "Data for patch " .. self.DATA_PATCH .. ", checked against Blizzard's hotfixes through " .. self.DATA_CHECKED .. "."
 end
@@ -797,7 +801,7 @@ DD.AREAS = {
   MurderRow = {
     MR_SEDUCTION = { 1 }, MR_FEL_MISSILES = { 1 }, MR_FEL_CRAZED = { 1 }, MR_HEARTSTOP = { 1 }, MR_TANK = { 1 },
     MR_BLEEDS = { 1, 3, 4 }, MR_SOOTHE = { 3, 4 }, MR_HEALTH_FUNNEL = { 4 }, MR_CURSE_OF_DOOM = { 4 },
-    MR_BLADE_DANCE = { 4 }, MR_SPARE = { 4 }, MR_CHAOS_BOLT = { 4 },
+    MR_BLADE_DANCE = { 4 }, MR_SPARE = { 4 },
   },
   DenOfNalorakk = {
     DN_EFFIGY_CURSE = { 1 }, DN_EARTH_BOLT = { 1 }, DN_HEALING_BREEZE = { 1 }, DN_BREEZE_PURGE = { 1 },

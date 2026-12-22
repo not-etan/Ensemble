@@ -4481,9 +4481,8 @@ function UI:PendingInviteCount()
     if ok and tonumber(n) then return tonumber(n) end
   end
   local out = 0
-  for _, ev in ipairs((ns.Tracker and ns.Tracker.applicants) or {}) do
-    local st = ev.members and ev.members[1] and ev.members[1].status
-    if st == "invited" then out = out + #ev.members end
+  for _, a in ipairs((ns.Tracker and ns.Tracker.applicants) or {}) do   -- one row per player
+    if a.status == "invited" then out = out + 1 end
   end
   return out
 end

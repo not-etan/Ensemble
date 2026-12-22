@@ -427,10 +427,7 @@ function H:Finish(result, info)
     run.upgrade = info.keystoneUpgradeLevels
     if info.mapID and not run.key then run.mapID = info.mapID; run.key = ns.Dungeons:KeyForChallengeMap(info.mapID) end
   end
-  if C_ChallengeMode.GetDeathCount then
-    local ok, deaths = pcall(C_ChallengeMode.GetDeathCount)
-    if ok and type(deaths) == "number" then run.deaths = deaths end
-  end
+  run.deaths = self:DeathCount() or run.deaths
   if run.mapID and C_ChallengeMode.GetMapUIInfo then
     local ok, _, _, limit = pcall(C_ChallengeMode.GetMapUIInfo, run.mapID)
     if ok and type(limit) == "number" then run.timeLimit = limit end
