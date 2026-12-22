@@ -27,6 +27,13 @@
 -- as you can"), Accumulate Charge (Purge + Important), Poison Spit ("keep interrupts on", as the
 -- other high boss casts). Raised to medium: Blade Dance (Important), Frost Shock (Spectral
 -- Shaman, Important). Lowered to medium: Fel Missiles (Method: "use spare interrupts").
+-- Follow-up (December 2, 2026, for 1.7.2, approved by the author): Chaos Bolt (Lithiel) and
+-- Loa Speaker Nanea's Lightning Bolt split out of the spare-kick rows as high rows (Method:
+-- "Keep an interrupt rotation"); new AOF_GROUP_DAMAGE for Blood Sacrifice (Ritual Chieftain)
+-- and Rattle (Rattling Writhe), both Important (Method: healers be ready; Icy Veins: major
+-- defensives for Rattle); Dark Revelation added to KR_BOUND_SHADOW (Method: "purge or focus
+-- the Minions of Zul that spawn from them"); Shell Guard and Potad-Toss notes no longer say
+-- "stop it with CC" (Method: wait for the stun; beware the hit and push).
 --
 -- Hotfix cross-check (October 12, 2026): every Blizzard hotfix post from 12.1.0's release
 -- (August 11) through October 6, read via Wowhead's blue tracker / Blizzard's hotfix page
@@ -75,6 +82,10 @@
 -- Timewalking, the Omnium Folio, housing, professions, interface), and the hotfix thread's only
 -- post after November 6 (November 24: more Ascendant Venomstones from raid bosses, +10/+14/+18
 -- keys and delves) is loot. Nothing changes this file.
+-- Hotfix cross-check (December 22, 2026): Blizzard's hotfix thread for December 2-21 (entries on
+-- December 2, 4, 7, 8, 9, 11, 15 and 21). No Mythic+ section, no Season 2 dungeon and no change
+-- to a tracked utility (the class lines are Parry and Dodge from stats, Death Knight Runeforging
+-- and a Hunter stable slot). Nothing changes this file.
 
 local _, ns = ...
 
@@ -84,7 +95,7 @@ ns.Dungeons = DD
 -- How current the game data is: shown in the Dungeons tab, Settings > Data, /ens report and
 -- /ens report. Update both with every data pass.
 DD.DATA_PATCH = "12.1.7"
-DD.DATA_CHECKED = "November 24, 2026"   -- newest hotfix post the data was checked against
+DD.DATA_CHECKED = "December 21, 2026"   -- newest hotfix post the data was checked against
 function DD:FreshnessText()
   return "Data for patch " .. self.DATA_PATCH .. ", checked against Blizzard's hotfixes through " .. self.DATA_CHECKED .. "."
 end
@@ -360,6 +371,10 @@ add("AltarOfFangs", {
       source = "Mass Envenom (Ula'tek's Chosen; High Evolutionist after Evolve)", note = "Interrupt every cast.", confidence = V },
     { id = "AOF_EVOLVE", need = "stop", severity = "high", minProviders = 1,
       source = "Evolve (High Evolutionist channel)", note = "CC to stop the channel; it turns Envenom into Mass Envenom.", confidence = V },
+    { id = "AOF_GROUP_DAMAGE", need = "group_defensive", severity = "medium", minProviders = 1,
+      source = "Blood Sacrifice (Ritual Chieftain), Rattle (Rattling Writhe channel)",
+      note = "Heavy AoE damage (Blood Sacrifice adds a healing absorb); healing cooldowns or group defensives.",
+      confidence = V },
     { id = "AOF_HATCHLINGS", need = "aoe_stop", alt = { "root" }, severity = "low", minProviders = 1,
       source = "Hatchling packs", note = "CC and slows to lock them down.", confidence = V },
   },
@@ -385,7 +400,9 @@ add("MurderRow", {
       source = "Mirror Images (boss; five spawn periodically)", note = "Interrupts or CC while they are burned down.",
       confidence = V },
     { id = "MR_SPARE", need = "interrupt", severity = "medium", minProviders = 3,
-      source = "Felfire Burst, Doom Bolt, Chaos Bolt (Lithiel Cinderfury)", note = "Spare interrupts.", confidence = V },
+      source = "Felfire Burst, Doom Bolt (Lithiel Cinderfury)", note = "Spare interrupts.", confidence = V },
+    { id = "MR_CHAOS_BOLT", note = "Lithiel's bolt; keep an interrupt rotation on it.", need = "interrupt", severity = "high", minProviders = 2,
+      source = "Chaos Bolt (Lithiel Cinderfury)", confidence = V },
     { id = "MR_FEL_CRAZED", note = "Buff on the Felonious Mage; purge it off if you have a purge.", need = "purge", severity = "medium", minProviders = 1,
       source = "Fel Crazed (Felonious Mage)", confidence = V },
     { id = "MR_HEALTH_FUNNEL", need = "interrupt", alt = { "stop" }, severity = "medium", minProviders = 1,
@@ -431,8 +448,10 @@ add("DenOfNalorakk", {
     { id = "DN_ARC_LIGHTNING", need = "interrupt", severity = "high", minProviders = 2,
       source = "Arc Lightning (Stormbound Mystic)", note = "Interrupt every cast.", confidence = V },
     { id = "DN_SPARE", need = "interrupt", severity = "medium", minProviders = 2,
-      source = "Scavenge (Keen-Eyed Striker), Lightning Bolt (Stormbound Mystic, Loa Speaker Nanea)",
-      note = "Spare interrupts; Nanea needs a full kick rotation.", confidence = V },
+      source = "Scavenge (Keen-Eyed Striker), Lightning Bolt (Stormbound Mystic)",
+      note = "Spare interrupts.", confidence = V },
+    { id = "DN_NANEA_BOLT", note = "Random-target bolt; keep an interrupt rotation on it.", need = "interrupt", severity = "high", minProviders = 2,
+      source = "Lightning Bolt (Loa Speaker Nanea)", confidence = V },
     { id = "DN_CRYO_SURGE", note = "Debuff damages allies standing close; Magic dispel it or spread out.", need = "dispel_magic", severity = "medium", minProviders = 1,
       source = "Cryo Surge (Glacial Revenant)", confidence = V },
     { id = "DN_FREEDOM", need = "freedom", severity = "medium", minProviders = 1,
@@ -476,7 +495,7 @@ add("TheBlindingVale", {
     { id = "BV_HUNTING_LEAP", note = "Channeled frontal on a random player; dodge it or CC to stop it.", need = "stop", severity = "low", minProviders = 1,
       source = "Hunting Leap (Thorny Saptor)", confidence = V },
     { id = "BV_POTAD_TOSS", need = "stop", severity = "low", minProviders = 1,
-      source = "Potad-Toss (Newborn Potadpole)", note = "Stop it with CC.", confidence = V },
+      source = "Potad-Toss (Newborn Potadpole)", note = "Random-target hit with a push; brace for it, and break eggs before they hatch.", confidence = V },
     { id = "BV_FREEDOM", need = "freedom", severity = "medium", minProviders = 1,
       source = "Bloodthorn Roots (Ikuzz the Light Hunter)", note = "Freedom effects remove the roots.", confidence = V },
     { id = "BV_BLEEDS", note = "Thornblade bleeds a random player, Grievous Gash the tank; Bleed cleanse them.", need = "dispel_bleed", alt = { "external_defensive" }, severity = "medium", minProviders = 1,
@@ -515,7 +534,7 @@ add("VoidscarArena", {
     { id = "VA_FREEDOM", need = "freedom", severity = "low", minProviders = 1,
       source = "Violent Sand (Angry Krolusk), Gravitic Orbs (Charonus)", note = "Freedom effects remove these.", confidence = V },
     { id = "VA_SHELL_GUARD", need = "stop", severity = "low", minProviders = 1,
-      source = "Shell Guard (Protective Turtle)", note = "Stop it with CC.", confidence = V },
+      source = "Shell Guard (Protective Turtle)", note = "Don't attack into the shell; wait for the stun, then attack.", confidence = V },
     { id = "VA_MENDING_VOID", need = "interrupt", alt = { "stop" }, severity = "high", minProviders = 1,
       source = "Mending Void (Voidminder)", note = "Interrupt or CC.", confidence = V },
     { id = "VA_SOOTHE", note = "These enrages raise the mobs' damage on the tank; Soothe them off.", need = "soothe", severity = "medium", minProviders = 1,
@@ -596,7 +615,8 @@ add("KingsRest", {
     { id = "KR_HEX", need = "dispel_curse", alt = { "interrupt" }, severity = "high", minProviders = 1,
       source = "Hex (Phantom Hex Priest)", note = "Interrupt or Curse dispel every cast.", confidence = V },
     { id = "KR_BOUND_SHADOW", need = "purge", alt = { "stop" }, severity = "medium", minProviders = 1,
-      source = "Bound by Shadow (Minion of Zul shield)", note = "Purging the shield kills the minion.", confidence = V },
+      source = "Bound by Shadow (Minion of Zul shield; Shadow of Zul's Dark Revelation spawns more)",
+      note = "Purging the shield kills the minion. Dark Revelation targets: move away from the group.", confidence = V },
     { id = "KR_MENDING_PURGE", note = "Kick every cast; if one lands, purge the buff off the mob.", need = "purge", severity = "medium", minProviders = 1,
       source = "Unholy Mending (if a cast lands)", confidence = V },
     { id = "KR_CAPTAINS_BULWARK", need = "purge", alt = { "stop" }, severity = "medium", minProviders = 1,
@@ -774,6 +794,7 @@ end
 DD.AREAS = {
   AltarOfFangs = {
     AOF_PARALYZE = { 1 }, AOF_ENRAGE = { 1 }, AOF_PIERCING_HISS = { 1 }, AOF_CORROSIVE_FANGS = { 1, 2, 3 },
+    AOF_GROUP_DAMAGE = { 1, 2 },
     AOF_ENVENOM_INT = { 2, 3 }, AOF_ENVENOM_POISON = { 2, 3 }, AOF_EVOLVE = { 2, 3 }, AOF_HATCHLINGS = { 2 },
     AOF_MASS_ENVENOM = { 2, 3 },
   },
@@ -784,7 +805,7 @@ DD.AREAS = {
   },
   DenOfNalorakk = {
     DN_EFFIGY_CURSE = { 1 }, DN_EARTH_BOLT = { 1 }, DN_HEALING_BREEZE = { 1 }, DN_BREEZE_PURGE = { 1 },
-    DN_BLEED = { 1 }, DN_SOOTHE = { 1, 3 }, DN_SPARE = { 1, 3 }, DN_FRIGID_ROAR = { 2 }, DN_CRYO_SURGE = { 2 },
+    DN_BLEED = { 1 }, DN_SOOTHE = { 1, 3 }, DN_SPARE = { 1, 3 }, DN_NANEA_BOLT = { 3 }, DN_FRIGID_ROAR = { 2 }, DN_CRYO_SURGE = { 2 },
     DN_FREEDOM = { 2 }, DN_TANK = { 2, 3 }, DN_ARC_LIGHTNING = { 3 },
   },
   TheBlindingVale = {

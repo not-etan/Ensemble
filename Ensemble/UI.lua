@@ -3491,7 +3491,9 @@ function UI:BuildFriendsPicker()
   f.list = LineList(f, self.FRIENDS_PICKER_W - 20, 200)
   f.cancel = Button(f, "Cancel", 80, 22, function() f:Hide() end)
   f.cancel:SetPoint("BOTTOMRIGHT", -10, 10)
+  f:SetScript("OnShow", function() if ns.Friends and ns.Friends.Watch then ns.Friends:Watch(true) end end)
   f:SetScript("OnHide", function()
+    if ns.Friends and ns.Friends.Watch then ns.Friends:Watch(false) end
     local d = UI.reserveDialog
     if d and d.browse then d.browse:SetActive(false) end
   end)
@@ -4471,6 +4473,20 @@ end
 -- it works from our own button, confirmed October 16, 2026.) A premade group applying
 -- together is one application, invited as one.
 -- Returns can (bool), reason (string when it can't).
+-- Players invited from the listing who haven't answered yet: the game's count, else the
+-- tracker's applicants marked invited.
+function UI:PendingInviteCount()
+  if C_LFGList and C_LFGList.GetNumInvitedApplicantMembers then
+    local ok, n = pcall(C_LFGList.GetNumInvitedApplicantMembers)
+    if ok and tonumber(n) then return tonumber(n) end
+  end
+  local out = 0
+  for _, a in ipairs((ns.Tracker and ns.Tracker.applicants) or {}) do   -- one row per player
+    if a.status == "invited" then out = out + 1 end
+  end
+  return out
+end
+
 function UI:CanInvite(ev, ctx)
   if not (C_LFGList and C_LFGList.InviteApplicant) then return false, "Inviting from here isn't available in this client." end
   local status = ev and ev.members and ev.members[1] and ev.members[1].status
@@ -4484,6 +4500,9 @@ function UI:CanInvite(ev, ctx)
   -- A reserved slot (1.5.0) is still open in the game: your own click can fill it (your friend
   -- may apply through the listing).
   for _, n in pairs((ctx and ctx.reservedRoles) or {}) do open = open + n end
+  -- Invites still waiting for an answer take their spots too (1.7.2): without this, a group of
+  -- 2 with 3 invites out could still send a sixth. Same count Fill group uses (FG:CanInvite).
+  if ctx and ctx.open then open = math.max(0, open - UI:PendingInviteCount()) end
   if ctx and ctx.open and #(ev.members or {}) > open then
     return false, open == 0 and "Your group is full." or ("Only " .. open .. " open spot" .. (open > 1 and "s" or "") .. " for " .. #ev.members .. " players.")
   end

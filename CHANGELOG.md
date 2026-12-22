@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+- **Fixed, Best for the open slot:** in Essentials, a class's reason line now names a new raid buff only when it closes no gaps, as intended; the buff is still listed on hover.
+- **Dungeon data, checked again:** checked against Blizzard's hotfixes through December 21; nothing in them changes the data.
+- **Dungeon data:** Murder Row's Chaos Bolt (Lithiel Cinderfury) and Den of Nalorakk's Lightning Bolt from Loa Speaker Nanea now have their own rows, high like the other casts the guides ask you to keep a kick rotation on, so they show in Essentials and get owners on the Plan. Chaos Bolt is on Lithiel's boss card and is one of Fill group's default musts. Altar of Fangs asks for a healing cooldown or group defensive for Blood Sacrifice and Rattle. Kings' Rest's Minion of Zul purge row now names Shadow of Zul's Dark Revelation, which spawns them. Voidscar Arena's Shell Guard and the Blinding Vale's Potad-Toss no longer say to stop them with CC.
+- **Fixed, Invite button:** the Invite button on an applicant now counts invites still waiting for an answer, so it can no longer invite past five players (Fill group already did).
+- **Fixed, pasted comp strings:** a comp name from a pasted string can no longer carry text codes (such as a picture big enough to cover the screen) and is kept to 40 letters. A comp imported that way before is cleaned when you log in.
+- **Fixed, reset during a key:** /ens reset in the middle of a key no longer leaves group tracking running until you /reload.
+- **Faster:** Group Finder search results redraw without re-reading each listing on every scroll, the key's boss objectives are read once per update instead of twice, the open tab no longer redraws on every loading screen while the Mythic+ dungeon list differs from the addon's data, and friend and guild updates are only followed while the friends picker is open.
+
 ## 1.7.1
 - **Fixed, raid and other listings:** a Group Finder listing for a raid, a quest, PvP or a custom group no longer counts as hosting a key. The Applicant fit panel no longer opens beside the Group Finder for it, its applicants aren't rated (on the Applicants tab, under Composition's slots or in Blizzard's tooltips), and Fill group, Auto-fill and reserved slots stay off; the Applicants tab says why. A Mythic+ key for a dungeon outside Ensemble's data still counts when the game marks it as a dungeon.
 - **Patch 12.1.7:** updated for 12.1.7, now that it's live. The patch changes no class utility, dungeon or affix the addon tracks, and the dungeon data is checked against Blizzard's hotfixes through November 24.

@@ -96,7 +96,7 @@ end
 ---------------------------------------------------------------------------
 local BEST_SHOWN = 3
 local function IsBuffReason(text)
-  return text:find("boosts more of the group", 1, true) or text:find("benefits from your", 1, true)
+  return text:find("boosts more of the group", 1, true) or text:find(": new, boosts ", 1, true) or text:find("benefits from your", 1, true)
 end
 
 function UI:RenderBestForSlot(side, slotMembers, slotRoles, dungeonKey, settings, live)
