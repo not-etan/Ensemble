@@ -3904,10 +3904,7 @@ function UI:RenderFillBand(band, plan)
   band.line:SetText(line)
   local reserved = self:ReservedText()
   band.tip = UI.Plain(line) .. (reserved and ("\n" .. reserved) or "")
-  local nRes = #ns.Players:Reservations()
-  band.reserve.text:SetText(nRes > 0 and ("Reserved (" .. nRes .. ")") or "Reserve a slot")
-  band.reserve.tooltip = nRes > 0 and (reserved .. "\nClick to release one or reserve another.")
-    or "Hold an open slot for a friend who's joining: Fill group plans only the rest."
+  self:SyncReserveButton(band.reserve)
   band:SetBackdropBorderColor(unpack(border))
   band.auto:Sync()
   band.auto:SetShown(ns.Tracker.hosting and true or false)
@@ -4372,6 +4369,7 @@ function UI:BuildApplicantsPage()
     parts[#parts + 1] = "|T" .. r.icon .. ":11:11|t" .. r.hex .. r.word .. "|r"
   end
   legend:SetText(table.concat(parts, "   "))
+  ap.legend = legend
 
   -- Context line: party and open slots; sort + filter controls on the right.
   local view = function() return ns.db.settings.applicantView end
@@ -4393,6 +4391,7 @@ function UI:BuildApplicantsPage()
     prevBtn = b
   end
   local sortLbl = Text(page, 11, C.muted); sortLbl:SetPoint("RIGHT", prevBtn, "LEFT", -6, 0); sortLbl:SetText("Sort:")
+  ap.sortLbl = sortLbl
   ap.needs = Button(page, "What we need", 100, 20, function() UI:CopyNeedsText() end)
   SetFontSize(ap.needs.text, 11)
   ap.needs:SetPoint("RIGHT", sortLbl, "LEFT", -14, 0)
@@ -4436,7 +4435,7 @@ function UI:BuildApplicantsPage()
   band:SetScript("OnLeave", function(self) self:SetBackdropColor(unpack(C.btn)); if GameTooltip then GameTooltip:Hide() end end)
   band:Hide()
   ap.band = band
-  ap.left = left   -- the tour's Applicants step outlines the card column
+  ap.left, ap.top = left, top   -- the tour's Applicants step outlines the card column
   -- The line over the cards always has its room, so "+ 2 new" never pushes them down. It stays
   -- put when the cards scroll.
   ap.strip = CreateFrame("Frame", nil, left)
@@ -4470,6 +4469,68 @@ function UI:BuildApplicantsPage()
   local dt = AccentText(right); dt:SetPoint("TOPLEFT", 10, -8); dt:SetText("Applicant fit")
   ap.detailTitle = dt
   ap.detail = LineList(right, W - 24 - (CARD_W + 16) - 10 - 12, colH - 34):Fill(6, -28, -6, 6)
+  self:BuildApplicantsIdle()
+  -- What only means something with applicants; hidden while there's no dungeon listing.
+  ap.right = right
+  ap.hostOnly = { ap.legend, ap.context, ap.needs, ap.sortLbl, ap.hidePoor, sf, right }
+  for _, b in pairs(ap.sortBtns) do ap.hostOnly[#ap.hostOnly + 1] = b end
+end
+
+-- Not hosting (1.8.0): the card column becomes one short panel across the page, with what the tab
+-- is for, what to do next, and what's worth setting up before a listing. The dungeon and key level
+-- stay above it. It's the same frame, so the tour's step always has something to outline.
+UI.IDLE_TEXT = {
+  none = "You're not hosting. List your key in the Group Finder, and everyone who applies shows up here, rated on what they add to your group.",
+  member = "Your group isn't listed. Once its leader lists a key in the Group Finder, everyone who applies shows up here, rated on what they add to the group.",
+  other = "Your listing isn't for a dungeon (a raid, quest, PvP or custom group), so Ensemble doesn't rate its applicants.\n\nList a Mythic+ dungeon and applicants appear here, each rated against your current party and the key above.",
+}
+function UI:BuildApplicantsIdle()
+  local ap = self.ap
+  local f = CreateFrame("Frame", nil, ap.left)
+  f:SetPoint("TOPLEFT", 14, -14); f:SetPoint("BOTTOMRIGHT", -14, 14)
+  f.text = Text(f, 13, C.text); f.text:SetPoint("TOPLEFT", 0, 0)
+  local lbl = Text(f, 11, C.muted); lbl:SetPoint("BOTTOMLEFT", 0, 6); lbl:SetText("Before you list a key:")
+  f.needs = Button(f, "What we need", 110, 24, function() UI:CopyNeedsText() end)
+  f.needs:SetPoint("LEFT", lbl, "RIGHT", 10, 0)
+  f.needs.tooltip = ap.needs.tooltip
+  f.reserve = Button(f, "Reserve a slot", 110, 24, function(btn) UI:OpenReserveMenu(btn) end)
+  f.reserve:SetPoint("LEFT", f.needs, "RIGHT", 6, 0)
+  f.fill = Button(f, "Fill group settings", 130, 24, function() UI:OpenSettings("fill") end)
+  f.fill:SetPoint("LEFT", f.reserve, "RIGHT", 6, 0)
+  f.fill.tooltip = "Fill group looks for a full group among your applicants and invites it when you click. Set how complete it must be, who can be invited and Auto-fill."
+  for _, b in ipairs({ f.needs, f.reserve, f.fill }) do SetFontSize(b.text, 11) end
+  f:Hide()
+  ap.idle = f
+end
+
+-- why: nil while hosting a dungeon listing, else which line (UI.IDLE_TEXT).
+function UI:LayoutApplicants(why)
+  local ap = self.ap
+  local f, idle = ap.idle, why ~= nil
+  if ap.isIdle ~= idle then
+    ap.isIdle = idle
+    for _, w in ipairs(ap.hostOnly) do w:SetShown(not idle) end
+    f:SetShown(idle)
+    ap.left:ClearAllPoints()
+    if idle then
+      ap.left:SetPoint("TOPLEFT", 12, -48); ap.left:SetPoint("TOPRIGHT", -12, -48)
+    else
+      ap.left:SetPoint("TOPLEFT", 12, ap.top); ap.left:SetPoint("BOTTOMLEFT", 12, 12); ap.left:SetWidth(CARD_W + 16)
+    end
+  end
+  if not idle then return end
+  f.text:SetWidth((self.frame:GetWidth() or W) - 24 - 28)
+  f.text:SetText(self.IDLE_TEXT[why])
+  ap.left:SetHeight(14 + (f.text:GetStringHeight() or 13) + 14 + 24 + 14)
+  self:SyncReserveButton(f.reserve)
+end
+
+-- "Reserve a slot", or how many are and for whom (the Fill group band and the tab while not hosting).
+function UI:SyncReserveButton(b)
+  local n = #ns.Players:Reservations()
+  b.text:SetText(n > 0 and ("Reserved (" .. n .. ")") or "Reserve a slot")
+  b.tooltip = n > 0 and (self:ReservedText() .. "\nClick to release one or reserve another.")
+    or "Hold an open slot for a friend who's joining: Fill group plans only the rest."
 end
 
 -- The dungeon a tab's key level is for, and the place a level set there belongs to
@@ -4641,12 +4702,11 @@ function UI:RefreshApplicants()
   end
   if not showBand then ap.showPlan = false end
 
-  local msg
-  if not T.hosting and T.listedOther then
-    msg = "Your listing isn't for a dungeon (a raid, quest, PvP or custom group), so Ensemble doesn't rate its applicants.\n\nList a Mythic+ dungeon and applicants appear here, each rated against your current party and the key above."
-  elseif not T.hosting then
-    msg = "You're not hosting a Group Finder listing.\n\nList a group and applicants appear here, each rated against your current party and the key above."
-  end
+  -- Not hosting: one line instead of the columns. Right after the tab opens the tracker hasn't read
+  -- the listing yet, so the game is asked too (the page would switch over a moment later).
+  local kind = T.hosting and "dungeon" or T.listedOther and "other" or T:ListingKind()
+  self:LayoutApplicants(kind ~= "dungeon" and (kind == "other" and "other"
+    or (IsInGroup and IsInGroup() and UnitIsGroupLeader and not UnitIsGroupLeader("player")) and "member" or "none") or nil)
 
   -- Sort and filter a copy (the evaluation list is shared with the Group Finder panel).
   local view = ns.db.settings.applicantView
@@ -4689,7 +4749,8 @@ function UI:RefreshApplicants()
   local listed = 0
   for _, row in ipairs(rows) do if not row.gone then listed = listed + 1 end end
   hidden = #allEvals - listed - #waiting   -- one that turned Poor under the mouse is still on screen
-  if not msg and #rows == 0 then
+  local msg
+  if #rows == 0 then
     msg = hidden > 0 and (hidden .. " applicant" .. (hidden > 1 and "s" or "") .. " hidden by \"Hide Poor\".")
       or "No applicants yet. Ratings appear as soon as someone applies."
   end

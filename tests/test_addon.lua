@@ -9048,7 +9048,7 @@ do
   ok(#tipLines == 0, "raid listing: no Ensemble lines on Blizzard's applicant tooltip")
   ok(not e.Players:Listed(), "raid listing: reserved slots don't belong to it (a reservation keeps waiting for a dungeon listing)")
   UI:Show("applicants"); RunTimers()
-  ok(UI.ap.empty:IsShown() and tostring(UI.ap.empty:GetText()):find("isn't for a dungeon", 1, true), "Applicants tab says why it's empty")
+  ok(UI.ap.idle:IsShown() and tostring(UI.ap.idle.text:GetText()):find("isn't for a dungeon", 1, true), "Applicants tab says why it's empty")
   ok(UI:CompMode() == "builder", "alone with a raid listing, Composition stays on the planner")
   ROSTER.party1 = { guid = "Q", name = "Kai", class = "MAGE", spec = 63, role = "DAMAGER" }
   T:Rescan(); RunTimers()
@@ -11023,7 +11023,7 @@ do
   change(function() APPLICANTS[3] = nil; APPLICANTS[4] = nil end)
   ok(cards():find("Cedar") and cards():find("Delta") and tag(card("Cedar")) == "GONE", "97: two left")
   change(function() LISTING, APPLICANTS = nil, {} end)
-  ok(cards() == "" and ap.empty:IsShown() and ap.empty:GetText():find("not hosting", 1, true) and not ap.new:IsShown() and not ap.strip:IsShown(),
+  ok(cards() == "" and ap.idle:IsShown() and ap.idle.text:GetText():find("not hosting", 1, true) and not ap.new:IsShown() and not ap.strip:IsShown(),
     "97: the listing ended: no card is left to click")
   T:Release("test97")
   -- (d) Joined, turned down, timed out; and a click that comes too late.
@@ -12416,8 +12416,121 @@ do
   ROSTER, LISTING, APPLICANTS, ACTIVE_CHALLENGE, INSTANCE, OWNED_KEY = ROSTER0, LISTING0, APPLICANTS0, nil, nil, nil
   EnsembleDB = nil
 end
--- (slot 105 start)
--- (slot 105 end)
+
+-- The Applicants tab while not hosting (1.8.0): one line and what's worth doing before a listing.
+do
+  local ROSTER0, LISTING0, APPLICANTS0, lead0, group0 = ROSTER, LISTING, APPLICANTS, UnitIsGroupLeader, IsInGroup
+  ROSTER = { player = { guid = "P-1", name = "Me", class = "MAGE", spec = 63, role = "DAMAGER" } }
+  LISTING, LISTING_INFO, APPLICANTS, ACTIVE_CHALLENGE, INSTANCE, OWNED_KEY = nil, nil, {}, nil, nil, nil
+  EnsembleDB = nil
+  local e = boot()
+  local UI, T = e.UI, e.Tracker
+  UI:Show("applicants"); RunTimers()
+  local ap = UI.ap
+  local function rescan() T:Rescan(); RunTimers(); UI:Refresh() end
+  local function hostParts() local l = { ap.legend, ap.context, ap.needs, ap.sortLbl, ap.hidePoor, ap.sf, ap.right }; for _, b in pairs(ap.sortBtns) do l[#l + 1] = b end; return l end
+  local function all(shown) for _, w in ipairs(hostParts()) do if (w:IsShown() and true or false) ~= shown then return false end end return true end
+
+  -- Alone, nothing listed.
+  ok(ap.idle:IsShown() and all(false) and not ap.band:IsShown() and not ap.strip:IsShown(), "not hosting: no columns, sort, filter, legend or band")
+  local text = ap.idle.text:GetText()
+  ok(not text:find("\n") and text:find("List your key in the Group Finder", 1, true) and text:find("everyone who applies shows up here", 1, true),
+    "one line: what to do next and what the tab is for")
+  ok(ap.left:IsShown() and ap.dungeonBtn:IsShown() and ap.minus:IsShown() and ap.level:IsShown() and ap.auto:IsShown(), "the dungeon and the key level stay")
+  -- What's useful before a listing, one click away.
+  ap.idle.reserve:Click()
+  ok(UI.reserveDialog:IsShown() and UI.reserveDialog.st.mode == "reserve", "Reserve a slot opens its dialog")
+  UI.reserveDialog:Hide()
+  local menu
+  local showMenu = UI.ShowMenu
+  UI.ShowMenu = function(_, _, items) menu = items end
+  e.db.reserved.list = { { specID = 257, full = "Ann-Realm" } }
+  e:Fire("RESERVED_CHANGED"); RunTimers()
+  ok(ap.idle.reserve.text:GetText() == "Reserved (1)" and ap.idle.reserve.tooltip:find("Reserved: ", 1, true), "it counts what's reserved, and names it on hover")
+  ap.idle.reserve:Click()
+  ok(menu and menu[2].text:find("^Release: "), "and then offers to release it")
+  UI.ShowMenu = showMenu
+  e.db.reserved.list = {}
+  local copied
+  local copy = UI.CopyNeedsText
+  UI.CopyNeedsText = function() copied = true end
+  ap.idle.needs:Click()
+  UI.CopyNeedsText = copy
+  ok(copied, "What we need, for the listing you're about to make")
+  ap.idle.fill:Click(); RunTimers()
+  ok(UI.currentTab == "settings" and UI.settingsSection == "fill", "Fill group settings opens that section")
+  UI:Show("applicants"); RunTimers()
+
+  -- In someone else's group: its leader lists the key. With the lead: you do.
+  IsInGroup = function() return true end
+  UnitIsGroupLeader = function() return false end
+  UI:Refresh()
+  ok(ap.idle.text:GetText():find("Once its leader lists a key", 1, true), "in a group you don't lead, the leader is the one to list it")
+  UnitIsGroupLeader = function() return true end
+  UI:Refresh()
+  ok(ap.idle.text:GetText() == text, "with the lead: list your key")
+  UnitIsGroupLeader, IsInGroup = lead0, group0
+
+  -- A raid or other listing keeps its message, without the empty columns.
+  LISTING, LISTING_INFO = "Manaforge Omega", { categoryID = 3 }
+  rescan()
+  ok(T.listedOther and ap.idle:IsShown() and all(false) and ap.idle.text:GetText():find("Your listing isn't for a dungeon (a raid, quest, PvP or custom group), so Ensemble doesn't rate its applicants.", 1, true),
+    "a raid listing: its own message, no columns")
+
+  -- A dungeon listing: today's page, with its own message while nobody has applied.
+  LISTING, LISTING_INFO = "Murder Row (Mythic Keystone)", nil
+  rescan()
+  ok(T.hosting and not ap.idle:IsShown() and all(true) and ap.band:IsShown() and ap.strip:IsShown(), "listed: the columns, sort and filter, legend and Fill group are back")
+  ok(ap.empty:IsShown() and ap.empty:GetText() == "No applicants yet. Ratings appear as soon as someone applies.", "nobody has applied: today's message")
+  local pts = rawget(ap.left, "_points")
+  ok(#pts == 2 and pts[1][3] == ap.top and pts[2][1] == "BOTTOMLEFT" and ap.left:GetWidth() < 500, "the card column has its own width and full height again")
+  -- Without the lead the cards still say why they can't invite.
+  APPLICANTS = { [1] = { { name = "Shamy-Realm", class = "SHAMAN", role = "HEALER", spec = 264 } } }
+  ROSTER.party1 = { guid = "P-2", name = "Kai", class = "WARRIOR", spec = 73, role = "TANK" }
+  UnitIsGroupLeader = function() return false end
+  local invite0 = C_LFGList.InviteApplicant
+  C_LFGList.InviteApplicant = function() end
+  rescan()
+  ok(all(true) and ap.cards[1]:IsShown() and not ap.cards[1].inv:IsEnabled() and tostring(ap.cards[1].inv.tooltip):find("Only the group leader (or an assistant) can invite.", 1, true),
+    "no lead: the reason stays on the Invite button")
+  C_LFGList.InviteApplicant = invite0
+  UnitIsGroupLeader, ROSTER.party1 = lead0, nil
+  -- Opening the tab on a listing goes straight to the columns, before the tracker has read it.
+  UI:Hide(); RunTimers()
+  ok(not T.hosting, "the tracker rests while the window is closed")
+  UI:Show("applicants")
+  ok(not T.hosting and not ap.idle:IsShown() and all(true), "a listed key never shows the not-hosting line for a moment")
+  RunTimers()
+  -- The listing ends while a player is picked: nothing of the old list is left.
+  LISTING, APPLICANTS = nil, {}
+  rescan()
+  ok(ap.idle:IsShown() and all(false) and not ap.cards[1]:IsShown() and not ap.showPlan, "the listing ends: back to the line")
+
+  -- The panel is as tall as its text (it wraps at 125% or for the raid message).
+  local h1 = ap.left:GetHeight()
+  ap.idle.text.GetStringHeight = function() return 48 end
+  UI:Refresh()
+  ok(ap.left:GetHeight() == h1 + 36, "the panel grows with its text")
+  ap.idle.text.GetStringHeight = nil
+
+  -- The tour's step outlines what's there; the hosting tip waits for the band it points at.
+  local Tour = e.Tour
+  Tour:Start(); Tour.frame.next:Click()
+  local target = Tour.STEPS[2].target()
+  ok(Tour.step == 2 and UI.currentTab == "applicants" and target:IsShown() and target == ap.left and ap.idle:IsShown() and Tour.hl:IsShown(),
+    "the tour's Applicants step outlines the panel while not hosting")
+  Tour:Stop()
+  e.db.tipsSeen = {}
+  UI:Refresh()
+  ok(Tour.tipShowing == nil and not e.db.tipsSeen.hosting, "no hosting tip without a listing")
+  LISTING = "Murder Row (Mythic Keystone)"
+  rescan()
+  ok(Tour.tipShowing and Tour.tipShowing.id == "hosting" and Tour.tipShowing.target() == ap.band and ap.band:IsShown(), "listed: the tip, on the band")
+  Tour:HideTip()
+  UI:Hide()
+  ROSTER, LISTING, APPLICANTS = ROSTER0, LISTING0, APPLICANTS0
+  EnsembleDB = nil
+end
 
 -- 106. Review fixes B
 -- (slot 106 start)
