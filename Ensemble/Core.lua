@@ -638,6 +638,7 @@ ns.state = {
   autoDungeon = nil,    -- key detected from the Group Finder listing or the dungeon you're in (live only)
   autoSource = nil,     -- "listing" | "zone"
   liveDungeon = "AUTO", -- Live/Applicants pick for this session: "AUTO", "NONE" or a key
+  livePickDetected = nil, -- the dungeon that was detected when it was picked (the pick holds until another one is)
   keySig = nil,         -- your keystone and the running key as last seen (ns:CheckKeystoneChange)
   handLevels = {},      -- key levels set by hand: dungeon key or "NONE" -> { level, places } (ns:SetKeyLevel)
 }
@@ -771,8 +772,7 @@ ns.keyLevelPlaces = {
   live = function()
     local pick = ns.state.liveDungeon or "AUTO"
     if pick == "NONE" then return nil elseif pick ~= "AUTO" then return pick end
-    if ns.db.settings.liveAutoDungeon == false then return nil end
-    return ns.Tracker:DetectListingDungeon() or ns:CurrentInstanceDungeon()
+    return (ns.Tracker:DetectDungeon())
   end,
   planner = function() return (ns:GetEffectiveDungeon(false)) end,
 }
@@ -873,7 +873,10 @@ end
 function ns:SetManualDungeon(key, live)
   if key ~= "NONE" and key ~= "AUTO" and not (ns.Dungeons and ns.Dungeons.list[key]) then key = "NONE" end
   live = IsLive(self, live)
-  if live then self.state.liveDungeon = key else self.db.selectedDungeon = key end
+  if live then
+    self.state.liveDungeon = key
+    self.state.livePickDetected = key ~= "AUTO" and (self.Tracker:DetectDungeon()) or nil
+  else self.db.selectedDungeon = key end
   self:Fire("DUNGEON_CHANGED")
 end
 

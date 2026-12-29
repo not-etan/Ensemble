@@ -134,7 +134,7 @@ function Tracker:Release(owner)
   inspectPending = nil
   wipe(inspectQueue)
   wipe(forceInspect); wipe(roleRecheck)
-  ns.state.autoDungeon = nil
+  ns.state.autoDungeon, ns.state.autoSource = nil, nil
   -- Nothing is listening anymore, so the roster would go stale: the next owner starts from an
   -- empty one instead of the previous group's (1.6.5, B3: a key could be saved with it).
   self.members, self.applicants, self.hosting, self.listedOther = {}, {}, false, false
@@ -277,6 +277,18 @@ local function DetectListingDungeon()
 end
 
 function Tracker:DetectListingDungeon() return DetectListingDungeon() end
+
+-- The dungeon your group is on, as the game says it: your listing's first, else the one you're
+-- in. Returns key, "listing" | "zone"; nil with nothing detected or "auto dungeon" off in Settings.
+-- ns.state.autoDungeon is this answer, kept while somebody holds the tracker.
+function Tracker:DetectDungeon()
+  if ns.db.settings.liveAutoDungeon == false then return nil end
+  local key = DetectListingDungeon()
+  if key then return key, "listing" end
+  key = ns:CurrentInstanceDungeon()
+  if key then return key, "zone" end
+  return nil
+end
 
 -- What kind of listing you have (1.7.1): nil (none), "dungeon" (a Season dungeon, or an
 -- activity the game marks Mythic+) or "other" (a raid, quest, PvP or custom listing). Only a
@@ -489,22 +501,15 @@ function Tracker:Rescan()
   end
   for id in pairs(firstSeen) do if not listed[id] then firstSeen[id] = nil end end
 
-  -- Auto dungeon for Live/Applicants: the listing first, else the dungeon you're in.
-  local auto, autoSource = nil, nil
-  if ns.db.settings.liveAutoDungeon ~= false then
-    auto = DetectListingDungeon()
-    if auto then autoSource = "listing"
-    else
-      auto = ns:CurrentInstanceDungeon()
-      if auto then autoSource = "zone" end
-    end
-  end
+  -- Auto dungeon for Live/Applicants.
+  local auto, autoSource = self:DetectDungeon()
   if auto ~= ns.state.autoDungeon or autoSource ~= ns.state.autoSource then
-    local changedKey = auto ~= ns.state.autoDungeon
     ns.state.autoDungeon, ns.state.autoSource = auto, autoSource
-    -- A new listing or a new dungeon: drop this session's manual Live pick so the
-    -- default follows the group again. Never touches the Builder pick.
-    if changedKey and auto then ns.state.liveDungeon = "AUTO" end
+    -- A new listing or a new dungeon: drop this session's manual Live pick so the default
+    -- follows the group again. New = not the one detected when it was picked: this also runs
+    -- when a tab or the window opens again, and the same dungeon found again isn't a change
+    -- (1.7.2, API-1). Never touches the Builder pick.
+    if auto and auto ~= ns.state.livePickDetected then ns.state.liveDungeon = "AUTO" end
     ns:Fire("DUNGEON_CHANGED")
   end
 

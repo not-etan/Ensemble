@@ -10335,6 +10335,68 @@ do
   ROSTER, LISTING, OWNED_KEY, OWNED_LEVEL, ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL, INSTANCE, CURRENT_AFFIXES = unpack(saved, 1, 8)
 end
 
+-- API-1: a dungeon picked by hand in a group holds while the detected one stays the same, also when
+-- the roster tracker stopped in between (another tab, the window closed); so does its key level.
+do
+  local saved = { ROSTER, LISTING, OWNED_KEY, OWNED_LEVEL, INSTANCE, INSPECT_CACHE, CURRENT_AFFIXES }
+  EnsembleDB = nil
+  ROSTER = { player = { guid = "P1", name = "Me", class = "MAGE", spec = 63, role = "DAMAGER" },
+    party1 = { guid = "P2", name = "Ann", class = "WARRIOR", spec = 73, role = "TANK" } }
+  INSPECT_CACHE, LISTING, OWNED_KEY, OWNED_LEVEL, CURRENT_AFFIXES = { P2 = 73 }, nil, nil, nil, {}
+  INSTANCE = { "Kings' Rest", "party" }
+  local nsA = boot()
+  local UI, T = nsA.UI, nsA.Tracker
+  nsA.db.settings.bossWindow.autoOpen = false
+  nsA.db.settings.compMode = "party"
+  local function fire(ev)
+    for _, fr in ipairs(ALLFRAMES) do if fr._events[ev] and fr._scripts.OnEvent then fr._scripts.OnEvent(fr, ev) end end
+    RunTimers()
+  end
+  local function now() return tostring((nsA:GetEffectiveDungeon(true))) .. " " .. tostring((nsA:KeyLevel("RubyLifePools"))) end
+  local function list(name) LISTING = name; fire("LFG_LIST_ACTIVE_ENTRY_UPDATE") end
+  local function zone(name) INSTANCE = name and { name, "party" } or nil; fire("ZONE_CHANGED_NEW_AREA") end
+  local function pick() nsA:SetManualDungeon("RubyLifePools", true); nsA:SetKeyLevel("RubyLifePools", 14, "live"); RunTimers() end
+  fire("PLAYER_ENTERING_WORLD")
+  UI:Show("composition"); RunTimers()
+  ok(now() == "KingsRest nil", "API-1: the dungeon you're in: " .. now())
+  pick()
+  UI:SetTab("history"); RunTimers()
+  ok(not T.enabled and nsA.state.autoDungeon == nil and nsA.state.autoSource == nil, "API-1: nothing holds the roster on History")
+  UI:SetTab("composition"); RunTimers()
+  ok(now() == "RubyLifePools 14", "API-1: back from another tab: " .. now())
+  UI:Hide(); RunTimers()
+  UI:Show("applicants"); RunTimers()
+  ok(now() == "RubyLifePools 14" and UI.ap.level:GetText() == "+14", "API-1: the window closed and opened: " .. now())
+  -- Stepping out and back in isn't another dungeon.
+  zone(nil); zone("Kings' Rest")
+  ok(now() == "RubyLifePools 14", "API-1: out and back into the same dungeon: " .. now())
+  zone("Murder Row")
+  ok(now() == "MurderRow nil" and nsA:GetDungeonPick(true) == "AUTO", "API-1: another dungeon drops both: " .. now())
+  -- The change happens while the window is closed: seen when it opens.
+  pick()
+  UI:Hide(); RunTimers()
+  zone("Den of Nalorakk")
+  UI:Show("composition"); RunTimers()
+  ok(now() == "DenOfNalorakk nil", "API-1: another dungeon while the window was closed: " .. now())
+  -- Picked with nothing detected: the first dungeon found is a change.
+  zone(nil); pick()
+  UI:SetTab("history"); UI:SetTab("composition"); RunTimers()
+  ok(now() == "RubyLifePools 14", "API-1: nothing detected, a tab switch: " .. now())
+  zone("Den of Nalorakk")
+  ok(now() == "DenOfNalorakk nil", "API-1: then a dungeon is found: " .. now())
+  -- A listing counts the same way; "no dungeon" is a pick too.
+  pick()
+  list("Murder Row (Mythic Keystone)")
+  ok(now() == "MurderRow nil", "API-1: your listing for another dungeon: " .. now())
+  nsA:SetManualDungeon("NONE", true); RunTimers()
+  UI:SetTab("history"); UI:SetTab("composition"); RunTimers()
+  ok(nsA:GetDungeonPick(true) == "NONE" and nsA:GetEffectiveDungeon(true) == nil, "API-1: No dungeon holds too")
+  list(nil)
+  ok(nsA:GetEffectiveDungeon(true) == "DenOfNalorakk", "API-1: the listing ends inside another dungeon: that one counts")
+  UI:Hide(); RunTimers()
+  ROSTER, LISTING, OWNED_KEY, OWNED_LEVEL, INSTANCE, INSPECT_CACHE, CURRENT_AFFIXES = unpack(saved, 1, 7)
+end
+
 -- 97. Applicants: steady list and compare
 -- (slot 97 start)
 -- (slot 97 end)
