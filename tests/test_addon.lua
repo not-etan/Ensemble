@@ -229,7 +229,7 @@ DD.list.FakeDungeon = nil
 r = A:Analyze(noPoison, nil, ns.db.settings); ok(r.dungeon == nil, "nil dungeon")
 r = A:Analyze(noPoison, "Nope", ns.db.settings); ok(r.dungeon.unknown, "unknown dungeon flagged")
 
--- 7. Holy Paladin fallback brez
+-- 7. A Paladin's fallback brez
 r = A:Analyze({ { specID = 65 }, { specID = 71 } }, nil, ns.db.settings)
 ok(r.brez.fallbackOnly and hasFinding(r, "Intercession"), "Intercession is fallback-only")
 r = A:Analyze({ { specID = 65 }, { specID = 250 } }, nil, ns.db.settings)
@@ -9450,6 +9450,30 @@ do
   local ic = p.byReq.TOS_IMBUED_CONDUCTION
   ok(ic.primary and ic.primary.cd == 120 and table.concat(ic.notes, " "):find("Only Mass Dispel (120s): one cleanse per 120s - plan defensives.", 1, true),
     "Mass Dispel alone: " .. table.concat(ic.notes, " "))
+  EnsembleDB = nil
+end
+
+-- 9b: Intercession is every Paladin's (the note always said "Holy Paladin's"), on its real terms: 3 Holy
+-- Power, whoever else is in the group. Counting it only as a fallback is Ensemble's own call.
+do
+  EnsembleDB = nil
+  local e = boot()
+  local A, UD, set = e.Analysis, e.UD, e.db.settings
+  local function finding(r, words) for _, f in ipairs(r.findings) do if f.text:find(words, 1, true) then return f end end end
+  for _, id in ipairs({ 65, 66, 70 }) do
+    local name = UD:GetSpec(id).name
+    local r = A:Analyze({ { specID = id }, { specID = 71 } }, nil, set)
+    local f = finding(r, "Battle rez only via")
+    local plain = f and f.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("|H.-|h(.-)|h", "%1"):gsub("[%[%]]", ""):gsub("%s+", " ")
+    ok(r.brez.fallbackOnly and plain == "Battle rez only via a Paladin's Intercession, which costs 3 Holy Power.", name .. " Paladin: " .. tostring(plain))
+    local tag = table.concat(A.Labels(r.brez.providers, "battle_rez"), " ")
+    ok(tag:find("(costs 3 Holy Power)", 1, true) and not tag:find("only when", 1, true), name .. ": listed with what it costs, not with a condition the game doesn't have")
+    r = A:Analyze({ { specID = id }, { specID = 250 } }, nil, set)
+    ok(r.brez.count == 1 and not r.brez.fallbackOnly and not finding(r, "Single battle rez") and not finding(r, "Battle rez only"),
+      name .. " beside a Death Knight: the Paladin can still bring them back, so no single-source note")
+  end
+  ok(finding(A:Analyze({ { specID = 250 }, { specID = 71 } }, nil, set), "Single battle rez source"), "a Death Knight alone keeps it")
+  ok(finding(A:Analyze({ { classFile = "PALADIN" }, { specID = 71 } }, nil, set), "Battle rez only via a Paladin's"), "a Paladin whose spec isn't known: the same note")
   EnsembleDB = nil
 end
 

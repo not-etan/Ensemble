@@ -20,7 +20,7 @@
 --   long-cooldown or unconfirmed source, or a member whose spec isn't known. Optional talents
 --   count when What to check's "Count optional talents" is on (the default; the author's call,
 --   October 24, 2026, after the strict full-close test left Freedom to Mistweaver Monks only).
---   A fallback battle rez (Holy Paladin's Intercession, when no Death Knight, Druid or Warlock
+--   A fallback battle rez (a Paladin's Intercession, when no Death Knight, Druid or Warlock
 --   is in the group) counts as a THIN battle rez: Relaxed and Standard pass, Strict doesn't.
 -- Filters: minimum M+ rating and item level (each from "Suggested for the key", your listing's
 -- minimums or a number you set), the leaver flag, and missing data. A premade is all-or-nothing.

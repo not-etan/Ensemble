@@ -223,13 +223,18 @@ local function Generic(r, resolved, settings)
   r.brez.count = #brez
   r.brez.providers = brez
   r.brez.fallbackOnly = (#brez > 0 and brez[1].entry.fallback) and true or false
+  -- A Paladin beside the Death Knight, Druid or Warlock can still bring them back.
+  for _, m in ipairs(resolved) do
+    local e = BestSource(m, "battle_rez", settings)
+    if e and e.fallback and not r.brez.fallbackOnly then r.brez.spare = true end
+  end
   if n > 0 then
     if #brez == 0 then
       AddFinding(r, "brez", "high", "No battle resurrection.", "no battle rez", "battle_rez")
     elseif r.brez.fallbackOnly then
       local inter = ns.Links and ns.Links:Ability("Intercession", "battle_rez") or "Intercession"
-      AddFinding(r, "brez", "medium", "Battle rez only via Holy Paladin's " .. inter .. " fallback.", "only a fallback battle rez", "battle_rez")
-    elseif #brez == 1 then
+      AddFinding(r, "brez", "medium", "Battle rez only via a Paladin's " .. inter .. ", which costs 3 Holy Power.", "only a fallback battle rez", "battle_rez")
+    elseif #brez == 1 and not r.brez.spare then
       AddFinding(r, "brez", "low", "Single battle rez source - if that player dies there is no rez.", "a single battle rez", "battle_rez")
     end
   end

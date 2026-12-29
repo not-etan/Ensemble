@@ -20,7 +20,8 @@
 --   core        = with talent: a talent every build takes (interrupts, the class dispel or
 --                 purge, a healer's signature cooldown). Shown as a talent, counted as reliable.
 --   pet         = depends on a specific pet being out
---   conditional = string; only applies under a condition (e.g. fallback battle rez)
+--   conditional = string; a catch worth showing (which pet it needs, what it costs)
+--   fallback    = counts only when nobody in the group has another source of the need
 --   verify      = not confirmed for 12.1
 -- Any of long/talent (unless core)/pet/conditional/verify makes a source "soft" (a weaker single point
 -- of failure in the dungeon readiness check).
@@ -467,10 +468,12 @@ local CLASSES = {
       external_defensive = { A("Blessing of Protection", TAL), A("Blessing of Sacrifice", TAL) },
       dispel_poison = { A("Cleanse Toxins", CORE) },
       dispel_disease = { A("Cleanse Toxins", CORE) },
-      -- Spec notes: Intercession substitutes a combat rez only when no DK/Druid/Warlock.
-      -- `fallback = true`: counts only when the group has no unconditional source.
-      -- Baseline for every Paladin spec in 12.1.
-      battle_rez = { A("Intercession", { conditional = "only when no DK/Druid/Warlock", fallback = true }) },
+      -- Every Paladin spec learns Intercession (level 19): a combat resurrection under the same
+      -- group limit as the others, for 3 Holy Power and a 2 s cast, whoever else is in the group
+      -- (Wowhead's spell page, Icy Veins' 12.1.7 Protection and Retribution spell lists).
+      -- `fallback = true` is Ensemble's own call, not a rule of the game: the others cost no Holy
+      -- Power, so it counts only when the group has none of them, and then as a thin battle rez.
+      battle_rez = { A("Intercession", { conditional = "costs 3 Holy Power", fallback = true }) },
     },
     cc = {
       CC("Hammer of Justice", "stun", { stop = true }),
