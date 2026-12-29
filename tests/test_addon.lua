@@ -12101,6 +12101,158 @@ do
 end
 
 -- 105. Review fixes A
+-- Learning or Expert (1.8.0): one question before the tour, the first time the window opens.
+do
+  KEEP_TOUR, KEEP_VIEW, KEEP_TIPS = true, true, true
+  local ROSTER0, LISTING0, APPLICANTS0 = ROSTER, LISTING, APPLICANTS
+  local function fresh(saved)
+    ROSTER = { player = { guid = "P-1", name = "Me", class = "MAGE", spec = 63, role = "DAMAGER" } }
+    LISTING, LISTING_INFO, APPLICANTS, ACTIVE_CHALLENGE, INSTANCE, OWNED_KEY = nil, nil, {}, nil, nil, nil
+    InCombatLockdown = function() return false end
+    TIMERS = {}
+    EnsembleDB = saved
+    local n = boot()
+    return n, n.UI, n.Tour
+  end
+  local function open(U) U:Hide(); U:Show(); RunTimers() end
+
+  -- The first open: the question, and nothing else.
+  local n1, U1, T1 = fresh(nil)
+  ok(U1:CurrentSettingsPreset() == "learning", "a new player's settings are Learning's")
+  U1:Show(); RunTimers()
+  ok(T1:Asking() and not T1:IsActive() and not n1.db.tourSeen, "first open: the question comes before the tour")
+  ok(not (U1.whatsNew and U1.whatsNew:IsShown()), "no What's new with it")
+  local box = T1.question.box
+  ok(box.title:GetText() == "How much explaining do you want?" and #box.cards == 2, "one question, two choices")
+  ok(box.cards[1].title:GetText() == "Learning" and box.cards[2].title:GetText() == "Expert", "Learning first, then Expert")
+  ok(box.note:GetText():find("Settings > General", 1, true) and box.note:GetText():find("any time", 1, true), "it says where to change it")
+  -- What each choice says is what its preset does.
+  local PL, PE = U1.PRESETS_SETTINGS.learning, U1.PRESETS_SETTINGS.expert
+  ok(PL.explain and PL.view == "essentials" and PL.chatStyle == "full" and not PL.hidePoor
+    and box.cards[1].body:GetText() == PL.plain and PL.plain:find("explained", 1, true) and PL.plain:find("what matters most", 1, true)
+    and PL.plain:find("in full", 1, true) and PL.plain:find("every applicant is listed", 1, true), "Learning's line matches the preset")
+  ok(not PE.explain and PE.view == "everything" and PE.chatStyle == "short" and PE.hidePoor
+    and box.cards[2].body:GetText() == PE.plain and PE.plain:find("without the explanations", 1, true) and PE.plain:find("every row", 1, true)
+    and PE.plain:find("shorter", 1, true) and PE.plain:find("Poor are hidden", 1, true), "Expert's line matches the preset")
+  -- Expert: the preset, then the tour from its first step, in Everything's words.
+  box.cards[2]:Click(); RunTimers()
+  ok(U1:CurrentSettingsPreset() == "expert" and n1.db.settings.explain == false and n1.db.settings.applicantView.hidePoor == true, "Expert sets the preset")
+  ok(not T1:Asking() and T1:IsActive() and T1.step == 1 and U1.currentTab == "composition" and n1.db.tourSeen, "and leads into the tour")
+  ok(T1.frame.body:GetText():find("beside it is every need", 1, true), "the Composition step describes the view that's shown")
+  local all = true
+  for i = 1, #T1.STEPS do
+    if i > 1 then T1.frame.next:Click() end
+    local a, b = T1.STEPS[i].target()
+    all = all and T1.step == i and a ~= nil and a:IsShown() and (b == nil or b:IsShown()) and T1.hl:IsShown()
+  end
+  ok(all, "every step outlines something on the Everything view too")
+  T1:Stop(); open(U1)
+  ok(not T1:Asking() and not T1:IsActive(), "asked once")
+
+  -- Learning: nothing changes but the tour that follows.
+  local n2, U2, T2 = fresh(nil)
+  U2:Show(); RunTimers()
+  T2.question.box.cards[1]:Click(); RunTimers()
+  ok(U2:CurrentSettingsPreset() == "learning" and T2:IsActive() and T2.step == 1 and not T2:Asking(), "Learning: the preset and the tour")
+  ok(T2.frame.body:GetText():find("only what's missing", 1, true), "in Essentials' words")
+  T2:Stop()
+
+  -- Escape closes the whole window: Learning, and the tour the next time. No second question.
+  local n3, U3, T3 = fresh(nil)
+  U3:Show(); RunTimers()
+  -- Hidden with the interface (Alt+Z): OnHide runs while the window still counts as shown.
+  U3.frame:GetScript("OnHide")(U3.frame)
+  ok(T3:Asking() and not n3.db.levelAsked, "hiding the interface doesn't answer it")
+  U3.frame:Hide()   -- what Escape does (UISpecialFrames)
+  ok(not T3:Asking() and U3:CurrentSettingsPreset() == "learning" and not n3.db.tourSeen, "closed without an answer: Learning")
+  U3:Show(); RunTimers()
+  ok(not T3:Asking() and T3:IsActive() and T3.step == 1, "the next open is the tour, not the question again")
+  T3:Stop()
+
+  -- Never in combat or in a key; one that starts under the question only puts it off.
+  local n4, U4, T4 = fresh(nil)
+  InCombatLockdown = function() return true end
+  U4:Show(); RunTimers()
+  ok(not T4:Asking() and not T4:IsActive(), "no question in combat")
+  InCombatLockdown = function() return false end
+  open(U4)
+  ok(T4:Asking(), "the next open asks")
+  n4:Fire("BOSS_COMBAT", true)
+  ok(not T4:Asking() and U4.frame:IsShown() and not T4:IsActive(), "combat takes it away, not the window")
+  open(U4)
+  ok(T4:Asking() and not n4.db.levelAsked, "still unanswered, so it's asked again")
+  ACTIVE_CHALLENGE = 2
+  U4:Refresh()
+  ok(not T4:Asking(), "a key that starts under it takes it away too")
+  open(U4)
+  ok(not T4:Asking() and not T4:IsActive(), "no question inside a key")
+  ACTIVE_CHALLENGE = nil
+  open(U4)
+  ok(T4:Asking(), "after the key it's asked")
+  -- A listing opens the window's Applicants tab on its own: the question stays, then the tour.
+  U4:OnListingUpdate("LFG_LIST_ACTIVE_ENTRY_UPDATE")
+  LISTING = "Murder Row (Mythic Keystone)"
+  U4:OnListingUpdate("LFG_LIST_ACTIVE_ENTRY_UPDATE"); RunTimers()
+  ok(U4.currentTab == "applicants" and T4:Asking() and T4.tipShowing == nil and not n4.db.tipsSeen.hosting,
+    "a new listing switches the tab behind it, and no tip is used up under it")
+  T4.question.box.cards[1]:Click(); RunTimers()
+  ok(T4:IsActive() and T4.step == 1, "the answer still leads into the tour")
+  T4:Stop()
+
+  -- The window opened on a tab (a listing, the minimap's right-click): not asked, like the tour.
+  local n5, U5, T5 = fresh(nil)
+  U5:Show("applicants"); RunTimers()
+  ok(not T5:Asking() and not T5:IsActive() and not n5.db.levelAsked, "opened on a tab: neither the question nor the tour")
+  -- "Take the tour" before any plain open: the tour, and it counts as seen, as before.
+  open(U5)
+  ok(T5:Asking(), "the first plain open asks")
+  T5:Start()
+  ok(not T5:Asking() and T5:IsActive(), "a tour started by hand closes the question")
+  T5:Stop()
+
+  -- Existing players: never asked. Someone who changed a setting before their first tour isn't either.
+  local _, U6, T6 = fresh({ tourSeen = true, lastSeenVersion = "1.7.1" })
+  U6:Show(); RunTimers()
+  ok(not T6:Asking(), "an update never asks a player who has seen the tour")
+  local n7, U7, T7 = fresh({ settings = { explain = false } })
+  U7:Show(); RunTimers()
+  ok(not T7:Asking() and T7:IsActive() and n7.db.settings.explain == false, "settings already changed: the tour alone, settings untouched")
+  T7:Stop()
+  -- An update a player skipped before their first open: What's new waits its turn.
+  local n8, U8, T8 = fresh({ lastSeenVersion = "1.6.0" })
+  n8.VERSION = "1.8.0"
+  n8.HIGHLIGHTS = { { version = "1.8.0", items = { { title = "Eight", text = "x" } } } }
+  U8:Show(); RunTimers()
+  ok(T8:Asking() and n8.WhatsNew:HasUnseen() and not (U8.whatsNew and U8.whatsNew:IsShown()), "What's new doesn't cover the question")
+  -- After /ens reset confirm the question comes back with the tour, once.
+  T8.question.box.cards[2]:Click(); T8:Stop(); U8:Hide()
+  n8:ResetDB()
+  U8:Show(); RunTimers()
+  ok(T8:Asking() and U8:CurrentSettingsPreset() == "learning", "a reset asks again, with the tour")
+  T8.question.box.cards[1]:Click(); T8:Stop(); open(U8)
+  ok(not T8:Asking() and not T8:IsActive(), "and only once")
+  -- Damaged saved data.
+  local n9 = fresh({ levelAsked = "yes" })
+  ok(n9.db.levelAsked == nil, "a bad saved answer is dropped")
+
+  -- The panel fits its text: both buttons as tall as the longer one, wider at 125%.
+  local _, U10, T10 = fresh(nil)
+  U10:Show(); RunTimers()
+  local b10 = T10.question.box
+  local w100 = b10:GetWidth()
+  b10.cards[1].body.GetStringHeight = function() return 90 end
+  T10:LayoutQuestion()
+  ok(b10.cards[1]:GetHeight() == b10.cards[2]:GetHeight() and b10.cards[2]:GetHeight() >= 12 + 12 + 6 + 90 + 12, "both choices are as tall as the longer text")
+  local settings10 = EnsembleDB.settings
+  settings10.textSize = 125
+  T10:LayoutQuestion()
+  ok(b10:GetWidth() > w100 and b10:GetWidth() <= U10.MIN_W - 40, "wider at 125%, inside the smallest window")
+  U10:Hide()
+
+  KEEP_TOUR, KEEP_VIEW, KEEP_TIPS = nil, nil, nil
+  ROSTER, LISTING, APPLICANTS, ACTIVE_CHALLENGE, INSTANCE, OWNED_KEY = ROSTER0, LISTING0, APPLICANTS0, nil, nil, nil
+  EnsembleDB = nil
+end
 -- (slot 105 start)
 -- (slot 105 end)
 

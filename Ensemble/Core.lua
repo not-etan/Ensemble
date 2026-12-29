@@ -580,6 +580,7 @@ local function SanitizeDB(db)
   for id, v in pairs(db.tipsSeen) do if type(id) ~= "string" or v ~= true then db.tipsSeen[id] = nil end end
   if db.lastSeenVersion ~= nil and type(db.lastSeenVersion) ~= "string" then db.lastSeenVersion = nil end
   if db.tourSeen ~= nil and db.tourSeen ~= true then db.tourSeen = nil end
+  if db.levelAsked ~= nil and db.levelAsked ~= true then db.levelAsked = nil end   -- Learning or Expert, asked before the tour (1.8.0)
   if db.tipsBaseline ~= nil and db.tipsBaseline ~= true then db.tipsBaseline = nil end
   if type(db.settings) == "table" and type(db.settings.tips) ~= "boolean" then db.settings.tips = true end
   -- Settings that no longer exist (1.3.0: the Mythic Dungeon Tools route switch).

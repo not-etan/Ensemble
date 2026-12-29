@@ -3,13 +3,14 @@
 -- and an outline around what it points at:
 --   * the tour (1.6.0): five steps, one per tab, each naming the question that tab answers.
 --     Shown once, the first time the window opens; replay it from Settings > General.
+--     Before it, one question (1.8.0): how much explaining, Learning or Expert?
 --   * first-time tips (1.6.0): one short callout the first time something comes up (hosting a
 --     listing, the boss window, a recorded key, the reserve dialog). Each shows once; Settings >
 --     General can turn them off or show them again.
 --   * What's new (1.6.0): the version list and its "Show me" (a one-step tour on one spot);
 --     the panel itself is UI:ShowWhatsNew.
 -- Nothing shows in combat or inside a key, and every callout sits on our own frames only.
--- Saved: `db.tourSeen`, `db.tipsSeen` (tip id -> true), `db.lastSeenVersion`.
+-- Saved: `db.levelAsked`, `db.tourSeen`, `db.tipsSeen` (tip id -> true), `db.lastSeenVersion`.
 local _, ns = ...
 
 local UI = ns.UI
@@ -41,11 +42,12 @@ end
 ---------------------------------------------------------------------------
 -- Each step: the tab to show, the frame(s) to outline (first and optional last for a span) and
 -- the text. The title names the tab and the question it answers; the outline is always on the
--- tab being shown.
+-- tab being shown. `everything`: the text while that tab is on its Everything view, where it differs.
 Tour.STEPS = {
   { tab = "composition", title = "Composition: who should we bring?",
     target = function() return cp().slotRows[1], cp().slotRows[#cp().slotRows] end,
-    text = "Pick the dungeon at the top (Auto follows your keystone, your listing or the dungeon you're in). Click a slot to try a spec; in a party, the slots show your real group. The strip says whether the group is ready; beside it is only what's missing, in plain words, with who brings it. Essentials / Everything (top right, on this tab, Dungeon and Plan) switches to every need, who covers it and why." },
+    text = "Pick the dungeon at the top (Auto follows your keystone, your listing or the dungeon you're in). Click a slot to try a spec; in a party, the slots show your real group. The strip says whether the group is ready; beside it is only what's missing, in plain words, with who brings it. Essentials / Everything (top right, on this tab, Dungeon and Plan) switches to every need, who covers it and why.",
+    everything = "Pick the dungeon at the top (Auto follows your keystone, your listing or the dungeon you're in). Click a slot to try a spec; in a party, the slots show your real group. The strip says whether the group is ready; beside it is every need, who covers it and why. Essentials / Everything (top right, on this tab, Dungeon and Plan) switches to only what's missing, in plain words, with who brings it." },
   { tab = "applicants", title = "Applicants: who's applying?",
     target = function() return UI.ap and UI.ap.left end,
     text = "While you host a key, each applicant is rated on what they add to your group and their experience in this dungeon (\"Why 78?\" shows how). Fill group finds a full group that covers the key and invites it when you click; Reserve a slot holds a spot for a friend. When you apply instead, the Group Finder's listings show how well you fit each group." },
@@ -54,7 +56,8 @@ Tour.STEPS = {
     text = "On the left, Your brief: what your own spec kicks, stops and dispels here, no group needed. Here, every boss and trash section in the order you meet them; Show picks whose part you see (You is your spec's role). \"Open boss cards\" puts it in a small window that also opens by itself in a Season dungeon, shows the trash on the way to each boss and follows the key." },
   { tab = "plan", title = "Plan: who handles what?",
     target = function() return UI.pl and UI.pl.leftPanel end,
-    text = "Your part of the plan and the Bloodlust timing (click a Bloodlust line to set your own). Beside it, the big ones: the critical and high casts with who owns each (click the names to change them). Post essentials sends the short version to party chat, Post everything every player's line; when the game blocks addon chat, the text opens in a copy window to paste yourself." },
+    text = "Your part of the plan and the Bloodlust timing (click a Bloodlust line to set your own). Beside it, the big ones: the critical and high casts with who owns each (click the names to change them). Post essentials sends the short version to party chat, Post everything every player's line; when the game blocks addon chat, the text opens in a copy window to paste yourself.",
+    everything = "Your part of the plan and the Bloodlust timing (click a Bloodlust line to set your own). Beside it, every assignment: who takes each cast, and in what order (click one to change it). Post essentials sends the short version to party chat, Post everything every player's line; when the game blocks addon chat, the text opens in a copy window to paste yourself." },
   { tab = "history", title = "History: how did it go?",
     target = function() return UI.hp and UI.hp.runs and UI.hp.runs.sf end,
     text = "Every key you run is recorded: time, boss splits against your best timed run, wipes, and the gaps your group had, with lessons once something repeats. \"?\" in the title bar is the glossary and \"What's new\" lists what changed. Replay this tour, or turn tips off, in Settings > General." },
@@ -194,6 +197,7 @@ function Tour:Start(steps)
   if not UI.frame then UI:Build() end
   if not steps and ns.db then ns.db.tourSeen = true end
   self:HideTip()
+  self:CloseQuestion()
   if UI.whatsNew then UI.whatsNew:Hide() end
   self.steps = steps or self.STEPS
   self.starting = true   -- opening the window refreshes it: no tip may slip in before step 1
@@ -227,7 +231,7 @@ function Tour:Go(i)
   local f = self.frame
   local one = #steps == 1
   f.title:SetText(UI.Kit.HEX.accent .. s.title .. "|r")
-  f.body:SetText(s.text)
+  f.body:SetText(s.everything and not UI:IsEssentials(s.tab) and s.everything or s.text)
   f.count:SetText(one and "" or (i .. " / " .. #steps))
   f.back:SetShown(i > 1)
   f.skip:SetShown(not one)
@@ -253,10 +257,104 @@ function Tour:OnTabChanged(tab)
   self:Stop()
 end
 
--- First time the window opens: start the tour once (never in combat or inside a key; it waits
--- for the next open instead).
+-- First time the window opens: the question, then the tour, once (never in combat or inside a
+-- key; it waits for the next open instead).
 function Tour:MaybeStart()
-  if ns.db and not ns.db.tourSeen and not self:IsActive() and not self:Quiet() then self:Start() end
+  if not ns.db or ns.db.tourSeen or self:IsActive() or self:Asking() or self:Quiet() then return end
+  if self:NeedsQuestion() then self:Ask() else self:Start() end
+end
+
+---------------------------------------------------------------------------
+-- Before the tour (1.8.0): how much explaining do you want?
+---------------------------------------------------------------------------
+-- The two presets of Settings > General as two big buttons, over the dimmed page. Asked where
+-- the tour would start, once, and only while the settings are still Learning's (the defaults),
+-- so it never undoes a choice someone made already. Closing the window instead (Escape, X)
+-- keeps Learning, and the tour comes on the next open. Combat or a key only puts the question
+-- off. The title bar stays free, so the window can always be closed.
+function Tour:NeedsQuestion()
+  return ns.db ~= nil and not ns.db.levelAsked and UI:CurrentSettingsPreset() == "learning"
+end
+
+function Tour:Asking() return self.question ~= nil and self.question:IsShown() end
+
+function Tour:BuildQuestion()
+  if self.question then return self.question end
+  local K = UI.Kit
+  local C = K.C
+  local q = CreateFrame("Frame", nil, UI.frame)
+  q:SetPoint("TOPLEFT", 1, -42); q:SetPoint("BOTTOMRIGHT", -1, 1)   -- under the title bar
+  q:SetFrameLevel(UI.frame:GetFrameLevel() + 40)
+  q:EnableMouse(true); q:EnableMouseWheel(true)
+  q:SetScript("OnMouseWheel", function() end)   -- the page under it doesn't scroll
+  local dim = q:CreateTexture(nil, "BACKGROUND")
+  dim:SetAllPoints(); dim:SetColorTexture(C.bg[1], C.bg[2], C.bg[3], 0.8)
+  local f = CreateFrame("Frame", nil, q, "BackdropTemplate")
+  f:SetFrameLevel(UI.frame:GetFrameLevel() + 50)
+  f:SetPoint("CENTER")
+  K.Skin(f, C.bg, C.border)
+  K.Accent(f, "border")
+  f.title = K.Text(f, 16, C.text); f.title:SetPoint("TOPLEFT", 16, -16)
+  f.title:SetText("How much explaining do you want?")
+  f.sub = K.Text(f, 12, C.muted); f.sub:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -4)
+  f.sub:SetText("One question, then a short tour.")
+  f.cards = {}
+  for i, key in ipairs({ "learning", "expert" }) do
+    local p = UI.PRESETS_SETTINGS[key]
+    local b = K.Button(f, "", 220, 110, function() Tour:Choose(key) end)
+    if i == 1 then b:SetPoint("TOPLEFT", f.sub, "BOTTOMLEFT", 0, -12) else b:SetPoint("LEFT", f.cards[1], "RIGHT", 12, 0) end
+    b.title = K.Text(b, 15); K.Accent(b.title, "text")
+    b.title:SetPoint("TOPLEFT", 12, -12); b.title:SetText(p.label)
+    b.body = K.Text(b, 12, C.text); b.body:SetPoint("TOPLEFT", b.title, "BOTTOMLEFT", 0, -6)
+    b.body:SetText(p.plain)
+    b.key = key
+    f.cards[i] = b
+  end
+  f.note = K.Text(f, 11, C.muted); f.note:SetPoint("TOPLEFT", f.cards[1], "BOTTOMLEFT", 0, -12)
+  f.note:SetText("Not sure? Pick Learning. You can change this any time in Settings > General.")
+  q:Hide()
+  q.box = f
+  self.question = q
+  -- Closed without an answer: Learning, as it already is. Hidden along with the whole interface
+  -- (Alt+Z, a cutscene) isn't closed: the window still counts as shown, and the question stays.
+  UI.frame:HookScript("OnHide", function()
+    if Tour:Asking() and not UI.frame:IsShown() then Tour:CloseQuestion(true) end
+  end)
+  return q
+end
+
+-- Wider with larger text, like the callouts; both buttons as tall as the longer text.
+function Tour:LayoutQuestion()
+  local f = self.question.box
+  local cardW = math.floor(220 * self:CalloutWidth() / self.CALLOUT_W + 0.5)
+  local inner, cardH = 2 * cardW + 12, 0
+  for _, b in ipairs(f.cards) do
+    b.body:SetWidth(cardW - 24)
+    cardH = math.max(cardH, 12 + (b.title:GetStringHeight() or 15) + 6 + (b.body:GetStringHeight() or 60) + 12)
+  end
+  for _, b in ipairs(f.cards) do b:SetSize(cardW, cardH) end
+  for _, t in ipairs({ f.title, f.sub, f.note }) do t:SetWidth(inner) end
+  f:SetSize(inner + 32, 16 + (f.title:GetStringHeight() or 16) + 4 + (f.sub:GetStringHeight() or 12) + 12
+    + cardH + 12 + (f.note:GetStringHeight() or 11) + 16)
+end
+
+function Tour:Ask()
+  self:HideTip()
+  self:BuildQuestion()
+  self:LayoutQuestion()
+  self.question:Show()
+end
+
+-- answered: don't ask again (a choice, or the window was closed on it).
+function Tour:CloseQuestion(answered)
+  if answered and ns.db then ns.db.levelAsked = true end
+  if self.question then self.question:Hide() end
+end
+
+function Tour:Choose(key)
+  self:CloseQuestion(true)
+  UI:ApplySettingsPreset(key)
+  self:MaybeStart()
 end
 
 ---------------------------------------------------------------------------
@@ -330,6 +428,8 @@ end
 -- Show the first tip that applies now. Called after window refreshes, when the boss window or
 -- the reserve dialog opens, after combat and after a key is recorded. Cheap when nothing applies.
 function Tour:PumpTips()
+  -- A key that starts under the question puts it off, as combat does.
+  if self:Asking() and self:Quiet() then self:CloseQuestion() end
   if not ns.db or not self:TipsOn() then return end
   if self.tipShowing then
     -- Its window closed, or what it points at no longer applies (another tab): the tip goes
@@ -342,7 +442,7 @@ function Tour:PumpTips()
   -- While the window is opening, the tour and What's new get to decide first (1.6.5, B4: a
   -- tip opened under them and was used up unseen). UI:Show pumps once when they have.
   if self.holding then return end
-  if self:IsActive() or self.starting or Shown(UI.whatsNew) or self:Quiet() then return end
+  if self:IsActive() or self:Asking() or self.starting or Shown(UI.whatsNew) or self:Quiet() then return end
   for _, t in ipairs(self.TIPS) do
     if not self:TipSeen(t.id) then
       local ok, applies = pcall(t.when)
@@ -382,7 +482,7 @@ function Tour:ResetTips()
 end
 
 ns:On("BOSS_COMBAT", function(inCombat)
-  if inCombat then Tour:HideTip() else C_Timer.After(1, function() Tour:PumpTips() end) end
+  if inCombat then Tour:HideTip(); Tour:CloseQuestion() else C_Timer.After(1, function() Tour:PumpTips() end) end
 end)
 ns:On("HISTORY_CHANGED", function() C_Timer.After(0, function() Tour:PumpTips() end) end)
 
@@ -457,9 +557,9 @@ function WN:MarkSeen()
 end
 
 -- The first plain window open after an update with entries: the panel, once. Never while the
--- tour runs, in combat or inside a key (the button's dot waits instead).
+-- tour runs or its question is up, in combat or inside a key (the button's dot waits instead).
 function WN:MaybeShow()
-  if not ns.db or Tour:IsActive() or Tour:Quiet() then return end
+  if not ns.db or Tour:IsActive() or Tour:Asking() or Tour:Quiet() then return end
   if self:HasUnseen() and UI.ShowWhatsNew then UI:ShowWhatsNew() end
 end
 

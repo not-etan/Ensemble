@@ -6842,12 +6842,15 @@ UI.SECTION_KEYS = {
   data = { "history" },
 }
 
--- Presets: a starting point; every setting stays adjustable afterwards.
+-- Presets: a starting point; every setting stays adjustable afterwards. `plain`: what it does in
+-- words a new player knows, for the question before the tour (Tour:Ask).
 UI.PRESETS_SETTINGS = {
   learning = { label = "Learning", explain = true, view = "essentials", chatStyle = "full", hidePoor = false,
-               tip = "Explanations on, the Essentials view on every tab, full chat posts, every applicant listed." },
+               tip = "Explanations on, the Essentials view on every tab, full chat posts, every applicant listed.",
+               plain = "Each tab starts with what matters most, explained in plain words. Chat posts are written out in full, and every applicant is listed." },
   expert = { label = "Expert", explain = false, view = "everything", chatStyle = "short", hidePoor = true,
-             tip = "No teaching text, the Everything view on every tab, shorter chat posts, Poor applicants hidden." },
+             tip = "No teaching text, the Everything view on every tab, shorter chat posts, Poor applicants hidden.",
+             plain = "Each tab shows every row at once, without the explanations. Chat posts are shorter, and applicants rated Poor are hidden." },
 }
 UI.VIEW_TABS = { "composition", "dungeons", "plan" }
 
