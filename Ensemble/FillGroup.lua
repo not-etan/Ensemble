@@ -771,7 +771,7 @@ function FG:Plan(ctx, evals, settings, opts)
   end
 
   -- Need specs and per-application counts.
-  local baseR = A:Analyze(fixed, plan.dungeonKey, settings)
+  local baseR = A:Analyze(fixed, plan.dungeonKey, settings, ctx.opts)
   local specs = BuildSpecs(baseR, plan.level, plan.musts, settings)
   plan.specs = specs
   local baseCounts = {}
@@ -999,7 +999,7 @@ function FG:Plan(ctx, evals, settings, opts)
     if leaf.judge then return leaf.judge end
     local adds = {}
     for _, c in ipairs(leaf.list) do for _, m in ipairs(Members(c.ev)) do adds[#adds + 1] = m end end
-    local r = A:Analyze(Concat(fixed, adds), plan.dungeonKey, settings)
+    local r = A:Analyze(Concat(fixed, adds), plan.dungeonKey, settings, ctx.opts)
     plan.checked = plan.checked + 1
     leaf.r = r
     leaf.judge = self:Judge(r, plan.level, plan.musts, settings)

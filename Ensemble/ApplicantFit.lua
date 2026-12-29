@@ -327,7 +327,8 @@ function Fit:BuildContext(members, dungeonKey, settings, keyLevel)
   Init()
   settings = settings or ns.db.settings
   local ctx = { members = members, dungeonKey = dungeonKey, settings = settings, keyLevel = keyLevel }
-  ctx.base = A:Analyze(members, dungeonKey, settings)
+  ctx.opts = keyLevel and { keyLevel = keyLevel } or nil   -- for Analyze: the affixes of the same level
+  ctx.base = A:Analyze(members, dungeonKey, settings, ctx.opts)
   ctx.basePenalty = A:Penalty(ctx.base, keyLevel)
   ctx.baseLadder = A:LadderTotal(ctx.base, keyLevel)   -- what pick ratings measure (1.6.5)
   ctx.baseCritical = Fit.CriticalGaps(ctx.base)
@@ -351,7 +352,7 @@ function Fit:BuildContext(members, dungeonKey, settings, keyLevel)
     local best, bestSpec, worst
     local gains, lgains = {}, {}
     for _, specID in ipairs(UD:SpecsForRole(role)) do
-      local r = A:Analyze(Concat(members, { { specID = specID } }), dungeonKey, settings)
+      local r = A:Analyze(Concat(members, { { specID = specID } }), dungeonKey, settings, ctx.opts)
       local g = ctx.basePenalty - A:Penalty(r, keyLevel)
       local lg = ctx.baseLadder - A:LadderTotal(r, keyLevel)
       local cc = Fit.CriticalClose(ctx.baseCritical, r)
@@ -407,7 +408,7 @@ function Fit:PremadeRange(ctx, roles)
         if (left[role] or 0) > 0 then
           for _, specID in ipairs(UD:SpecsForRole(role)) do
             cur[#cur + 1] = { specID = specID }
-            local g = ctx.baseLadder - A:LadderTotal(A:Analyze(cur, ctx.dungeonKey, ctx.settings), ctx.keyLevel)
+            local g = ctx.baseLadder - A:LadderTotal(A:Analyze(cur, ctx.dungeonKey, ctx.settings, ctx.opts), ctx.keyLevel)
             cur[#cur] = nil
             if not pickGain or sign * g > sign * pickGain then pickGain, pickSpec, pickRole = g, specID, role end
           end
@@ -440,14 +441,14 @@ function Fit:GreedyFill(ctx, members, open, memoKey)
   local left = {}
   for r, n in pairs(open) do left[r] = n end
   local picks = {}
-  local penalty = A:Penalty(A:Analyze(cur, ctx.dungeonKey, ctx.settings), ctx.keyLevel)
+  local penalty = A:Penalty(A:Analyze(cur, ctx.dungeonKey, ctx.settings, ctx.opts), ctx.keyLevel)
   while true do
     local bestP, bestSpec, bestRole
     for _, role in ipairs(ROLES) do
       if (left[role] or 0) > 0 then
         for _, specID in ipairs(ctx.pool[role] or {}) do
           cur[#cur + 1] = { specID = specID }
-          local p = A:Penalty(A:Analyze(cur, ctx.dungeonKey, ctx.settings), ctx.keyLevel)
+          local p = A:Penalty(A:Analyze(cur, ctx.dungeonKey, ctx.settings, ctx.opts), ctx.keyLevel)
           cur[#cur] = nil
           if not bestP or p < bestP then bestP, bestSpec, bestRole = p, specID, role end
         end
@@ -594,7 +595,7 @@ function Fit:Evaluate(ctx, group)
   end
   ev.roles, ev.pending, ev.roleConflict = roles, pendingAny, #conflicts > 0
 
-  local after = A:Analyze(Concat(ctx.members, adds), ctx.dungeonKey, ctx.settings)
+  local after = A:Analyze(Concat(ctx.members, adds), ctx.dungeonKey, ctx.settings, ctx.opts)
   ev.after = after
   -- Gaps closed, in ladder points (1.6.5).
   local gain = ctx.baseLadder - A:LadderTotal(after, ctx.keyLevel)

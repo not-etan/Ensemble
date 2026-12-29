@@ -9614,13 +9614,13 @@ do
   -- In the window: the verdict and "Fix first".
   for i, m in ipairs(five) do e.db.currentComp[i] = m.specID end
   e.db.selectedDungeon = RLP
-  e.state.keyLevelOverride = 12
+  OWNED_KEY, OWNED_LEVEL = DD.CHALLENGE_MAP_IDS[RLP], 12
   UI:SetCompMode("planner"); UI:Show("composition"); RunTimers()
   local all = {}
   for _, fr in ipairs(ALLFRAMES) do if type(fr._text) == "string" and fr._shown then all[#all + 1] = plain(fr._text) end end
   ok(not has(all, "Not ready for this +12") and not has(all, "Fix first"), "Essentials: the group is ready, nothing to fix first")
   UI:Hide()
-  e.state.keyLevelOverride = nil
+  OWNED_KEY, OWNED_LEVEL = nil, nil
 
   -- History: a new run saves no such gap, and one saved by an older version isn't shown or counted.
   local function run(key, result, gaps) return { key = key, level = 12, affixes = {}, result = result, started = 1, gaps = gaps, comp = {} } end
@@ -9670,6 +9670,57 @@ do
   local rIgn = f.Analysis:Analyze(none, RLP, f.db.settings, { keyLevel = 12 })
   ok(not finding(rIgn, "dispel_magic") and not f.Analysis:Readiness(rIgn, f.db.settings).rows.dispel_magic, "a need unticked in What to check stays out")
   EnsembleDB = nil
+  ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL = savedRoster, savedListing, savedApps, savedKey, savedLevel
+end
+-- Suggestions for open slots weigh a thin need at the key's level (9c).
+do
+  local savedRoster, savedListing, savedApps, savedKey, savedLevel = ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL
+  ROSTER = { player = { guid = "P", name = "Me", class = "WARRIOR", spec = 73, role = "TANK" } }
+  LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL = nil, {}, nil, nil
+  EnsembleDB = nil
+  local e = boot()
+  local A, DD, Fit, FG = e.Analysis, e.Dungeons, e.ApplicantFit, e.FillGroup
+  local set, TOS = e.db.settings, "TempleOfSethraliss"
+  local slots = { { specID = 73 }, { specID = 257 } }
+  local function suggested(level)
+    OWNED_KEY, OWNED_LEVEL = DD.CHALLENGE_MAP_IDS[TOS], level
+    local names, wrong = {}, 0
+    for _, g in ipairs((A:SuggestClasses(slots, e.SLOT_ROLES, TOS, set, 4))) do
+      for _, c in ipairs(g.classes) do
+        names[#names + 1] = c.classFile
+        -- The gain is the same difference the slot preview shows for that spec at this level.
+        local opts, best = { keyLevel = level }, nil
+        for _, id in ipairs(c.specs) do
+          local gain = A:Penalty(A:Analyze(slots, TOS, set, opts), level)
+            - A:Penalty(A:Analyze({ slots[1], slots[2], { specID = id } }, TOS, set, opts), level)
+          if not best or gain > best then best = gain end
+        end
+        if math.abs(best - c.gain) > 1e-6 then wrong = wrong + 1 end
+      end
+    end
+    return names, wrong
+  end
+  local at10, wrong10 = suggested(10)
+  local at12, wrong12 = suggested(12)
+  ok(#at10 == 4 and #at12 == 4 and wrong10 == 0 and wrong12 == 0, "suggestions weigh needs at the key's level (+10: " .. wrong10 .. " off, +12: " .. wrong12 .. " off)")
+  ok(at10[2] == "SHAMAN" and at12[2] == "PRIEST", "... so a second dispeller for Temple counts for more from +12: " .. table.concat(at10, ", ") .. " / " .. table.concat(at12, ", "))
+  -- Best key weighs them at the level it read the affixes at, also with no level handed in.
+  for _, d in ipairs(A:RankDungeons(slots, set)) do
+    if d.key == TOS then
+      ok(d.level == 12 and math.abs(d.penalty - A:Penalty(A:Analyze(slots, TOS, set, { keyLevel = 12 }), 12)) < 1e-6, "Best key: your own +12 weighs its thin needs as a +12")
+    else ok(d.level == nil, "Best key: no level known for " .. d.key) end
+  end
+  -- Pick ratings and Fill group read the affixes at the level they were asked about, too.
+  OWNED_KEY, OWNED_LEVEL = nil, nil
+  local ctx = Fit:BuildContext(slots, TOS, set, 14)
+  local ev = Fit:Evaluate(ctx, { applicantID = 1, members = { { name = "A", specID = 63, classFile = "MAGE", role = "DAMAGER", status = "applied" } } })
+  ok(ctx.base.dungeon.affixLevel == 14 and ev.after.dungeon.affixLevel == 14 and not ctx.base.dungeon.affixLevelAssumed, "a rating at +14 checks the affixes of a +14")
+  local real, calls, off = A.Analyze, 0, 0
+  A.Analyze = function(self, m, dk, s, opts) calls = calls + 1; if not opts or opts.keyLevel ~= 14 then off = off + 1 end return real(self, m, dk, s, opts) end
+  FG:Plan(ctx, { ev }, set)
+  A.Analyze = real
+  ok(calls > 0 and off == 0, "... and so does Fill group (" .. calls .. " checks, " .. off .. " without the level)")
+  OWNED_KEY, OWNED_LEVEL, EnsembleDB = nil, nil, nil
   ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL = savedRoster, savedListing, savedApps, savedKey, savedLevel
 end
 

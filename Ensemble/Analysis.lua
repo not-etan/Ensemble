@@ -747,8 +747,12 @@ function Analysis:SuggestClassesUncached(slotMembers, slotRoles, dungeonKey, set
     local role = (p and p.role) or m.role
     if cls and role then taken[role .. ":" .. cls] = true end
   end
-  local base = self:Analyze(filled, dungeonKey, settings)
-  local basePenalty = self:Penalty(base)
+  -- The key's level, for its affixes and for how much a thin need weighs (as in the slot
+  -- preview, pick ratings and Best key).
+  local level = ns.Affixes and ns.Affixes:KeyLevel(dungeonKey) or nil
+  local opts = level and { keyLevel = level } or nil
+  local base = self:Analyze(filled, dungeonKey, settings, opts)
+  local basePenalty = self:Penalty(base, level)
   local baseGaps = GapKeys(base)
   local out = {}
   for _, role in ipairs({ "TANK", "HEALER", "DAMAGER" }) do
@@ -760,8 +764,8 @@ function Analysis:SuggestClassesUncached(slotMembers, slotRoles, dungeonKey, set
         local list = {}
         for _, m in ipairs(filled) do list[#list + 1] = m end
         list[#list + 1] = { specID = specID }
-        local r = self:Analyze(list, dungeonKey, settings)
-        local gain = basePenalty - self:Penalty(r)
+        local r = self:Analyze(list, dungeonKey, settings, opts)
+        local gain = basePenalty - self:Penalty(r, level)
         if gain > 0 then
           -- Reasons: dungeon requirements closed, then generic gaps, then synergy.
           local after = GapKeys(r)
@@ -1144,14 +1148,15 @@ function Analysis:Readiness(r, settings)
 end
 
 -- "Best key for this group": every Season dungeon ranked by how well `members` cover it,
--- fewest and least severe gaps first. keyLevelFor(key) (optional) gives a known key level.
+-- fewest and least severe gaps first. keyLevelFor(key) (optional) gives a known key level;
+-- without one, the level Analyze would use for its affixes also weighs the thin needs.
 -- Returns { { key, name, penalty, counts, risks, level } } sorted best first.
 function Analysis:RankDungeons(members, settings, keyLevelFor)
   local DD = ns.Dungeons
   settings = settings or (ns.db and ns.db.settings) or ns.DEFAULTS.settings
   local out = {}
   for _, key in ipairs(DD.order) do
-    local level = keyLevelFor and keyLevelFor(key) or nil
+    local level = (keyLevelFor and keyLevelFor(key)) or (ns.Affixes and ns.Affixes:KeyLevel(key)) or nil
     local r = self:Analyze(members, key, settings, level and { keyLevel = level } or nil)
     local ready = self:Readiness(r, settings)
     out[#out + 1] = { key = key, name = DD.list[key].name, penalty = self:Penalty(r, level),
