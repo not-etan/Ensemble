@@ -2437,7 +2437,7 @@ function UI:RenderCoverers(list, keys, ctx, expandId, indent)
     end
   end
   if #cov > shown or expanded then
-    list:Add(HEX.accent .. (expanded and "- show fewer" or ("+ " .. (#cov - shown) .. " more classes")) .. "|r", {
+    list:Add(HEX.accent .. (expanded and "- show fewer" or ("+ " .. (#cov - shown) .. " more class" .. (#cov - shown == 1 and "" or "es"))) .. "|r", {
       indent = indent, size = 11,
       onClick = function() UI:SetOpen("cov:" .. tostring(expandId), not expanded) end,
       tooltip = expanded and "Collapse" or "Show every class that can cover this",
@@ -2566,13 +2566,11 @@ local function RiskText(row, noStatus)
 end
 UI.RiskText = RiskText
 
--- Jump to a need in Readiness (list view), opening its row.
+-- Go to a need in Everything's list, opening its row: the summary strip's chips, the "All gaps"
+-- list (both already in Everything) and "See all needs" under a gap opened in Essentials, the one
+-- place that changes the view. A gap itself opens in place there (UI:RenderMissing).
 function UI:JumpToNeed(cap)
-  -- Essentials lists gaps only; the need's own row (who covers it and why) is under Everything.
-  if self:IsEssentials("composition") then
-    ns.db.settings.view.composition = "everything"
-    if ns.Activity then ns.Activity:Log("view", "composition: everything") end
-  end
+  self:SetView("composition", "everything")
   self.expand["row:" .. cap] = true
   self.pendingJump = cap
   self:QueueRefresh()
@@ -2696,6 +2694,12 @@ local function MemberNames(providers)
   return table.concat(t, ", ")
 end
 
+-- The roles still open and the settings, for listing who could bring a need.
+function UI:NeedContext(members)
+  local open = ns.ApplicantFit:OpenRoles(members or {})
+  return { open = open, settings = ns.db.settings, anyOpen = (open.TANK or 0) + (open.HEALER or 0) + (open.DAMAGER or 0) > 0 }
+end
+
 function UI:RenderReadyRow(list, row, ctx, r)
   local problem = row.status == "missing" or row.status == "thin"
   local key = "row:" .. row.cap
@@ -2724,8 +2728,15 @@ function UI:RenderReadyRow(list, row, ctx, r)
     onClick = function() UI:SetOpen(key, not open) end,
     tooltip = (open and "Click to fold" or "Click to show details") .. (explain and ("\n\n" .. row.label .. ": " .. explain) or ""),
   })
-  if not open then return end
+  if open then self:RenderNeedDetail(list, row, ctx, r) end
+end
+
+-- What's inside an open need: what it is, who covers it, what the checks found, every cast that
+-- asks for it with its note, and the classes that bring it and how. Under its row in Everything,
+-- and under a gap opened in Essentials.
+function UI:RenderNeedDetail(list, row, ctx, r)
   local ind = 18
+  local explain = UD:CapExplain(row.cap)
   if explain and ns.db.settings.explain ~= false then
     list:Add(HEX.muted .. explain .. "|r", { indent = ind, size = 10, gap = 2 })
   end
@@ -2780,7 +2791,7 @@ function UI:RenderReadyRow(list, row, ctx, r)
     end
     self:MoreLine(list, nkey, #row.items - shown, ind + 6, #row.items - shown == 1 and "requirement" or "requirements")
   end
-  if problem or (open and row.status == "none") then
+  if row.status ~= "ok" then
     self:RenderCoverers(list, row.coverKeys or { row.cap }, ctx, "cov:" .. row.cap, ind)
   end
   list:Space(4)
@@ -2876,8 +2887,7 @@ function UI:RenderReadiness(list, r, ready, members, dungeonKey)
     end
   end
 
-  local ctx = { open = ns.ApplicantFit:OpenRoles(members or {}), settings = ns.db.settings }
-  ctx.anyOpen = (ctx.open.TANK or 0) + (ctx.open.HEALER or 0) + (ctx.open.DAMAGER or 0) > 0
+  local ctx = self:NeedContext(members)
   for _, g in ipairs(ready.groups) do
     local miss, thin = 0, 0
     for _, row in ipairs(g.rows) do

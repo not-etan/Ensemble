@@ -8527,9 +8527,10 @@ do
   ok(wl and wl.tip:find("benefits from your", 1, true) and wl.tip:find("Click to put", 1, true), "every reason is on hover")
   button(cp.sideList, "+ 7 more classes"):Click(); RunTimers()
   ok(dump(cp.sideList):find("10. ", 1, true) and dump(cp.sideList):find("- show fewer", 1, true), "+ N more classes opens the full list")
-  button(cp.ready, "THIN  Magic dispel"):Click(); RunTimers()
+  button(cp.ready, "THIN  Magic dispel"):Click(); RunTimers()   -- 1.8.0: opens in place (block 101)
+  button(cp.ready, "> See all needs"):Click(); RunTimers()
   ok(e.db.settings.view.composition == "everything" and cp.midTitle:GetText() == "NEEDS" and dump(cp.ready):find("Covered by:", 1, true)
-    and cp.chipBar:IsShown() and not cp.sumRight:IsShown() and cp.expandBtn:IsShown(), "clicking a gap opens that need under Everything")
+    and cp.chipBar:IsShown() and not cp.sumRight:IsShown() and cp.expandBtn:IsShown(), "See all needs under a gap goes to that need under Everything")
   cp.viewSwitch.btns.essentials:Click(); RunTimers()
   ok(e.db.settings.view.composition == "essentials" and cp.sumRight:IsShown() and e.db.settings.view.plan == "essentials", "the switch is per tab and saved")
   e.db.currentComp = { 581, 264, 63, 70, 102 }; U:Refresh(); RunTimers()
@@ -11614,8 +11615,124 @@ end
 -- (slot 100 end)
 
 -- 101. Gaps opened in place, first-run choice
--- (slot 101 start)
--- (slot 101 end)
+-- Proposal 13: a gap clicked in Essentials opens where it is, with what Everything shows for it; only
+-- "See all needs" (or the switch) goes to Everything.
+do
+  local saved = { ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL, CURRENT_AFFIXES }
+  EnsembleDB = nil
+  ROSTER = { player = { guid = "P", name = "Me", class = "WARRIOR", spec = 71, role = "DAMAGER" } }
+  LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL, CURRENT_AFFIXES = nil, {}, nil, nil, {}
+  KEEP_VIEW = true
+  local e = boot()
+  KEEP_VIEW = nil
+  local UI, db = e.UI, e.db
+  db.settings.compMode = "planner"
+  for i, id in ipairs({ 73, 257, 63, 71, 0 }) do db.currentComp[i] = id end
+  e:SetManualDungeon("AltarOfFangs", false)
+  UI:Show("composition"); RunTimers()
+  local list = UI.cp.ready
+  local function clean(t) return (tostring(t):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("|H.-|h(.-)|h", "%1")) end
+  local function rows() local t = {} for i = 1, list.used do t[i] = clean(list.pool[i]:GetText()) end return t end
+  local function dump() return table.concat(rows(), "\n") end
+  -- The clickable area at the line that holds `text`.
+  local function at(text)
+    for i = 1, list.used do
+      if clean(list.pool[i]:GetText()):find(text, 1, true) then
+        local y = list.pool[i]._point[5]
+        for b = 1, list.bused do if list.bpool[b]._point[5] == y + 2 then return list.bpool[b], y end end
+      end
+    end
+  end
+  -- What's under a need: the lines after its row, up to the next row or `stop`.
+  local function under(head, stop)
+    local t, on = {}, false
+    for _, line in ipairs(rows()) do
+      if on and (line:find("^[+-]  ?[A-Z]") or line:find(stop or "^> See all needs")) then break end
+      if on then t[#t + 1] = line end
+      if line:find(head, 1, true) then on = true end
+    end
+    return table.concat(t, "\n")
+  end
+  local closed = dump()
+  ok(closed:find("+  MISSING  Battle resurrection", 1, true) and closed:find("+  MISSING  Poison dispel for", 1, true) and not closed:find("See all needs", 1, true),
+    "13: every gap is closed to start with, marked as one that opens")
+
+  -- Open: in place, with the other gaps as they were and the view untouched.
+  local before = select(2, at("MISSING  Poison dispel"))
+  at("MISSING  Poison dispel"):Click(); RunTimers()
+  local opened = dump()
+  ok(db.settings.view.composition == "essentials" and UI.cp.midTitle:GetText() == "WHAT THIS GROUP IS MISSING (3)" and select(2, at("MISSING  Poison dispel")) == before,
+    "13: it opens where it is, and the tab stays on Essentials")
+  ok(opened:find("-  MISSING  Poison dispel", 1, true) and opened:find("+  MISSING  Battle resurrection", 1, true) and opened:find("Needed for:", 1, true)
+    and opened:find("Random-target poison DoT", 1, true) and opened:find("Can cover it:", 1, true) and opened:find("Naturalize (Preservation)", 1, true),
+    "13: the casts with their notes, and the classes with their abilities and specs: " .. under("MISSING  Poison dispel"))
+  ok(at("MISSING  Poison dispel").tip:find("Click to close it.", 1, true), "13: hovering it says it closes")
+  local detail = under("MISSING  Poison dispel")
+  -- The lists inside it open too, and a second gap beside it.
+  at("+ 1 more class"):Click(); RunTimers()
+  ok(under("MISSING  Poison dispel"):find("Shaman", 1, true) and dump():find("- show fewer", 1, true), "13: + N more inside it works in place")
+  at("- show fewer"):Click(); RunTimers()
+  at("MISSING  Battle resurrection"):Click(); RunTimers()
+  ok(under("MISSING  Battle resurrection"):find("Druid:  Rebirth", 1, true) and under("MISSING  Poison dispel") == detail, "13: two at once")
+  -- Redraws keep them; a click closes.
+  e:Fire("DUNGEON_CHANGED"); e:Fire("COMP_CHANGED", "slot"); RunTimers()
+  UI:SetTab("plan"); UI:SetTab("composition"); RunTimers()
+  ok(under("MISSING  Battle resurrection"):find("Rebirth", 1, true) and under("MISSING  Poison dispel") == detail, "13: they stay open across redraws and tabs")
+  at("MISSING  Battle resurrection"):Click(); RunTimers()
+  ok(not dump():find("Rebirth", 1, true) and under("MISSING  Poison dispel") == detail and db.settings.view.composition == "essentials", "13: a second click closes it")
+
+  -- A thin one names who has it.
+  e:SetManualDungeon("TempleOfSethraliss", false); RunTimers()
+  ok(not dump():find("See all needs", 1, true), "13: another dungeon closes them")
+  at("THIN  Magic dispel"):Click(); RunTimers()
+  ok(dump():find("Covered by: Holy Priest", 1, true) and dump():find("Imbued Conduction (Imbued Stormcaller)  CRITICAL", 1, true), "13: a thin need says who has it: " .. under("THIN  Magic dispel"))
+  -- Covered: gone, and closed if it comes back.
+  db.currentComp[5] = 264; e:Fire("COMP_CHANGED", "slot"); RunTimers()
+  local covered = dump()
+  db.currentComp[5] = 0; e:Fire("COMP_CHANGED", "slot"); RunTimers()
+  ok(not covered:find("THIN  Magic dispel", 1, true) and dump():find("+  THIN  Magic dispel", 1, true), "13: a need that gets covered closes")
+  e:SetManualDungeon("AltarOfFangs", false); RunTimers()
+  ok(dump() == closed, "13: back on the first dungeon, everything is closed again")
+
+  -- "See all needs": Everything, at that need, with exactly what the opened gap showed.
+  at("MISSING  Poison dispel"):Click(); RunTimers()
+  local scrolled
+  local realScroll = list.ScrollTo
+  list.ScrollTo = function(self, y) scrolled = y; return realScroll(self, y) end
+  at("> See all needs"):Click(); RunTimers()
+  ok(db.settings.view.composition == "everything" and UI.cp.midTitle:GetText() == "NEEDS" and scrolled == UI.cp.rowY.dispel_poison - 4,
+    "13: See all needs goes to that need in Everything")
+  ok(under("MISSING  Poison dispel", "^MISSING") == detail, "13: which shows the same there: " .. under("MISSING  Poison dispel", "^MISSING"))
+  -- Everything's own links stay in Everything; the switch goes back to the opened gap.
+  scrolled = nil
+  for _, b in ipairs(UI.cp.chips) do if b:IsShown() and b.tooltip:find("^Poison dispel") then b:Click(); break end end
+  RunTimers()
+  ok(scrolled == UI.cp.rowY.dispel_poison - 4 and db.settings.view.composition == "everything", "13: a chip still scrolls to its need")
+  UI.cp.viewSwitch.btns.essentials:Click(); RunTimers()
+  ok(under("MISSING  Poison dispel") == detail and dump():find("+  MISSING  Battle resurrection", 1, true), "13: back in Essentials it's still open")
+  list.ScrollTo = realScroll
+  UI:Hide()
+
+  -- Party mode: a previewed applicant who'd cover it doesn't close it.
+  ROSTER = { player = { guid = "P", name = "Me", class = "WARRIOR", spec = 73, role = "TANK" }, party1 = { guid = "Q1", name = "Q", class = "MAGE", spec = 63, role = "DAMAGER" } }
+  INSPECT_CACHE = { P = 73, Q1 = 63 }
+  LISTING = "Altar of Fangs (Mythic Keystone)"
+  APPLICANTS = { [7] = { { name = "Applicant-Realm", class = "DRUID", role = "HEALER", spec = 105, score = 2900 } } }
+  db.settings.compMode = "party"
+  UI:Show("composition"); RunTimers()
+  for _, fr in ipairs(ALLFRAMES) do if fr._events.LFG_LIST_ACTIVE_ENTRY_UPDATE then fr._scripts.OnEvent(fr, "LFG_LIST_ACTIVE_ENTRY_UPDATE") end end
+  RunTimers()
+  at("MISSING  Battle resurrection"):Click(); RunTimers()
+  ok(dump():find("-  MISSING  Battle resurrection", 1, true), "13: opened in party mode")
+  UI.cp.preview = 7; UI:Refresh()
+  ok(UI.previewWas and not dump():find("Battle resurrection", 1, true), "13: the preview covers it")
+  UI.cp.preview = nil; UI:Refresh()
+  ok(dump():find("-  MISSING  Battle resurrection", 1, true), "13: and it's open again when the preview ends")
+  UI:Hide(); RunTimers()
+  ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL, CURRENT_AFFIXES = unpack(saved, 1, 6)
+  INSPECT_CACHE = {}
+  EnsembleDB = nil
+end
 
 -- 102. Fill group settings: Simple and Advanced
 -- (slot 102 start)

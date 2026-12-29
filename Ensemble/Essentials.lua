@@ -175,17 +175,59 @@ end
 ---------------------------------------------------------------------------
 -- Composition, layout 1A: only what's missing, covered needs and affixes on one line each
 ---------------------------------------------------------------------------
+-- Why a gap matters, in plain words: the thin coverage and its reason, or what goes wrong.
+local function GapWhy(row, it, explain)
+  if row.status == "thin" then
+    local who = {}
+    for _, p in ipairs(row.providers) do who[#who + 1] = p.member.label .. (p.member.pending and "*" or "") end
+    local reason = it and it.reason or (row.findings[1] and row.findings[1].text)
+    return (#who > 0 and ("Only " .. table.concat(who, ", ") .. " brings it") or "Covered thinly")
+      .. (reason and (" (" .. (reason:gsub("%.$", "")) .. ")") or "") .. "." .. ((it and it.req.note) and (" " .. it.req.note) or "")
+  end
+  return (it and it.req.note) or (explain and ("Nobody here has it. " .. FirstSentence(explain))) or "Nobody here has it."
+end
+
+-- "Brings it: Paladin, Shaman + 3 more." The classes for an open role in their color.
+local function GapBrings(row, ctx)
+  local cov = ns.Analysis:Coverers(row.coverKeys or { row.cap }, ctx.open, ctx.settings)
+  if #cov == 0 then return HEX.warn .. "No class can cover this with your current settings.|r" end
+  local names = {}
+  for k = 1, math.min(5, #cov) do
+    local cv = cov[k]
+    names[k] = (cv.inRole and ClassHex(cv.classFile) or HEX.muted) .. UD():ClassName(cv.classFile) .. "|r"
+  end
+  return HEX.text .. (ctx.anyOpen and "Brings it: " or "Brings it (a swap): ") .. "|r" .. table.concat(names, HEX.muted .. ", |r")
+    .. (#cov > 5 and (HEX.muted .. " + " .. (#cov - 5) .. " more|r") or "") .. HEX.muted .. ".|r"
+end
+
+-- A gap opened here stays open while it's a gap, and closes when the dungeon changes or something
+-- covers it. A previewed applicant isn't in the group yet, so what they'd cover stays open.
+function UI:KeepOpenGaps(risks, dungeonKey)
+  local cp = self.cp
+  if self.previewWas and cp.gapsFor == (dungeonKey or "NONE") then return end
+  local gap = {}
+  if cp.gapsFor == (dungeonKey or "NONE") then
+    for _, row in ipairs(risks) do gap["gap:" .. row.cap] = true end
+  end
+  cp.gapsFor = dungeonKey or "NONE"
+  for key in pairs(self.expand) do
+    if key:find("^gap:") and not gap[key] then self.expand[key] = nil end
+  end
+end
+
 function UI:RenderMissing(list, r, ready, members, dungeonKey)
   local cp = self.cp
   local risks = ready.risks or {}
+  self:KeepOpenGaps(risks, dungeonKey)
   cp.midTitle:SetText(r.filled == 0 and "Needs" or (#risks > 0 and ("What this group is missing (" .. #risks .. ")") or "Nothing missing"))
   if not self:RenderReadyContext(list, r, ready, dungeonKey, true) then return end
   local settings = ns.db.settings
-  local open = ns.ApplicantFit:OpenRoles(members or {})
-  local anyOpen = (open.TANK or 0) + (open.HEALER or 0) + (open.DAMAGER or 0) > 0
+  local ctx = self:NeedContext(members)
 
   for _, row in ipairs(risks) do
     local cap = row.cap
+    local gkey = "gap:" .. cap
+    local open = self:IsOpen(gkey, false)
     self.cp.rowY[cap] = list.y
     -- The cast that asks for it (the first one not covered).
     local it
@@ -195,37 +237,24 @@ function UI:RenderMissing(list, r, ready, members, dungeonKey)
     local nMore = 0
     for _, x in ipairs(row.items) do if x.status ~= "covered" and x ~= it then nMore = nMore + 1 end end
     local explain = UD():CapExplain(cap)
-    list:Add(UI.READY_TAG[row.status] .. "  " .. HEX.text .. row.label .. "|r"
+    list:Add(HEX.muted .. (open and "- " or "+ ") .. "|r" .. UI.READY_TAG[row.status] .. "  " .. HEX.text .. row.label .. "|r"
       .. (it and (HEX.muted .. " for |r" .. Decorate(it.req.source, it.req.need, it.req.dungeon)) or "")
       .. (nMore > 0 and (HEX.muted .. " + " .. nMore .. " more|r") or "")
       .. (row.severity and ("  " .. SevTag(row.severity)) or "")
       .. (row.unconfirmed and (HEX.warn .. " [unconfirmed]|r") or "") .. delta, {
       indent = 2, gap = 2,
-      onClick = function() UI:JumpToNeed(cap) end,
-      tooltip = (explain and (row.label .. ": " .. explain .. "\n\n") or "") .. "Click for everything about this need: who covers it, every cast that asks for it and every class that brings it.",
+      onClick = function() UI:SetOpen(gkey, not open) end,
+      tooltip = (explain and (row.label .. ": " .. explain .. "\n\n") or "")
+        .. (open and "Click to close it." or "Click to open it here: who covers it, every cast that asks for it, and every class that brings it and how."),
     })
-    -- Plain words: why it matters, then who would bring it.
-    local why
-    if row.status == "thin" then
-      local who = {}
-      for _, p in ipairs(row.providers) do who[#who + 1] = p.member.label .. (p.member.pending and "*" or "") end
-      local reason = it and it.reason or (row.findings[1] and row.findings[1].text)
-      why = (#who > 0 and ("Only " .. table.concat(who, ", ") .. " brings it") or "Covered thinly")
-        .. (reason and (" (" .. (reason:gsub("%.$", "")) .. ")") or "") .. "."
-      if it and it.req.note then why = why .. " " .. it.req.note end
+    -- Open: the need as Everything shows it. Closed: one line, why it matters and who would bring it.
+    if open then
+      self:RenderNeedDetail(list, row, ctx, r)
+      list:Add(HEX.accent .. "> See all needs|r" .. HEX.muted .. " (switches this tab to Everything)|r", { indent = 18, size = 10, gap = 8,
+        onClick = function() UI:JumpToNeed(cap) end, tooltip = "Every need, covered or not, scrolled to this one. The Essentials button brings you back." })
     else
-      why = (it and it.req.note) or (explain and ("Nobody here has it. " .. FirstSentence(explain))) or "Nobody here has it."
+      list:Add(HEX.muted .. GapWhy(row, it, explain) .. "|r " .. GapBrings(row, ctx), { indent = 20, size = 10, gap = 6 })
     end
-    local cov = ns.Analysis:Coverers(row.coverKeys or { cap }, open, settings)
-    local names = {}
-    for k = 1, math.min(5, #cov) do
-      local cv = cov[k]
-      names[#names + 1] = (cv.inRole and ClassHex(cv.classFile) or HEX.muted) .. UD():ClassName(cv.classFile) .. "|r"
-    end
-    local brings = #cov == 0 and (HEX.warn .. "No class can cover this with your current settings.|r")
-      or (HEX.text .. (anyOpen and "Brings it: " or "Brings it (a swap): ") .. "|r" .. table.concat(names, HEX.muted .. ", |r")
-          .. (#cov > 5 and (HEX.muted .. " + " .. (#cov - 5) .. " more|r") or "") .. HEX.muted .. ".|r")
-    list:Add(HEX.muted .. why .. "|r " .. brings, { indent = 20, size = 10, gap = 6 })
   end
   if #risks == 0 then
     list:Add(TEX_OK .. " " .. HEX.good .. "No missing or thin needs.|r", { indent = 2, gap = 6 })
