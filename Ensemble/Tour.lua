@@ -90,6 +90,8 @@ function Tour.Place(tgt, bounds, bw, bh)
   return "inside", (tgt.l + bw > bounds.r - pad) and "RIGHT" or "LEFT"
 end
 
+local function Shown(frame) return frame and frame.IsShown and frame:IsShown() and true or false end
+
 local function Box(frame)
   if not frame then return nil end
   local l, r, t, b = frame:GetLeft(), frame:GetRight(), frame:GetTop(), frame:GetBottom()
@@ -139,8 +141,12 @@ end
 -- Lay out a callout for its text, then put it (and the outline) by its target.
 function Tour:PlaceCallout(f, first, last, boundsFrame)
   local hl = f.hl
-  f:SetWidth(self:CalloutWidth())
-  -- Fit the box to its text: title, gap, body, then the button row (22) and its margins.
+  local w = self:CalloutWidth()
+  f:SetWidth(w)
+  -- Fit the box to its text: title, gap, body, then the button row (22) and its margins. Both
+  -- texts get their width here: the first time, the box has no place yet, so their anchors give
+  -- none and the text would be measured as one line.
+  f.title:SetWidth(w - 24); f.body:SetWidth(w - 24)
   local th = f.title:GetStringHeight() or 16
   local bh = f.body:GetStringHeight() or 40
   f:SetHeight(math.max(110, 10 + th + 6 + bh + 14 + 22 + 10))
@@ -239,6 +245,16 @@ function Tour:Go(i)
   local first, last = s.target()
   self:PlaceCallout(f, first, last, UI.frame)
   f:Show()
+end
+
+-- A redraw can change the page under a callout (the Applicants tab is a column while you host and
+-- a full-width note otherwise): put the one that's showing beside its target again.
+function Tour:KeepPlace()
+  if self.navigating or self.starting then return end
+  local s = self:IsActive() and (self.steps or self.STEPS)[self.step]
+  if not (s and Shown(self.frame)) then return end
+  local first, last = s.target()
+  self:PlaceCallout(self.frame, first, last, UI.frame)
 end
 
 -- A tab clicked by hand while the tour runs (1.6.5, B5: the callout and its outline stayed on
@@ -363,7 +379,6 @@ end
 -- Each tip: when it applies (`when`), the window it sits on (`host`, shown), what it outlines
 -- and the bounds the callout stays inside ("window" = the main window, "screen" otherwise).
 -- Shown once (saved when it shows), one at a time, never over the tour or What's new.
-local function Shown(frame) return frame and frame.IsShown and frame:IsShown() and true or false end
 Tour.TIPS = {
   { id = "hosting", title = "You're hosting: Fill group",
     host = function() return UI.frame end, bounds = "window",
@@ -430,13 +445,14 @@ end
 function Tour:PumpTips()
   -- A key that starts under the question puts it off, as combat does.
   if self:Asking() and self:Quiet() then self:CloseQuestion() end
+  self:KeepPlace()
   if not ns.db or not self:TipsOn() then return end
   if self.tipShowing then
     -- Its window closed, or what it points at no longer applies (another tab): the tip goes
     -- with it (1.6.5, B5).
     local t = self.tipShowing
     local okW, applies = pcall(t.when)
-    if not Shown(t.host()) or not (okW and applies) then self:HideTip() end
+    if Shown(t.host()) and okW and applies then self:PlaceTip(t) else self:HideTip() end
     return
   end
   -- While the window is opening, the tour and What's new get to decide first (1.6.5, B4: a
@@ -470,9 +486,13 @@ function Tour:ShowTip(t, host)
   f.body:SetText(t.text)
   f.count:SetText("Tip")
   f.skip:Show()
-  local first, last = t.target()
-  self:PlaceCallout(f, first, last, t.bounds == "window" and UI.frame or UIParent)
+  self:PlaceTip(t)
   f:Show()
+end
+
+function Tour:PlaceTip(t)
+  local first, last = t.target()
+  self:PlaceCallout(self.tip, first, last, t.bounds == "window" and UI.frame or UIParent)
 end
 
 -- Settings > General's "Show tips again".

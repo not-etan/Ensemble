@@ -12699,6 +12699,60 @@ do
   ROSTER = {}
 end
 
+-- The tour's card and the tips: sized for their text the first time, and placed again when the
+-- page under them changes shape.
+do
+  KEEP_TOUR, KEEP_TIPS, KEEP_VIEW = true, true, true
+  local ROSTER0, LISTING0, APPLICANTS0 = ROSTER, LISTING, APPLICANTS
+  ROSTER = { player = { guid = "P-1", name = "Me", class = "MAGE", spec = 63, role = "DAMAGER" } }
+  LISTING, APPLICANTS, ACTIVE_CHALLENGE, INSTANCE, TIMERS = nil, {}, nil, nil, {}
+  EnsembleDB = nil
+  local e = boot()
+  e.db.levelAsked = true
+  local UI, Tour = e.UI, e.Tour
+  -- The game measures a text without a width as one line.
+  local make = Tour.MakeCallout
+  Tour.MakeCallout = function(self, parent)
+    local f = make(self, parent)
+    for _, t in ipairs({ f.title, f.body }) do
+      t._w = 0
+      t.GetStringHeight = function(s) return s._w > 0 and 12 * math.ceil(#s:GetText() * 6 / s._w) or 12 end
+    end
+    return f
+  end
+  UI:Show(); RunTimers()
+  local f = Tour.frame
+  local function need() return 10 + f.title:GetStringHeight() + 6 + f.body:GetStringHeight() + 14 + 22 + 10 end
+  ok(Tour.step == 1 and f:GetHeight() == need() and f:GetHeight() > 150, "109: the first card of the tour has room for its text (" .. f:GetHeight() .. ")")
+  -- The Applicants step: listing the group turns the note into a column, and the card follows it.
+  local boxes
+  local place = Tour.Place
+  Tour.Place = function(t, ...) boxes = t; return place(t, ...) end
+  local function at(frame, l, r, t, b) frame._left, frame._right, frame._top, frame._bottom = l, r, t, b end
+  at(UI.frame, 0, 952, 630, 0)
+  f.next:Click(); RunTimers()
+  at(UI.ap.left, 12, 940, 560, 480); UI:Refresh()
+  ok(Tour.step == 2 and f.placed == "below" and boxes.b == 480, "109: not hosting: the card is under the note (" .. tostring(f.placed) .. ")")
+  at(UI.ap.left, 12, 452, 560, 60); UI:Refresh()
+  ok(f.placed == "right" and boxes.r == 452, "109: the page turned into a column under it: the card moves beside it (" .. tostring(f.placed) .. ")")
+  Tour:Stop(); boxes = nil; UI:Refresh()
+  ok(boxes == nil, "109: nothing is placed once the tour is over")
+  -- A tip is measured the same way, and follows its target too.
+  e.db.tipsSeen = {}
+  for _, t in ipairs(Tour.TIPS) do if t.id ~= "bosswindow" then e.db.tipsSeen[t.id] = true end end
+  at(UIParent, 0, 1920, 1080, 0)
+  e.BossWindow:Show(); RunTimers()
+  f = Tour.tip
+  ok(Tour.tipShowing and Tour.tipShowing.id == "bosswindow" and f:GetHeight() == need(), "109: the first tip has room for its text (" .. f:GetHeight() .. ")")
+  at(e.BossWindow.frame, 1500, 1820, 900, 700); UI:Refresh()
+  ok(f.placed == "below" and boxes and boxes.b == 700, "109: and stays by its window")
+  Tour:HideTip(); e.BossWindow:Hide(true); UI:Hide()
+  UIParent._left, UIParent._right, UIParent._top, UIParent._bottom = nil, nil, nil, nil
+  KEEP_TOUR, KEEP_TIPS, KEEP_VIEW = nil, nil, nil
+  ROSTER, LISTING, APPLICANTS = ROSTER0, LISTING0, APPLICANTS0
+  EnsembleDB = nil
+end
+
 -- 106. Review fixes B
 -- (slot 106 start)
 -- (slot 106 end)
