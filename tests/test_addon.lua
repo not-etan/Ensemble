@@ -11572,8 +11572,8 @@ do
   UI.pp.key.plus:Click(); RunTimers()
   ok(line() == "New at +12: Xal'atath's Guile instead of Voidbound (each death removes 15 seconds from the timer), a thin need counts for more, and "
     .. "Fill group also asks for the medium needs. Nothing new after that.", "20: +12: " .. line())
-  ok(at(2) == "Next at +5: Xal'atath's Bargain: Voidbound instead of Lindormi's Guidance (swap to the Voidbound Emissary and burn it).", "20: the lowest key: " .. at(2))
-  ok(at(6) == "Nothing new at +6. Next at +7: Fortified (trash hits harder and lives longer), and stricter checks.", "20: +6: " .. at(6))
+  ok(at(2) == "Next at +5: Xal'atath's Bargain: Voidbound (swap to the Voidbound Emissary and burn it).", "20: the lowest key: " .. at(2))
+  ok(at(6) == "New at +6: Lindormi's Guidance no longer applies. Next at +7: Fortified, and stricter checks.", "20: +6: " .. at(6))
   ok(at(7):find("^New at %+7: Fortified .* and Fill group also asks for the high needs%. Next at %+10: Tyrannical%.$"), "20: +7: " .. at(7))
   ok(at(20) == "Nothing new at +20. The last change was at +12: Xal'atath's Guile instead of Voidbound, and stricter checks.", "20: +20: " .. at(20))
   -- The hover text has every step of the week, with what the checks mean.

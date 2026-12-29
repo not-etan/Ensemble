@@ -4,7 +4,10 @@
 --
 -- DATA PROVENANCE: Midnight Season 2 (12.1) affix list and key-level brackets from
 -- Icy Veins' Season 2 Mythic+ guide and Playnews' 12.1 affix overview (August 2026):
---   +2-+4  Lindormi's Guidance (newcomer help; no utility demands)
+--   +2-+5  Lindormi's Guidance (newcomer help; no utility demands). Blizzard's Midnight notes:
+--          "Available in keystone levels 2-5"; Wowhead's Season 2 overview (September 29, 2026)
+--          and Warcraft Wiki say the same. (Icy Veins and Raider.IO say +2 to +4, which this used
+--          until December 29, 2026.)
 --   +5-+11 one Xal'atath's Bargain per week: Ascendant, Voidbound, Pulsar or Devour
 --   +7     Fortified or Tyrannical (weekly); +10 both
 --   +12    Xal'atath's Guile replaces the Bargain (deaths cost time)
@@ -21,7 +24,7 @@ ns.Affixes = AF
 
 local V = "verified"   -- an affix requirement a guide doesn't state outright: "needs_verification"
 
--- bracket: "bargain" (+5..+11), "weekly" (Fortified/Tyrannical), "guile" (+12), "low" (+2..+4)
+-- bracket: "bargain" (+5..+11), "weekly" (Fortified/Tyrannical), "guile" (+12), "low" (+2..+5)
 AF.DEFS = {
   { key = "VOIDBOUND", ids = { 158 }, match = "voidbound", bracket = "bargain",
     label = "Xal'atath's Bargain: Voidbound",
@@ -155,7 +158,7 @@ function AF:Active(level, ids)
     local on
     if not d then
       on = true                         -- unknown affix: show it, no requirements
-    elseif d.bracket == "low" then on = level <= 4
+    elseif d.bracket == "low" then on = level <= 5
     elseif d.bracket == "bargain" then on = level >= 5 and level <= 11
     elseif d.bracket == "guile" then on = level >= 12
     elseif d.bracket == "weekly" then
