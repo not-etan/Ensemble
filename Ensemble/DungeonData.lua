@@ -50,6 +50,7 @@
 --           Golems to Lithiel (both guides; Blizzard, Aug 18, puts a Warlock and Flayer pack
 --           "before Xathuux"). Massive Felwyrms cast Corroding Spittle before Kystia. Doom Bolt is
 --           the Doomguard's, not Lithiel's. Defiled Slam joins the group defensive row (Important).
+--   Altar of Fangs  Toxic Atrophy wants 3 kicks: three casts back to back (all three guides).
 --   The Blinding Vale  Petalwings and Saptors are also before Ruia (Icy Veins; Method: "familiar"
 --           mobs there). Grievous Thrash and Thornspike join the bleeds (Method: bleed cleanse).
 --   Voidscar Arena  Before Atroxus Method recommends the right-hand path in general, more so with
@@ -387,7 +388,7 @@ add("AltarOfFangs", {
     { id = "AOF_CORROSIVE_FANGS", need = "external_defensive", category = "tank", severity = "medium", minProviders = 1,
       source = "Corrosive Fangs (Rattling Writhe), Dismember (Ritual Chieftain), Noxious Spray (Ascendant Serpent)",
       note = "Tank defensives; an external is the backup.", confidence = V },
-    { id = "AOF_TOXIC_ATROPHY", need = "interrupt", severity = "high", minProviders = 2,
+    { id = "AOF_TOXIC_ATROPHY", need = "interrupt", severity = "high", minProviders = 3,
       source = "Toxic Atrophy (The Writhing Coil)",
       note = "Three casts back to back; interrupt all three. The Writhes cast it too: interrupt or CC them.",
       confidence = V },

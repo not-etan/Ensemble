@@ -418,13 +418,13 @@ do
   for _, o in ipairs(by[6].overlaps) do if o:find("Same class") and o:find("Battle Shout") then samec = true end end
   ok(samec, "warrior overlap with existing warrior noted")
   ok(#by[3].brings > 3, "brings list populated")
-  -- Pick rating (1.2.0): look-ahead no longer props up the score. The rogue adds next to
-  -- nothing for this slot, so it is Poor; the headline and "Group after:" carry the look-ahead.
-  ok(by[2].rating.key == "poor" and by[2].headline:find("last slot"), "rogue: poor pick, headline says the last slot can cover poison")
+  -- Pick rating (1.2.0): look-ahead no longer props up the score. The rogue adds only the third
+  -- kick for Toxic Atrophy (three casts back to back), so it is Poor; "Group after:" carries the rest.
+  ok(by[2].rating.key == "poor" and by[2].headline:find("^Shores up Interrupt for .*Toxic Atrophy"), "rogue: poor pick, headline says what it adds")
   ok(by[2].groupAfter.status == "missing" and by[2].groupAfter.text:find("Poison", 1, true) and by[2].groupAfter.slots == 1,
     "rogue: group after = missing Poison dispel, 1 slot open (" .. by[2].groupAfter.text .. ")")
   ok(by[2].potential == nil and by[2].fitScore == by[2].score, "no look-ahead part in the score")
-  ok(by[2].bestPartners and #by[2].bestPartners == 1, "best partner suggested for remaining slot")
+  ok(#(Fit:BestPartners(ctx, by[2]) or {}) == 1 and #by[2].bestPartners == 1, "best partner suggested for remaining slot")
   -- Only one DPS slot left: no lookahead, rogue no longer good.
   ROSTER.party3 = { guid = "D", name = "Dee", class = "DEMONHUNTER", role = "DAMAGER" }
   INSPECT_CACHE.D = 577
@@ -595,7 +595,7 @@ do
   ok(#DDt:Validate() == 0, "valid after tracker pass")
   local function req(key, id) for _, r in ipairs(DDt.list[key].requirements) do if r.id == id then return r end end end
   local ta = req("AltarOfFangs", "AOF_TOXIC_ATROPHY")
-  ok(ta.confidence == "verified" and ta.minProviders == 2, "Toxic Atrophy confirmed interruptible")
+  ok(ta.confidence == "verified" and ta.minProviders == 3, "Toxic Atrophy confirmed interruptible, three kicks for its three casts")
   ok(req("AltarOfFangs", "AOF_FREEDOM") and req("TheBlindingVale", "BV_FREEDOM") and req("VoidscarArena", "VA_FREEDOM"), "freedom checks added")
   ok(req("TheBlindingVale", "BV_POTAD_TOSS") and req("VoidscarArena", "VA_SHELL_GUARD"), "stop checks added")
   ok(req("DenOfNalorakk", "DN_GLACIAL_TOMB") == nil and req("DenOfNalorakk", "DN_FREEDOM").source:find("Rimeshatter"), "Den freedom merged")
@@ -13080,9 +13080,9 @@ do
   local function lines(list) local t = {} for i = 1, list.used do t[i] = plain(list.pool[i]:GetText()) end return table.concat(t, "\n") end
 
   -- AN-1: "OK if the last slot brings ..." names what's still missing, and only with one slot left.
-  local ev, ctx = judge(G("Vengeance DEMONHUNTER", "Marksmanship HUNTER", "Holy PRIEST"), "AltarOfFangs", 6, G("Marksmanship HUNTER"))
-  ok(ev.headline == "OK if the last slot brings Battle resurrection and Poison dispel (e.g. Balance Druid)", "AN-1: everything the last slot has to bring: " .. ev.headline)
-  ok(ev.groupAfter.text:find("2 missing (Battle resurrection, Poison dispel), 1 slot open", 1, true), "AN-1: the same two needs as Group after: " .. ev.groupAfter.text)
+  local ev, ctx = judge(G("Vengeance DEMONHUNTER", "Marksmanship HUNTER", "Restoration SHAMAN"), "AltarOfFangs", 6, G("Fury WARRIOR"))
+  ok(ev.headline == "OK if the last slot brings Battle resurrection and Disease dispel (e.g. Retribution Paladin)", "AN-1: everything the last slot has to bring: " .. ev.headline)
+  ok(ev.groupAfter.text:find("2 missing (Battle resurrection, Disease dispel),", 1, true) and ev.groupAfter.text:find("1 slot open", 1, true), "AN-1: the same two needs as Group after: " .. ev.groupAfter.text)
   ev = judge(G("Windwalker MONK", "Protection WARRIOR", "Elemental SHAMAN"), "VoidscarArena", 3, G("Mistweaver MONK"))
   ok(ev.headline == "OK if the last slot brings Battle resurrection (e.g. Feral Druid)", "AN-1: not \"brings no battle rez\": " .. ev.headline)
   ev = judge(G("Vengeance DEMONHUNTER", "Marksmanship HUNTER", "Subtlety ROGUE"), "RubyLifePools", 10, G("Elemental SHAMAN"))
@@ -13112,7 +13112,7 @@ do
   ev = judge(G("Protection WARRIOR", "Destruction WARLOCK", "Frost DEATHKNIGHT", "Preservation EVOKER"), "AltarOfFangs", 7, G("Beast Mastery HUNTER"))
   ok(plain(ev.headline):find("^Fills your only gap: Freedom") and ev.groupAfter.text == "Ready" and ev.onlyGap, "AN-2: the only gap: " .. plain(ev.headline))
   ev = judge(G("Restoration DRUID", "Protection PALADIN", "Feral DRUID"), "AltarOfFangs", 5, G("Augmentation EVOKER"))
-  ok(plain(ev.headline) == "Fills all your gaps: Bloodlust / Heroism, Group defensive" and ev.groupAfter.text:find("^Ready"), "AN-2: all of them, Bloodlust too: " .. plain(ev.headline))
+  ok(plain(ev.headline) == "Fills all your gaps: Bloodlust / Heroism, Group defensive, Interrupt" and ev.groupAfter.text:find("^Ready"), "AN-2: all of them, Bloodlust too: " .. plain(ev.headline))
   ev = judge(G("Windwalker MONK", "Preservation EVOKER", "Assassination ROGUE", "Protection PALADIN"), "TempleOfSethraliss", 5, G("Elemental SHAMAN"))
   ok(plain(ev.headline) == "Leaves nothing missing: covers Purge (enemy Magic) for Accumulate Charge" and ev.groupAfter.status == "thin" and ev.onlyGap,
     "AN-2: thin needs left: " .. plain(ev.headline) .. " | " .. ev.groupAfter.text)
