@@ -14574,5 +14574,17 @@ do
   EnsembleDB = nil
 end
 
+-- 110. Data check: classes
+--- (slot 110)
+
+-- 111. Data check: Altar of Fangs, Murder Row, Voidscar Arena, The Blinding Vale
+--- (slot 111)
+
+-- 112. Data check: Den of Nalorakk, Kings' Rest, Ruby Life Pools, Temple of Sethraliss, affixes
+--- (slot 112)
+
+-- 113. Final review
+--- (slot 113)
+
 print(string.format("%d passed, %d failed", passes, fails))
 return fails
