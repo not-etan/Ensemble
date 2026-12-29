@@ -5022,7 +5022,9 @@ do
   local t0 = os.clock()
   p = FG:Plan(ctx, evals)
   local ms = (os.clock() - t0) * 1000
-  ok(p.status == "ready" and p.leaves <= 8 * 8 * 28 and p.checked <= H70.FILL_MAX_FULL_CHECKS,
+  -- 2,048 groups since 1.8.0 (8 x 8 x 28 = 1,792 before): the cut to 8 per role now keeps everyone
+  -- the kept ones can't stand in for, here two more players.
+  ok(p.status == "ready" and p.leaves <= 2048 and p.checked <= H70.FILL_MAX_FULL_CHECKS,
     string.format("4 open slots, 40 applicants: %s, %d groups, %d full checks", p.status, p.leaves, p.checked))
   FG.lastTiming = { ms = ms, leaves = p.leaves, checked = p.checked }
   print(string.format("  (timing) Fill group plan at 4 open slots, 40 applicants: %.1f ms, %d groups counted, %d full analyses", ms, p.leaves, p.checked))
@@ -13536,8 +13538,91 @@ do
 end
 
 -- 107. Review fixes C
--- (slot 107 start)
--- (slot 107 end)
+do
+  -- Fill group (FP-1 to FP-5, FP-8, FP-10, FP-11) and the posts.
+  EnsembleDB = nil
+  local e = boot()
+  local T, FG, Fit, UI, P = e.Tracker, e.FillGroup, e.ApplicantFit, e.UI, e.Players
+  local AN, H, s = e.Analysis, e.Dungeons.HEURISTICS, e.db.settings
+  local ROSTER0, INSPECT0, LISTING0, APPLICANTS0, STATUS0 = ROSTER, INSPECT_CACHE, LISTING, APPLICANTS, APPLICANT_STATUS
+  s.fill.rating.on, s.fill.ilvl.on = false, false
+  -- A repeatable random number, 1 to n.
+  local state = 1
+  local function rnd(n) state = (state * 1103515245 + 12345) % 2147483648; return math.floor(state / 65536) % n + 1 end
+  local byRole = {}
+  for _, r in ipairs({ "TANK", "HEALER", "DAMAGER" }) do byRole[r] = e.UD:SpecsForRole(r) end
+  local function person(name, role) local id = byRole[role][rnd(#byRole[role])]
+    return { name = name, class = e.UD:GetSpec(id).class, role = role, spec = id, score = 3000, ilvl = 330 } end
+  -- List a key with these applicants and this party; returns Fill group's plan for it.
+  local function plan(dk, level, party, apps)
+    LISTING = e.Dungeons.list[dk].name .. " (Mythic Keystone)"
+    ROSTER, INSPECT_CACHE = party, {}
+    for u, m in pairs(party) do if u ~= "player" then INSPECT_CACHE[m.guid] = m.spec end end
+    APPLICANTS, APPLICANT_STATUS = apps, {}
+    e.state.keyLevelOverride = level
+    T:Rescan(); RunTimers(); Fit.ClearCache(); FG.ClearCache()
+    local ctx, evals = Fit:ForLiveGroup()
+    return FG:Plan(ctx, evals), ctx, evals
+  end
+  T:Acquire("test 107")
+
+  -- FP-5: the quick count says exactly what the full judge says, whatever is set to be checked.
+  local wrong, passed, dungeons = 0, 0, e.Dungeons.order
+  local dispels = { "dispel_magic", "dispel_curse", "dispel_poison", "dispel_disease", "battle_rez" }
+  for i = 1, 1200 do
+    state = i * 7919
+    local dk, level = dungeons[rnd(#dungeons)], FG.LEVELS[rnd(3)]
+    s.ignoredNeeds = rnd(4) == 1 and { [dispels[rnd(5)]] = true } or {}
+    s.countTalentSources = rnd(5) > 1
+    e.db.fillMusts = nil
+    for _, row in ipairs(FG:Musts(dk).rows) do if rnd(2) == 1 then FG:SetMust(dk, row.req.id, false) end end
+    local musts, all, fixed, counts = FG:Musts(dk), {}, {}, {}
+    for j, r in ipairs({ "TANK", "HEALER", "DAMAGER", "DAMAGER", "DAMAGER" }) do
+      local x = person("P" .. j, r)
+      all[j] = { specID = rnd(6) > 1 and x.spec or nil, classFile = x.class, role = r, label = x.name }
+    end
+    for j = 1, rnd(5) - 1 do fixed[j] = all[j] end
+    local opts = { keyLevel = 14 }
+    local specs = FG.BuildSpecs(AN:Analyze(fixed, dk, s, opts), level, musts, s)
+    for _, m in ipairs(all) do for j, v in ipairs(FG.MemberCounts(m, specs, s)) do counts[j] = (counts[j] or 0) + v end end
+    local pass = FG:Judge(AN:Analyze(all, dk, s, opts), level, musts, s).pass
+    if pass then passed = passed + 1 end
+    if pass ~= (FG.CheapFails(specs, counts) == 0) then wrong = wrong + 1 end
+  end
+  s.ignoredNeeds, s.countTalentSources, e.db.fillMusts = {}, true, nil
+  ok(wrong == 0 and passed > 100, "FP-5: the quick count and the full judge agree on every group (" .. wrong .. " of 1200 don't)")
+  -- Temple of Sethraliss at +14, listed alone: groups with one Magic dispeller used up the full
+  -- checks, and the cut to 8 per role dropped a player who brings two needs at once.
+  for _, c in ipairs({ { 12, 25 }, { 30, 40 }, { 33, 40 }, { 52, 40 }, { 63, 40 } }) do
+    state = c[1] * 104729
+    local apps = {}
+    for i = 1, c[2] do
+      local x = rnd(20)
+      apps[i] = { person("A" .. i .. "-Realm", x <= 3 and "TANK" or x <= 6 and "HEALER" or "DAMAGER") }
+    end
+    local me = person("Me", "DAMAGER"); me.guid = "ME" .. c[1]
+    local p, ctx, evals = plan("TempleOfSethraliss", 14, { player = me }, apps)
+    local per, checks = H.FILL_POOL_PER_ROLE, H.FILL_MAX_FULL_CHECKS
+    H.FILL_POOL_PER_ROLE, H.FILL_MAX_FULL_CHECKS = 99, 100000
+    local all = FG:Plan(ctx, evals, nil, { noAlt = true })
+    H.FILL_POOL_PER_ROLE, H.FILL_MAX_FULL_CHECKS = per, checks
+    ok(all.status == "ready" and p.status == "ready" and p.total == all.total and not p.capped and p.checked <= 2,
+      string.format("FP-5: the group a search without limits finds (%s %s, %s %s, %d checks)", p.status, tostring(p.total), all.status, tostring(all.total), p.checked))
+  end
+  -- A Death Knight whose spec isn't known yet doesn't hide the Paladin's fallback battle rez.
+  do
+    local g = { { classFile = "DEATHKNIGHT", role = "TANK" }, { specID = 65 }, { specID = 63 }, { specID = 254 }, { specID = 260 } }
+    local j = FG:Judge(AN:Analyze(g, "KingsRest", s, { keyLevel = 8 }), "standard", { reqs = {} }, s)
+    local missing, thin = false, false
+    for _, f in ipairs(j.fails) do if f.label:find("Battle resurrection", 1, true) then missing = true end end
+    for _, t in ipairs(j.thin) do if t == "Battle resurrection (only a fallback)" then thin = true end end
+    ok(thin and not missing, "FP-5: Intercession beside an unread Death Knight is thin, not missing")
+  end
+  T:Release("test 107")
+  e.state.keyLevelOverride = nil
+  ROSTER, INSPECT_CACHE, LISTING, APPLICANTS, APPLICANT_STATUS = ROSTER0, INSPECT0, LISTING0, APPLICANTS0, STATUS0
+  EnsembleDB = nil
+end
 
 -- 108. Review fixes D
 do

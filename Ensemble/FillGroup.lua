@@ -413,6 +413,9 @@ local function SolidCount(r, keys)
         elseif p.entry and p.entry.fallback and not p.member.pending then seen[p.index] = true; fb = fb + 1 end
       end
     end
+    -- The analysis leaves Intercession out beside a Death Knight, Druid or Warlock. While that
+    -- player's spec isn't known they don't count here, but the Paladin still does.
+    if k == "battle_rez" and n == 0 and fb == 0 and r.brez and r.brez.spareKnown then fb = 1 end
   end
   return n, fb
 end
@@ -516,7 +519,8 @@ end
 ---------------------------------------------------------------------------
 -- Cheap capability counts (rule groups out before the full analysis)
 ---------------------------------------------------------------------------
--- Need specs: { keys, min, notMissing, covered, label, must, short = bool (rotational kicks) }.
+-- Need specs: { keys, min, notMissing, covered, label, must, short = bool (rotational kicks),
+-- sole = severity (the rule for a need with one source: every source counts, see MemberCounts) }.
 -- Each test is a necessary condition of the full judge, so a group the counts rule out could
 -- never pass; groups they let through still get the full analysis.
 -- `solid` (1.4.1 review, R4): where the level fails a THIN need of that severity, a fallback
@@ -557,11 +561,16 @@ local function BuildSpecs(base, level, musts, settings)
       local nm = FG.LevelFails(level, "missing", sev) and not it.unconfirmed
       local cv = FG.LevelFails(level, "thin", sev)
       if nm or cv then
-        -- Only minProviders here, not the critical "sole source is thin" 2: the analysis applies
-        -- that rule to every source, pets and conditional ones included, which these counts leave
-        -- out (one solid source plus a pet's passes the judge; review, October 24, 2026).
         specs[#specs + 1] = { keys = ReqKeys(it.req), min = it.req.minProviders or 1, notMissing = nm, covered = cv, solid = cv,
           label = UD:CapLabel(it.req.need) .. " for " .. CastName(it.req) }
+        -- The analysis's rule for a need with one source: thin when it's critical, or when it's
+        -- high and that source is soft (a talent, a pet...). It looks at every source, not only
+        -- the solid ones (one solid source plus a pet's passes the judge; review, October 24,
+        -- 2026), so it's a count of its own. Without it, groups with one dispeller used up the
+        -- full checks and a group that passes was never tried (1.8.0).
+        if cv and (sev == "critical" and crit or sev == "high" and H().SOFT_SOLE_PROVIDER_IS_THIN) then
+          specs[#specs + 1] = { keys = ReqKeys(it.req), min = 2, covered = true, sole = sev }
+        end
       end
     end
   end
@@ -570,6 +579,11 @@ local function BuildSpecs(base, level, musts, settings)
       specs[#specs + 1] = { keys = { g.cap }, min = 1, notMissing = true, label = UD:CapLabel(g.cap), generic = true,
         solid = FG.LevelFails(level, "thin", g.sev) }
     end
+  end
+  -- A need fails while its count is from `low` to `high`: none, or under the minimum. The
+  -- one-source count fails at exactly 1, since none at all already fails the solid count.
+  for _, sp in ipairs(specs) do
+    sp.low, sp.high = sp.sole and 1 or 0, sp.covered and sp.min - 1 or (sp.notMissing and 0 or -1)
   end
   return specs
 end
@@ -581,26 +595,38 @@ local function ProfileFor(m)
   return nil, true
 end
 
--- Per member: does it solidly provide any of spec.keys; does it have a rotational kick.
+-- Per member and need spec: 1 when they solidly provide any of its keys (or have a rotational
+-- kick), else 0; 0 to 2 for the one-source rule.
 local function MemberCounts(m, specs, settings)
   local profile, pending = ProfileFor(m)
   local out = {}
   for i, sp in ipairs(specs) do
-    local hit = false
+    local n = 0
     if profile then
       if sp.short then
-        for _, e in ipairs(UD:Sources(profile, "interrupt", settings) or {}) do if not e.long then hit = true end end
+        for _, e in ipairs(UD:Sources(profile, "interrupt", settings) or {}) do if not e.long then n = 1 end end
+      elseif sp.sole then
+        -- 1 for a solid source that can't stand alone; 2 for one that can, or for a source that
+        -- isn't solid (alone it already fails the solid count; beside a solid one it's enough).
+        local solid, hard = false, false
+        for _, k in ipairs(sp.keys) do
+          for _, e in ipairs(UD:Sources(profile, k, settings) or {}) do
+            n = 2
+            if SolidSource(e) and not pending then solid, hard = true, hard or not UD:IsSoft(e) end
+          end
+        end
+        if solid and (sp.sole == "critical" or not hard) then n = 1 end
       elseif not pending then
         -- Fallbacks count here too (this is only a quick rule-out, never the final word), except
         -- where a thin need fails the level (sp.solid): there a fallback can't pass it.
         for _, k in ipairs(sp.keys) do
           for _, e in ipairs(UD:Sources(profile, k, settings) or {}) do
-            if SolidSource(e) or (e.fallback and not sp.solid) then hit = true end
+            if SolidSource(e) or (e.fallback and not sp.solid) then n = 1 end
           end
         end
       end
     end
-    out[i] = hit and 1 or 0
+    out[i] = n
   end
   return out
 end
@@ -612,7 +638,7 @@ local function CheapFails(specs, counts)
   local n = 0
   for i, sp in ipairs(specs) do
     local c = counts[i] or 0
-    if (sp.notMissing and c == 0) or (sp.covered and c < sp.min) then n = n + 1 end
+    if c >= sp.low and c <= sp.high then n = n + 1 end
   end
   return n
 end
@@ -825,6 +851,7 @@ function FG:Plan(ctx, evals, settings, opts)
     if x.tie ~= y.tie then return x.tie > y.tie end
     return Fit.TieBefore(x.ev, y.ev)   -- the tiebreak chain (1.5.1), then the longest wait
   end)
+  for i, c in ipairs(cands) do c.at = i end
   -- With one player per class in each role, at most 2 of a class per role stay (only one can be
   -- picked; the second covers a must the first can't), so the rule can't empty the cut.
   local kept, taken, cut, classTaken = {}, {}, {}, {}
@@ -841,35 +868,35 @@ function FG:Plan(ctx, evals, settings, opts)
       else cut[#cut + 1] = c end
     end
   end
-  -- Need-aware keep (1.4.1 review, R1): pick rating scores each applicant alone, so the one
-  -- player a must or a Strict need depends on can rank below the cut. For every need the group
-  -- still has to find among applicants, each open role keeps at least one more provider than
-  -- that role could seat (when the pool has them), taking the best-rated cut ones back. The
-  -- search grows by a few players at most; `cut` is already sorted best first.
+  -- Need-aware keep (1.4.1 review, R1; by player since 1.8.0): pick rating scores each applicant
+  -- alone, so the one player a must or a Strict need depends on can rank below the cut. A cut
+  -- applicant comes back unless kept ones can always stand in for them. A stand-in has the same
+  -- role, sorts before them (rated at least as high) and brings everything still wanted that they
+  -- bring. One of the same class is enough (the rule never seats both); otherwise it takes as many
+  -- as the role has open slots, each of another class, so one is always free. That way the cut
+  -- never costs a better group, and the search grows by a few players at most.
   plan.keptBack = 0
   if #cut > 0 then
-    local back = {}
+    local want = {}   -- the needs the group still has to find among applicants
     for i, sp in ipairs(specs) do
-      local target = sp.covered and sp.min or (sp.notMissing and 1 or 0)
-      local need = target - (baseCounts[i] or 0)
-      if need > 0 then
-        for _, r in ipairs(ROLES) do
-          if (open[r] or 0) > 0 then
-            local want = math.min(need, open[r]) + 1
-            local have = 0
-            for _, c in ipairs(kept) do if (c.need[r] or 0) > 0 and (c.counts[i] or 0) > 0 then have = have + 1 end end
-            for _, c in ipairs(cut) do
-              if have >= want then break end
-              if not back[c] and c.ev.roles[1] == r and (c.counts[i] or 0) > 0 then
-                back[c] = true; have = have + 1
-              end
-            end
-          end
-        end
-      end
+      if (baseCounts[i] or 0) <= sp.high then want[#want + 1] = i end
+    end
+    local function standsIn(x, c)
+      if #x.ev.members > 1 or x.ev.roles[1] ~= c.ev.roles[1] or x.at > c.at then return false end
+      for _, i in ipairs(want) do if c.counts[i] > x.counts[i] then return false end end
+      return true
     end
     for _, c in ipairs(cut) do
-      if back[c] then kept[#kept + 1] = c; plan.keptBack = plan.keptBack + 1 end
+      local free, classes = open[c.ev.roles[1]], {}
+      for _, x in ipairs(kept) do
+        local k = classRule and x.keys[1]
+        if standsIn(x, c) and not (k and classes[k]) then
+          free = (k and k == c.keys[1]) and 0 or free - 1
+          if k then classes[k] = true end
+          if free <= 0 then break end
+        end
+      end
+      if free > 0 then kept[#kept + 1] = c; plan.keptBack = plan.keptBack + 1 end
     end
   end
 
@@ -915,7 +942,7 @@ function FG:Plan(ctx, evals, settings, opts)
 
   -- Every way to fill the open slots exactly. Counts, total and wait are kept as running sums
   -- (added on the way down, taken off on the way back), so a group costs one pass over the
-  -- need specs (1,792 groups at 4 open slots with 8 per role).
+  -- need specs (about 2,000 groups at 4 open slots with 40 applicants).
   local leaves, chosen, left = {}, {}, {}
   for r, n in pairs(open) do left[r] = n end
   for _, c in ipairs(kept) do c.weight = (c.ev.score or 0) * math.max(1, #(c.ev.members or {})) end
@@ -928,7 +955,7 @@ function FG:Plan(ctx, evals, settings, opts)
       local fails = 0
       for k = 1, nspecs do
         local sp, c = specs[k], counts[k]
-        if (sp.notMissing and c == 0) or (sp.covered and c < sp.min) then fails = fails + 1 end
+        if c >= sp.low and c <= sp.high then fails = fails + 1 end
       end
       local list = {}
       for k = 1, #chosen do list[k] = chosen[k] end

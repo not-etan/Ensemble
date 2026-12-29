@@ -226,7 +226,10 @@ local function Generic(r, resolved, settings)
   -- A Paladin beside the Death Knight, Druid or Warlock can still bring them back.
   for _, m in ipairs(resolved) do
     local e = BestSource(m, "battle_rez", settings)
-    if e and e.fallback and not r.brez.fallbackOnly then r.brez.spare = true end
+    if e and e.fallback and not r.brez.fallbackOnly then
+      r.brez.spare = true
+      if not m.pending then r.brez.spareKnown = true end   -- their spec has been read (Fill group)
+    end
   end
   if n > 0 then
     if #brez == 0 then
