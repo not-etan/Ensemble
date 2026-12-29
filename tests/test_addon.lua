@@ -10465,7 +10465,7 @@ do
   ok(#invited == 0 and #ap.compare == 0, "97: and a click on them does nothing")
   gone:Click(); RunTimers()
   local function detail() local t = {} for i = 1, ap.detail.used do t[#t + 1] = tostring(ap.detail.pool[i]:GetText()) end return table.concat(t, "\n") end
-  ok(detail():find("Birch", 1, true) and detail():find("No longer applying.", 1, true) and not detail():find("GROUP WITH THEM", 1, true),
+  ok(detail():find("Birch", 1, true) and detail():find("No longer applying.", 1, true) and not detail():find("Group after", 1, true),
     "97: their card on the right says they left")
   -- Ratings and texts of the held cards follow the live data.
   change(function() APPLICANTS[4][1].score = 3900 end)
@@ -10670,6 +10670,82 @@ do
   UI:Hide()
   LISTING, APPLICANTS, APPLICANT_STATUS, ROSTER = nil, {}, {}, {}
   C_LFGList.InviteApplicant = oldInvite
+end
+
+-- 7: a click on a card while two are compared.
+do
+  EnsembleDB = nil
+  local function person(name, class, role, spec, score) return { { name = name, class = class, role = role, spec = spec, score = score, ilvl = 320 } } end
+  ROSTER = { player = { guid = "P", name = "Faelan", class = "WARRIOR", spec = 73, role = "TANK" } }
+  LISTING, APPLICANT_STATUS, APPLICANTS = "Den of Nalorakk (Mythic Keystone)", {}, {
+    [1] = person("Anvil", "ROGUE", "DAMAGER", 259, 2000), [2] = person("Birch", "SHAMAN", "DAMAGER", 262, 2600),
+    [3] = person("Cedar", "PALADIN", "HEALER", 65, 2900), [4] = person("Delta", "MAGE", "DAMAGER", 64, 2300) }
+  local n = boot()
+  local UI, T = n.UI, n.Tracker
+  n.db.settings.applicantView.sort = "rating"   -- Cedar, Birch, Delta, Anvil
+  UI:Show("applicants"); RunTimers()
+  local ap = UI.ap
+  local function change(fn) fn(); T:Rescan(); RunTimers() end
+  local function card(name) for _, c in ipairs(ap.cards) do if c:IsShown() and c.name:GetText():find(name, 1, true) then return c end end end
+  local function detail() local t = {} for i = 1, ap.detail.used do t[#t + 1] = tostring(ap.detail.pool[i]:GetText()) end return table.concat(t, "\n") end
+  local function lit() local t = {} for _, x in ipairs({ "Anvil", "Birch", "Cedar", "Delta" }) do local c = card(x); if c and c.selected then t[#t + 1] = x end end return table.concat(t, " ") end
+  local function comparing() return detail():find("SIDE BY SIDE", 1, true) ~= nil and not detail():find("Back to comparison", 1, true) end
+  local function single(name) return not detail():find("SIDE BY SIDE", 1, true) and detail():find("Group after", 1, true) and detail():find(name, 1, true) and true or false end
+  local function back()
+    for i = 1, ap.detail.bused do local b = ap.detail.bpool[i]; if b.tip == "The two you pinned, side by side" then b:Click(); RunTimers(); return true end end
+    return false
+  end
+  local function click(b) b:Click(); RunTimers() end
+  click(card("Anvil").cmp); click(card("Birch").cmp)
+  ok(comparing() and lit() == "Anvil Birch", "97: two pinned: the comparison, and their cards are the highlighted ones (" .. lit() .. ")")
+  -- A third card, a pinned card, and back.
+  local scrolled
+  ap.detail.sf.SetVerticalScroll = function(self, y) scrolled = y end
+  click(card("Cedar"))
+  ap.detail.sf.SetVerticalScroll = nil
+  ok(single("Cedar") and lit() == "Cedar" and scrolled == 0, "97: a click on a third card shows that applicant from the top (" .. lit() .. ")")
+  local line = detail():match("[^\n]*Back to comparison[^\n]*") or ""
+  ok(line:find("Anvil", 1, true) and line:find("Birch", 1, true) and #ap.compare == 2, "97: with a line back that names the two")
+  ok(back() and comparing() and lit() == "Anvil Birch", "97: which leads back to them")
+  click(card("Anvil"))
+  ok(single("Anvil") and lit() == "Anvil" and detail():find("Back to comparison", 1, true) and #ap.compare == 2, "97: a pinned card opens the same way and stays pinned")
+  -- Pinning a third from there compares it with the newest pin.
+  click(card("Cedar")); click(card("Cedar").cmp)
+  ok(comparing() and lit() == "Birch Cedar", "97: pinning a third shows the new pair (" .. lit() .. ")")
+  -- Unpinning: from the comparison the other one stays on the right; beside it, whoever is shown stays.
+  click(card("Birch").cmp)
+  ok(single("Cedar") and lit() == "Cedar" and detail():find("pin one more", 1, true), "97: one unpinned: the other stays on the right")
+  click(card("Birch").cmp); click(card("Delta")); click(card("Birch").cmp)
+  ok(single("Delta") and lit() == "Delta" and not detail():find("Back to comparison", 1, true) and detail():find("pin one more", 1, true),
+    "97: unpinned while looking at a third: still the third, without the line back")
+  -- One of the two leaves.
+  click(card("Birch").cmp)
+  ok(comparing(), "97: compared again")
+  change(function() APPLICANTS[2] = nil end)
+  ok(single("Cedar") and lit() == "Cedar" and #ap.compare == 1, "97: one of the two left: on with the other")
+  click(card("Anvil").cmp); click(card("Delta"))
+  change(function() APPLICANTS[1] = nil end)
+  ok(single("Delta") and not detail():find("Back to comparison", 1, true), "97: one of the two left while looking at a third: still the third")
+  change(function() APPLICANTS[1] = person("Anvil", "ROGUE", "DAMAGER", 259, 2000) end)
+  click(card("Anvil").cmp); click(card("Delta"))
+  change(function() APPLICANTS[4] = nil end)
+  ok(comparing() and lit() == "Anvil Cedar", "97: the third left: back to the comparison (" .. lit() .. ")")
+  -- The Fill plan is up: a card, or the second pin, takes its place.
+  click(ap.band); ok(detail():find("Fill group", 1, true) and lit() == "" , "97: the Fill plan is up")
+  click(card("Cedar")); ok(single("Cedar") and detail():find("Back to comparison", 1, true), "97: a card from there")
+  click(card("Cedar").cmp); click(ap.band); click(card("Cedar").cmp)
+  ok(comparing(), "97: the second pin shows the comparison, not the plan")
+  -- The same from the Group Finder panel and Composition's List view.
+  UI:Hide(); PVEFrame:Show(); RunTimers()
+  for _, r in ipairs(UI.fp.rows) do if r:IsShown() and r.top:GetText():find("Anvil", 1, true) then click(r) break end end
+  ok(UI.currentTab == "applicants" and single("Anvil") and detail():find("Back to comparison", 1, true), "97: a row by the Group Finder opens that applicant too")
+  back(); PVEFrame:Hide(); RunTimers()
+  n.db.settings.compApplicants = "list"; UI:SetTab("composition"); RunTimers()
+  for i = 1, UI.cp.sideList.bused do local b = UI.cp.sideList.bpool[i]; if b.tip == "Click for the full fit breakdown" then b:Click() break end end
+  RunTimers()
+  ok(UI.currentTab == "applicants" and detail():find("Back to comparison", 1, true) and not comparing(), "97: and a line in Composition's List view")
+  UI:Hide()
+  LISTING, APPLICANTS, APPLICANT_STATUS, ROSTER = nil, {}, {}, {}
 end
 
 -- 98. Small fixes

@@ -1669,7 +1669,7 @@ function UI:RefreshComp()
         if row.gone then goneTag, goneWhy = self:GoneText(ev) end
         side:Add((goneTag and (HEX.muted .. goneTag .. "|r") or UI:RatingTag(ev)) .. "  " .. UI:ApplicantNames(ev), {
           indent = 4, gap = 1,
-          onClick = not row.gone and function() UI.ap.selected = id; UI:SetTab("applicants") end or nil,
+          onClick = not row.gone and function() UI:SelectApplicant(id); UI:SetTab("applicants") end or nil,
           tooltip = goneWhy or "Click for the full fit breakdown",
         })
         side:Add(HEX.muted .. (row.head or "") .. "|r", { indent = 18, size = 11, gap = 4 })
@@ -4634,6 +4634,8 @@ function UI:RefreshApplicants()
   -- Compare pins: keep only applicants still in the list.
   ap.compare = ap.compare or {}
   for i = #ap.compare, 1, -1 do if not byID[ap.compare[i]] then table.remove(ap.compare, i) end end
+  -- One of the two on the right was unpinned or left: it goes on with the other.
+  if ap.comparing and #ap.compare < 2 then ap.selected = ap.compare[1] or ap.selected end
 
   local selected
   for i, row in ipairs(rows) do
@@ -4689,7 +4691,7 @@ function UI:RefreshApplicants()
     c.name:ClearAllPoints()
     c.name:SetPoint("TOPLEFT", c.icon, "TOPRIGHT", 8, 0)
     c.name:SetPoint("RIGHT", c.chip:IsShown() and c.chip or c.badge, "LEFT", -8, 0)
-    c:SetScript("OnClick", function() ap.selected = id; ap.showPlan = false; UI:QueueRefresh() end)
+    c:SetScript("OnClick", function() UI:SelectApplicant(id) end)
     if ap.selected == id then selected = row end
     local pinned = false
     for _, x in ipairs(ap.compare) do if x == id then pinned = true end end
@@ -4705,10 +4707,15 @@ function UI:RefreshApplicants()
   if not selected then
     for _, row in ipairs(rows) do if not row.gone then selected = row; break end end
     ap.selected = selected and selected.id
+    ap.aside = nil   -- the one looked at beside the comparison is gone
   end
-  local selectedEv = selected and selected.ev
+  -- Two pinned: the comparison, until a card is clicked (ap.aside); its line leads back.
+  ap.comparing = #ap.compare == 2 and not ap.aside and not ap.showPlan
   for i, c in ipairs(ap.cards) do
-    local isSel = c:IsShown() and rows[i] and rows[i] == selected and not ap.showPlan
+    -- The highlighted card is the one on the right; with the comparison up, both pinned ones.
+    local isSel = c:IsShown() and rows[i] and not ap.showPlan
+    if isSel and ap.comparing then isSel = rows[i].id == ap.compare[1] or rows[i].id == ap.compare[2]
+    elseif isSel then isSel = rows[i] == selected end
     c.selected = isSel
     c:SetBackdropBorderColor(unpack((isSel or c.inPlan) and C.accent or C.border))
   end
@@ -4720,11 +4727,20 @@ function UI:RefreshApplicants()
   ap.detailTitle:SetText(ap.showPlan and "Fill plan" or "Applicant fit")
   if ap.showPlan then
     self:RenderFillPlan(ap.detail, plan, ctx)
-  elseif #ap.compare == 2 then
+  elseif ap.comparing then
     self:RenderApplicantCompare(ap.detail, ctx, byID[ap.compare[1]], byID[ap.compare[2]])
   else
-    self:RenderApplicantDetail(ap.detail, ctx, selectedEv, #ap.compare == 1 and byID[ap.compare[1]] or nil, selected and selected.gone)
+    self:RenderApplicantDetail(ap.detail, ctx, selected and selected.ev, byID[ap.compare[1]], byID[ap.compare[2]], selected and selected.gone)
   end
+end
+
+-- A click on an applicant shows them on the right, also while two are compared (or the Fill plan
+-- is up); from there "Back to comparison" leads back.
+function UI:SelectApplicant(id)
+  local ap = self.ap
+  if ap.comparing then ap.detail:ScrollTo(0) end   -- so that line is in view
+  ap.selected, ap.showPlan, ap.aside = id, false, true
+  self:QueueRefresh()
 end
 
 -- Invite straight from the window. Ensemble only invites when you click: this button is
@@ -4810,7 +4826,7 @@ function UI:SyncInviteButton(b, ev, ctx, gone)
   b:SetScript("OnClick", not gone and function() UI:InviteApplicant(ev, ctx) end or nil)
 end
 
--- Pin up to two applicants; pinning a third replaces the oldest pin.
+-- Pin up to two applicants; pinning a third replaces the oldest pin. Two pins show the comparison.
 function UI:TogglePin(id)
   local ap = self.ap
   ap.compare = ap.compare or {}
@@ -4819,6 +4835,7 @@ function UI:TogglePin(id)
   end
   table.insert(ap.compare, id)
   if #ap.compare > 2 then table.remove(ap.compare, 1) end
+  if #ap.compare == 2 then ap.aside, ap.showPlan = nil, false end
   self:QueueRefresh()
 end
 
@@ -4922,10 +4939,14 @@ function UI:RenderScoreBreakdown(list, ctx, ev)
   list:Space(3)
 end
 
--- gone: they're no longer applying (their card keeps its place until the mouse leaves the list).
-function UI:RenderApplicantDetail(list, ctx, ev, pinned, gone)
+-- pinned, pinned2: who is pinned for comparison. gone: they're no longer applying (their card
+-- keeps its place until the mouse leaves the list).
+function UI:RenderApplicantDetail(list, ctx, ev, pinned, pinned2, gone)
   list:Clear()
-  if pinned then
+  if pinned2 then
+    list:Add(HEX.accent .. "> Back to comparison|r  " .. self:ApplicantNames(pinned) .. HEX.muted .. " vs |r" .. self:ApplicantNames(pinned2),
+      { size = 12, gap = 6, onClick = function() UI.ap.aside = nil; UI:QueueRefresh() end, tooltip = "The two you pinned, side by side" })
+  elseif pinned then
     list:Add(HEX.muted .. "Pinned " .. self:ApplicantNames(pinned) .. HEX.muted .. " - pin one more to compare side by side.|r",
       { size = 11, gap = 4 })
   end
@@ -5650,7 +5671,7 @@ function UI:RefreshFinderPanel()
       r.bottom:SetText(goneWhy or ev.headline)
       r.after:SetText((row.gone or ev.roleConflict) and "" or self:GroupAfterText(ev.groupAfter, "short"))
       local id = ev.applicantID
-      r:SetScript("OnClick", not row.gone and function() UI:Show("applicants"); UI.ap.selected = id; UI:QueueRefresh() end or nil)
+      r:SetScript("OnClick", not row.gone and function() UI:Show("applicants"); UI:SelectApplicant(id) end or nil)
       r:Show()
     else
       r:Hide()
