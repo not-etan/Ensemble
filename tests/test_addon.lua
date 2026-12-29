@@ -13038,8 +13038,502 @@ do
 end
 
 -- 106. Review fixes B
--- (slot 106 start)
--- (slot 106 end)
+-- Ratings, suggestions and listings (AN-1 to AN-19, UI-11), and what the game hides during a key
+-- (MK-1, MK-2) and the work a joining player costs (MK-7).
+do
+  local saved = { ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL, CURRENT_AFFIXES }
+  EnsembleDB = nil
+  ROSTER = { player = { guid = "P", name = "Me", class = "WARRIOR", spec = 72, role = "DAMAGER" } }
+  LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL, CURRENT_AFFIXES = nil, {}, nil, nil, {}
+  KEEP_VIEW = true
+  local e = boot()
+  KEEP_VIEW = nil
+  local A, UD, DD, Fit, LF, UI = e.Analysis, e.UD, e.Dungeons, e.ApplicantFit, e.ListingFit, e.UI
+  local defs = e.db.settings
+  local function plain(s) return (tostring(s):gsub("|H.-|h(.-)|h", "%1"):gsub("|T.-|t%s*", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+  local ids = {}
+  for id, p in pairs(UD.specs) do ids[UD:SpecName(id) .. " " .. p.class] = id end
+  -- "Holy PRIEST" -> a member; the extra fields go on it.
+  local function M(text, extra)
+    local id = assert(ids[text], text)
+    local p = UD:GetSpec(id)
+    local m = { specID = id, classFile = p.class, role = p.role, label = UD:SpecName(id) .. " " .. UD:ClassName(p.class), name = "Ann" }
+    for k, v in pairs(extra or {}) do m[k] = v end
+    return m
+  end
+  local function G(...) local t = {} for i, x in ipairs({ ... }) do t[i] = type(x) == "table" and x or M(x) end return t end
+  local function judge(group, dungeonKey, level, apps, settings)
+    local ctx = Fit:BuildContext(group, dungeonKey, settings or defs, level)
+    return Fit:Evaluate(ctx, { applicantID = 1, members = apps }), ctx
+  end
+  -- The first line of a list (texts, or tables with a text) that holds `text`.
+  local function line(list, text)
+    for _, x in ipairs(list or {}) do
+      local t = plain(type(x) == "table" and (x.long or x.text) or x)
+      if t:find(text, 1, true) then return t, x end
+    end
+  end
+  local function lines(list) local t = {} for i = 1, list.used do t[i] = plain(list.pool[i]:GetText()) end return table.concat(t, "\n") end
+
+  -- AN-1: "OK if the last slot brings ..." names what's still missing, and only with one slot left.
+  local ev, ctx = judge(G("Vengeance DEMONHUNTER", "Marksmanship HUNTER", "Holy PRIEST"), "AltarOfFangs", 6, G("Marksmanship HUNTER"))
+  ok(ev.headline == "OK if the last slot brings Battle resurrection and Poison dispel (e.g. Balance Druid)", "AN-1: everything the last slot has to bring: " .. ev.headline)
+  ok(ev.groupAfter.text:find("2 missing (Battle resurrection, Poison dispel), 1 slot open", 1, true), "AN-1: the same two needs as Group after: " .. ev.groupAfter.text)
+  ev = judge(G("Windwalker MONK", "Protection WARRIOR", "Elemental SHAMAN"), "VoidscarArena", 3, G("Mistweaver MONK"))
+  ok(ev.headline == "OK if the last slot brings Battle resurrection (e.g. Feral Druid)", "AN-1: not \"brings no battle rez\": " .. ev.headline)
+  ev = judge(G("Vengeance DEMONHUNTER", "Marksmanship HUNTER", "Subtlety ROGUE"), "RubyLifePools", 10, G("Elemental SHAMAN"))
+  ok(ev.headline:find("Battle resurrection, Magic dispel and External defensive (e.g.", 1, true), "AN-1: three needs read as a list: " .. ev.headline)
+  local lastSlot, wrong = 0, nil
+  for _, dk in ipairs(DD.order) do
+    for _, pair in ipairs({ { "Protection WARRIOR", "Subtlety ROGUE" }, { "Vengeance DEMONHUNTER", "Fire MAGE" }, { "Protection PALADIN", "Holy PRIEST" },
+        { "Mistweaver MONK", "Havoc DEMONHUNTER" } }) do
+      for _, x in ipairs({ "Assassination ROGUE", "Arms WARRIOR", "Shadow PRIEST" }) do
+        local g = G(pair[1], pair[2])
+        ev = judge(g, dk, 10, G(x))
+        if ev.headline:find("last slot", 1, true) then wrong = "two slots open: " .. dk end
+        g[3] = M("Marksmanship HUNTER")
+        ev = judge(g, dk, 10, G(x))
+        if ev.headline:find("last slot", 1, true) then
+          lastSlot = lastSlot + 1
+          for _, row in ipairs(A:Readiness(ev.after, defs).risks) do
+            if row.status == "missing" and not ev.headline:find(row.label, 1, true) then wrong = ev.headline .. " | " .. ev.groupAfter.text end
+          end
+        end
+      end
+    end
+  end
+  ok(lastSlot > 0 and not wrong, "AN-1: never with two slots open, never without a missing need: " .. tostring(wrong or lastSlot))
+
+  -- AN-2: "Fills ... gap" only when nothing is left, thin needs included.
+  ev = judge(G("Protection WARRIOR", "Destruction WARLOCK", "Frost DEATHKNIGHT", "Preservation EVOKER"), "AltarOfFangs", 7, G("Beast Mastery HUNTER"))
+  ok(plain(ev.headline):find("^Fills your only gap: Freedom") and ev.groupAfter.text == "Ready" and ev.onlyGap, "AN-2: the only gap: " .. plain(ev.headline))
+  ev = judge(G("Restoration DRUID", "Protection PALADIN", "Feral DRUID"), "AltarOfFangs", 5, G("Augmentation EVOKER"))
+  ok(plain(ev.headline) == "Fills all your gaps: Bloodlust / Heroism, Group defensive" and ev.groupAfter.text:find("^Ready"), "AN-2: all of them, Bloodlust too: " .. plain(ev.headline))
+  ev = judge(G("Windwalker MONK", "Preservation EVOKER", "Assassination ROGUE", "Protection PALADIN"), "TempleOfSethraliss", 5, G("Elemental SHAMAN"))
+  ok(plain(ev.headline) == "Leaves nothing missing: covers Purge (enemy Magic) for Accumulate Charge" and ev.groupAfter.status == "thin" and ev.onlyGap,
+    "AN-2: thin needs left: " .. plain(ev.headline) .. " | " .. ev.groupAfter.text)
+  ev = judge(G("Destruction WARLOCK", "Protection PALADIN", "Demonology WARLOCK", "Subtlety ROGUE"), "TheBlindingVale", 8, G("Holy PALADIN"))
+  ok(not ev.onlyGap and not ev.headline:find("gap", 1, true) and ev.groupAfter.text:find("1 missing (Bloodlust / Heroism)", 1, true),
+    "AN-2: Bloodlust still missing: no \"only gap\": " .. plain(ev.headline))
+  ev = judge(G("Blood DEATHKNIGHT", "Restoration SHAMAN", "Subtlety ROGUE", "Windwalker MONK"), "KingsRest", nil, G("Beast Mastery HUNTER"))
+  ok(plain(ev.headline) == "Fills all your gaps: Bleed cleanse with an external defensive, External defensive", "AN-2/5: a gap answered another way says how: " .. plain(ev.headline))
+
+  -- AN-3: a premade one slot too big.
+  ev, ctx = judge(G("Protection WARRIOR", "Holy PRIEST", "Fury WARRIOR", "Assassination ROGUE"), "MurderRow", 10,
+    { M("Subtlety ROGUE"), M("Affliction WARLOCK", { name = "Bob" }) })
+  ok(ev.roleConflict and ev.headline == "Only 1 DPS slot open, and 2 of them are DPS", "AN-3: one slot for two: " .. ev.headline)
+  ok(line(Fit:ScoreSteps(ctx, ev), "There isn't an open slot for each of them, so the score is capped at 15"), "AN-3: and in \"Why N?\"")
+  ev = judge(G("Protection WARRIOR", "Holy PRIEST"), "MurderRow", 10, G("Blood DEATHKNIGHT"))
+  ok(ev.headline == "No open Tank slot - you already have a tank", "AN-3: a full role reads as before")
+
+  -- AN-4: the kick count is credited to whoever completes it. AN-14: missing to thin is "partly".
+  local g = G("Holy PRIEST")
+  ev = judge(g, "KingsRest", 10, G("Protection WARRIOR"))
+  ok(line(ev.dungeonFixes, "Adds a kick (1 of 3 wanted)") and not line(ev.dungeonFixes, "kick rotation"), "AN-4: the first kick doesn't complete the rotation")
+  ok(line(ev.dungeonFixes, "Partly covers Interrupt for Bind Soul") and not line(ev.dungeonFixes, "Covers Interrupt for Bind Soul"), "AN-14: one of two kicks covers it partly")
+  ok(line(ev.dungeonFixes, "Covers Interrupt for Deathly Roar"), "AN-14: a cast that's answered now is covered")
+  ok(line(ev.breakdown, "partly covers Interrupt for Bind Soul") and line(ev.breakdown, "covers Interrupt for Deathly Roar"), "AN-14: the points say the same")
+  g = G("Holy PRIEST", "Protection WARRIOR", "Arms WARRIOR")
+  ev = judge(g, "KingsRest", 10, G("Fire MAGE"))
+  ok(ev.headline == "Brings the kick rotation up to what Kings' Rest wants" and ev.after.interrupts.short == 3, "AN-4: the third kick completes it: " .. plain(ev.headline))
+  local function reasons(dungeonKey, role, classFile, ...)
+    for _, o in ipairs((A:SuggestClassesUncached(A:RosterToSlots(G(...)), e.SLOT_ROLES, dungeonKey, defs, 40))) do
+      for _, c in ipairs(o.role == role and o.classes or {}) do if c.classFile == classFile then return c.reasons end end
+    end
+    return {}
+  end
+  local why = reasons("KingsRest", "TANK", "DRUID", "Holy PRIEST")
+  ok(line(why, "adds a kick (1 of 3 wanted)") and not line(why, "kick count up"), "AN-4: suggestions: the first kick is one of three")
+  ok(line(why, "partly covers Interrupt for Hex Volley"), "AN-14: suggestions: partly")
+  ok(line(reasons("KingsRest", "DAMAGER", "SHAMAN", "Holy PRIEST", "Protection WARRIOR", "Arms WARRIOR"), "brings your kick count up to what Kings' Rest wants"), "AN-4: suggestions: the third completes it")
+
+  -- AN-5: nobody is credited with a need they can't do.
+  ev = judge(G("Restoration SHAMAN", "Marksmanship HUNTER"), "MurderRow", 12, G("Protection WARRIOR"))
+  ok(line(ev.dungeonFixes, "Heartstop Poison with an external defensive") and not line(ev.dungeonFixes, "Poison dispel"), "AN-5: a Warrior has no Poison dispel: " .. plain(ev.headline))
+  ok(line(ev.breakdown, "Heartstop Poison with an external defensive") and not line(ev.breakdown, "Poison dispel"), "AN-5: nor in the points")
+  why = reasons("RubyLifePools", "TANK", "MONK", "Fire MAGE")
+  ok(line(why, "covers Cold Claws with a freedom effect") and not line(why, "Magic dispel for Cold Claws"), "AN-5: suggestions say what answers it")
+  local bad
+  for _, dk in ipairs(DD.order) do
+    for _, req in ipairs(DD.list[dk].requirements) do
+      for _, a in ipairs(req.alt or {}) do if not UD.CAP_WITH[a] then bad = a end end
+    end
+  end
+  ok(not bad, "AN-5: every alternative in the dungeon data has its words: " .. tostring(bad))
+
+  -- AN-10: the best way to fill the rest never names a class twice in a role.
+  local twice, filled = nil, 0
+  for _, dk in ipairs(DD.order) do
+    for _, x in ipairs({ "Holy PRIEST", "Preservation EVOKER", "Brewmaster MONK" }) do
+      ev, ctx = judge(G("Fury WARRIOR"), dk, 10, G(x))
+      local _, picks = Fit:BestPartners(ctx, ev)
+      local seen = { ["DAMAGER:WARRIOR"] = true }
+      for _, id in ipairs(picks or {}) do
+        local p = UD:GetSpec(id)
+        filled = filled + 1
+        if seen[p.role .. ":" .. p.class] then twice = dk .. ": " .. table.concat(ev.bestPartners, ", ") end
+        seen[p.role .. ":" .. p.class] = true
+      end
+    end
+  end
+  ok(filled == #DD.order * 3 * 3 and not twice, "AN-10: no class twice in a role: " .. tostring(twice or filled))
+
+  -- AN-11: a run of this dungeon never counts less than none. AN-13: the coaching note.
+  local none = Fit:Experience({ { bestHere = { level = 0, timed = false } } }, 12)
+  for _, x in ipairs({ { 1, true }, { 4, true }, { 1, false }, { 8, false } }) do
+    local r = Fit:Experience({ { bestHere = { level = x[1], timed = x[2] } } }, 12)
+    ok(r.points >= none.points, "AN-11: +" .. x[1] .. (x[2] and " timed" or " over time") .. ": " .. r.points .. ", no run: " .. none.points)
+  end
+  local party = G("Protection WARRIOR", "Destruction WARLOCK", "Frost DEATHKNIGHT", "Preservation EVOKER")
+  local function coached(level, timed) return judge(party, "AltarOfFangs", 5, { M("Beast Mastery HUNTER", { bestHere = { level = level, timed = timed } }) }).coaching end
+  ok(coached(14, false) == nil, "AN-13: +14 over time isn't \"less experienced\" at +5")
+  ok(coached(2, true) and coached(0, false), "AN-13: +2 and no run still are")
+  ev = judge(G("Fury WARRIOR", "Devourer DEMONHUNTER", "Holy PRIEST", "Balance DRUID"), "KingsRest", 6, { M("Guardian DRUID", { bestHere = { level = 2, timed = true } }) })
+  ok(ev.flat and ev.fitScore >= DD.HEURISTICS.FIT_GOOD and not ev.coaching and line(ev.notes, "decide on experience"), "AN-13: not \"a strong fit\" where every pick is the same")
+
+  -- AN-12: a member whose spec isn't read yet takes a slot their class can play, DPS first.
+  local friend = { classFile = "MAGE", label = "Friend", pending = true }
+  local slots = A:RosterToSlots({ M("Fury WARRIOR"), friend })
+  ok(slots[1] == nil and slots[2] == nil and slots[4] == friend, "AN-12: a Mage isn't put in the tank slot")
+  local open = Fit:OpenRoles({ M("Fury WARRIOR"), friend })
+  ok(open.TANK == 1 and open.HEALER == 1 and open.DAMAGER == 1, "AN-12: the tank is still open")
+  slots = A:RosterToSlots(G("Fury WARRIOR", "Arms WARRIOR", "Fire MAGE", { classFile = "HUNTER", label = "F" }, { classFile = "PRIEST", label = "G" }))
+  ok(slots[2] and slots[2].classFile == "PRIEST" and slots[1] and slots[1].classFile == "HUNTER", "AN-12: five members always have five slots")
+  -- AN-15: the role the group gave counts, not the spec's.
+  local dk = M("Blood DEATHKNIGHT", { role = "DAMAGER" })
+  open = Fit:OpenRoles({ M("Fury WARRIOR"), dk })
+  ok(open.TANK == 1 and open.HEALER == 1 and open.DAMAGER == 1, "AN-15: a tank spec queued as DPS takes a DPS slot")
+  ev = judge({ M("Fury WARRIOR"), dk }, "KingsRest", 10, G("Protection PALADIN"))
+  ok(not ev.roleConflict and ev.groupAfter.text:find("2 slots open", 1, true), "AN-15: a tank can join them: " .. ev.groupAfter.text)
+  open = Fit:OpenRoles(G("Protection WARRIOR", "Blood DEATHKNIGHT"))
+  ok(open.TANK + open.HEALER + open.DAMAGER == 3, "AN-15: two tanks leave three slots, not four")
+
+  local T, on = e.Tracker, e.Tracker.enabled
+  local getComp = T.GetComp
+  T.enabled, T.GetComp = true, function() return { M("Fury WARRIOR"), dk } end
+  local roles, n = e.Players.PartyRoles()
+  T.enabled, T.GetComp = on, getComp
+  ok(roles.TANK == 0 and roles.DAMAGER == 2 and n == 2, "AN-15: reserved slots count them the same way")
+
+  -- AN-18: a need the dungeon never asks for is no reason to invite.
+  ev, ctx = judge(G("Arms WARRIOR"), "MurderRow", 3, G("Marksmanship HUNTER"))
+  local text, c = line(ev.complements, "Freedom")
+  ok(text == "Adds Freedom (root/snare removal) (nothing here asks for it)" and c.weight == 0, "AN-18: Freedom in Murder Row: " .. tostring(text))
+  ev = judge(G("Arms WARRIOR"), nil, 3, G("Marksmanship HUNTER"))
+  text, c = line(ev.complements, "Freedom")
+  ok(text == "Adds Freedom (root/snare removal) - your group has none" and c.weight == 5, "AN-18: without a dungeon it counts as before")
+  ev = judge(G("Augmentation EVOKER"), "KingsRest", 10, G("Marksmanship HUNTER"))
+  text, c = line(ev.complements, "Freedom")
+  ok(c and c.weight == 5, "AN-18: and where it answers a gap another way (Frost Shock)")
+
+  -- AN-19 a: "Why N?" adds up as printed.
+  local steps, off = 0, nil
+  for best = 4, 26, 2 do
+    for i = 0, 50 do
+      local pos, stakes = i / 50 + 0.004, Fit.Stakes(best, 0, 1)
+      local p, w = math.floor(pos * 100 + 0.5), math.floor(stakes * 100 + 0.5)
+      local mid = Fit.Staked(pos, 0)
+      steps = steps + 1
+      if Fit.Staked(pos, stakes) ~= math.floor((w * p + (100 - w) * mid) / 100 + 0.5) then off = p .. " at " .. w .. "%" end
+    end
+  end
+  ok(steps > 0 and not off, "AN-19 a: the sum on the screen is the score: " .. tostring(off))
+  -- b: no praise next to the dungeon's gaps.
+  local r = A:Analyze(G("Protection PALADIN", "Restoration SHAMAN", "Fire MAGE", "Assassination ROGUE", "Beast Mastery HUNTER"), "KingsRest", defs)
+  local praised
+  for _, a in ipairs({ "Protection PALADIN", "Guardian DRUID", "Blood DEATHKNIGHT" }) do
+    for _, b in ipairs({ "Restoration SHAMAN", "Holy PRIEST", "Preservation EVOKER" }) do
+      for _, d in ipairs(DD.order) do
+        r = A:Analyze(G(a, b, "Fire MAGE", "Beast Mastery HUNTER", "Feral DRUID"), d, defs)
+        if #r.dungeon.gaps > 0 and r.summary:find("Strong utility coverage", 1, true) then praised = plain(r.summary) end
+      end
+    end
+  end
+  ok(not praised, "AN-19 b: no \"Strong utility coverage\" after a gap: " .. tostring(praised))
+  -- c: their own spec isn't the "ideal pick" instead of them.
+  ctx = Fit:BuildContext(G("Protection WARRIOR", "Restoration SHAMAN", "Fire MAGE", "Fury WARRIOR"), "MurderRow", defs, 12)
+  local bp = UD:GetSpec(ctx.bestSpec.DAMAGER)
+  ev = Fit:Evaluate(ctx, { applicantID = 1, members = { { specID = ctx.bestSpec.DAMAGER, classFile = bp.class, role = bp.role, name = "Ann", bestHere = { level = 2, timed = true } } } })
+  ok(ev.score < DD.HEURISTICS.FIT_GREAT and ev.idealPick == nil, "AN-19 c: no ideal pick for the ideal pick")
+  -- d, e: a member whose spec isn't known.
+  r = A:Analyze({ { classFile = "WARRIOR", label = "Hal", pending = true } }, "KingsRest", defs)
+  local by
+  for _, it in ipairs(r.dungeon.items) do by = by or line(A.Labels(it.providers or {}, it.req.need), "Pummel") end
+  ok(by == "Hal: Pummel (assumed)", "AN-19 d: (assumed) once: " .. tostring(by))
+  ok(line(r.findings, "1 member's spec isn't known yet"), "AN-19 e: one member")
+  r = A:Analyze({ { classFile = "WARRIOR", pending = true }, { classFile = "MAGE", pending = true } }, nil, defs)
+  ok(line(r.findings, "2 members' specs aren't known yet"), "AN-19 e: two members")
+  r = A:Analyze(G("Shadow PRIEST", "Discipline PRIEST"), nil, defs)
+  ok(line(r.findings, "No rotational interrupt: the only one is a long cooldown."), "AN-19 e: no \"Only 0 rotational interrupts\"")
+  -- g: a premade's buff line says who.
+  ev = judge(G("Enhancement SHAMAN"), "KingsRest", 10, { M("Fury WARRIOR"), M("Outlaw ROGUE", { name = "Bob" }) })
+  ok(line(ev.complements, "Ann and Bob benefit from your Skyfury"), "AN-19 g: who benefits")
+  local nBen = 0
+  for _, x in ipairs(ev.complements) do if x.text:find("enefit", 1, true) and x.text:find("Skyfury", 1, true) then nBen = nBen + 1 end end
+  ok(nBen == 1, "AN-19 g: once")
+  -- h: two without a slot.
+  local a1, c1 = judge(G("Protection WARRIOR", "Holy PRIEST"), "MurderRow", 10, G("Blood DEATHKNIGHT"))
+  local a2 = Fit:Evaluate(c1, { applicantID = 2, members = { M("Discipline PRIEST", { name = "Bob" }) } })
+  ok(a1.score ~= a2.score and Fit:Compare(c1, a1, a2).verdict == "neither fits an open slot", "AN-19 h: no better fit without a slot")
+  -- i: what's left of a need they fixed.
+  local delta = A:LadderDelta(A:Analyze(G("Fire MAGE"), nil, defs), A:Analyze(G("Fire MAGE", "Protection PALADIN"), nil, defs))
+  ok(line(delta, "fixes missing battle rez") and line(delta, "leaves a gap: only a fallback battle rez") and not line(delta, "adds a gap"), "AN-19 i: the first battle rez adds no gap")
+  -- j: AoE stop is missing with or without another stop.
+  local off2 = {}
+  for k, v in pairs(defs) do off2[k] = v end
+  off2.countTalentSources = false
+  local two, three = G("Vengeance DEMONHUNTER", "Feral DRUID"), G("Vengeance DEMONHUNTER", "Feral DRUID", "Subtlety ROGUE")
+  local q2, q3 = A:Readiness(A:Analyze(two, "RubyLifePools", off2), off2), A:Readiness(A:Analyze(three, "RubyLifePools", off2), off2)
+  ok(q2.rows.aoe_stop.status == "missing" and q3.rows.aoe_stop.status == "missing", "AN-19 j: a stopper doesn't turn AoE stop into a gap: " .. q2.rows.aoe_stop.status)
+  -- UI-11
+  local syn = A:SynergyDelta(A:Analyze(G("Fire MAGE", "Shadow PRIEST"), nil, defs), A:Analyze(G("Fire MAGE", "Shadow PRIEST", "Havoc DEMONHUNTER"), nil, defs))
+  ok(line(syn, "is new, boosting") and not line(syn, "brings it"), "UI-11: a new buff: " .. plain(syn[1] and syn[1].long))
+
+  -- AN-6, AN-7: the listing tooltip.
+  local tip, shown = { Show = function() end }, {}
+  function tip:AddLine(t) shown[#shown + 1] = plain(t) end
+  LF:PlayerProfile(ids["Blood DEATHKNIGHT"])   -- sets the module up, as opening a search does
+  local function listing(meText, dungeonKey, ...)
+    local group = G(...)
+    for _, m in ipairs(group) do m.profile = LF.GroupProfile(m.specID); m.name = nil end
+    local me = M(meText)
+    local res = LF:Evaluate(group, dungeonKey, { specID = me.specID, profile = LF:PlayerProfile(me.specID), isPlayer = true, label = "You", role = me.role }, defs, nil)
+    local real = LF.ForResult
+    LF.ForResult = function() return res end
+    shown = {}
+    e.FinderSearch:AddTooltip(tip, 1)
+    LF.ForResult = real
+    return res, table.concat(shown, "\n")
+  end
+  local res, t = listing("Protection PALADIN", "VoidscarArena", "Beast Mastery HUNTER", "Discipline PRIEST")
+  ok(res.groupAfter.status == "thin" and t:find("Group after you: 3 thin", 1, true), "AN-6: needs you help with and that stay thin count: " .. t)
+  ok(t:find("Interrupt (Shadowbolt Volley, still thin)", 1, true) and t:find("Battle resurrection (still thin)", 1, true), "AN-6: and say so")
+  res, t = listing("Shadow PRIEST", "TempleOfSethraliss", "Restoration DRUID")
+  ok(t:find("Interrupt (Flame Shock, still missing)", 1, true) and t:find("3 missing: Bloodlust / Heroism, Interrupt (Flame Shock)", 1, true),
+    "AN-6: Silence helps, the need is still missing: " .. t)
+  res, t = listing("Fury WARRIOR", "KingsRest", "Arms WARRIOR")
+  ok(t:find("Curse dispel, ", 1, true) and not t:find("Curse dispel (Hex", 1, true), "AN-7: Hex gets kicked: it isn't why Curse dispel is missing: " .. t)
+  ok(t:find("Magic dispel (Frost Shock slow)", 1, true), "AN-7: a cast nobody answers is named")
+  -- AN-19 k: a need only your own unlearned talent would make OK isn't passed over in silence.
+  for _, x in ipairs({ { "Holy PRIEST", "MurderRow", "Restoration SHAMAN", "dispel_poison", "Poison dispel" },
+      { "Arms WARRIOR", "DenOfNalorakk", "Brewmaster MONK", "dispel_bleed", "Bleed cleanse" } }) do
+    res, t = listing(x[1], x[2], x[3])
+    local soft
+    for _, y in ipairs(res.maybe) do if y.cap == x[4] then soft = y end end
+    ok(soft and soft.talentOnly and res.groupAfter.unsure > 0 and t:find(x[5] .. " (only through a talent)", 1, true), "AN-19 k: " .. x[5] .. " named as not guaranteed: " .. t)
+  end
+
+  -- The needs themselves: AN-8 (the kick count's severity), AN-16, AN-17 (alternatives).
+  local rd = A:Readiness(A:Analyze(G("Protection PALADIN", "Shadow PRIEST", "Arcane MAGE"), "KingsRest", defs, { keyLevel = 15 }), defs)
+  local kick = rd.rows.interrupt
+  ok(kick.status == "thin" and kick.severity == "high", "AN-8: a short kick count has the count's severity: " .. tostring(kick.severity))
+  local before
+  for _, row in ipairs(rd.risks) do
+    if row.cap == "interrupt" then break end
+    if row.status == "thin" then before = row.cap end
+  end
+  ok(not before, "AN-8: and comes before the medium ones: " .. tostring(before))
+  rd = A:Readiness(A:Analyze(G("Fire MAGE", "Protection WARRIOR"), "KingsRest", defs), defs)
+  local magic, freedom = rd.rows.dispel_magic, rd.rows.freedom
+  ok(#magic.coverKeys == 1 and magic.altKeys and magic.altKeys[1].key == "freedom", "AN-17: Freedom doesn't bring a missing Magic dispel")
+  ok(freedom.status == "none" and freedom.altFor and #freedom.altFor == 4, "AN-16: but Freedom isn't a need nothing here asks for")
+
+  -- The Composition tab says it all in words.
+  e.db.settings.compMode = "planner"
+  UI:Show("composition"); RunTimers()
+  local function plan(dungeonKey, level, ...)
+    for s = 1, 5 do e.db.currentComp[s] = 0 end
+    for _, m in ipairs(G(...)) do
+      for s = 1, 5 do if e.SLOT_ROLES[s] == m.role and e.db.currentComp[s] == 0 then e.db.currentComp[s] = m.specID; break end end
+    end
+    e.state.keyLevelOverride = level
+    e:SetManualDungeon(dungeonKey, false); UI:Refresh()
+    return lines(UI.cp.ready), plain(UI.cp.sumRisks:GetText())
+  end
+  local v
+  t, v = plan("KingsRest", 15, "Protection PALADIN", "Shadow PRIEST", "Arcane MAGE")
+  ok(t:find("Only Protection Paladin, Shadow Priest, Arcane Mage bring it (2 of 3 rotational interrupts)", 1, true), "AN-8: why Interrupt is thin: " .. t)
+  ok(t:find("Interrupt  HIGH", 1, true) and v:find("Interrupt, Battle rez", 1, true), "AN-8: with its severity, before battle rez: " .. v)
+  t = plan("NONE", nil, "Shadow PRIEST", "Discipline PRIEST")
+  ok(t:find("Only Shadow Priest's Silence, a long cooldown.", 1, true), "AN-9: Silence isn't \"nobody\": " .. t)
+  t = plan("KingsRest", 10, "Fire MAGE", "Protection WARRIOR")
+  ok(t:find("Nobody brings either: Freedom", 1, true) and t:find("(also answers Embalming Fluid + 3 more)", 1, true), "AN-16: Freedom beside the gap it answers: " .. t)
+  ok(not (t:match("nothing here asks for[^\n]*") or ""):find("Freedom", 1, true), "AN-16: and not among the needs nothing asks for")
+  local brings, answers = t:match("Magic dispel or freedom removes it%. Brings it: ([^\n]-)%. A freedom effect also answers Frost Shock slow: ([^\n]*)")
+  ok(answers and answers:find("Hunter", 1, true) and not brings:find("Hunter", 1, true), "AN-17: a Hunter answers Frost Shock, but doesn't bring Magic dispel: " .. tostring(brings))
+  -- The same in Everything.
+  e.db.settings.view = { composition = "everything", dungeons = "essentials", plan = "essentials" }
+  local mode = UI.readyMode
+  UI.readyMode = "all"
+  t = plan("KingsRest", 10, "Fire MAGE", "Protection WARRIOR")
+  ok(t:find("A freedom effect also answers Frost Shock slow:", 1, true), "AN-17: in Everything too")
+  UI.readyMode = nil
+  t = plan("KingsRest", 10, "Fire MAGE", "Protection WARRIOR")
+  ok(t:find("nobody brings it; it also answers Embalming Fluid + 3 more", 1, true), "AN-16: in Everything too")
+  UI.readyMode = mode
+  e.db.settings.view = { composition = "essentials", dungeons = "essentials", plan = "essentials" }
+  -- AN-19 f
+  t, v = plan("NONE", nil, "Guardian DRUID", "Preservation EVOKER", "Frost DEATHKNIGHT")
+  ok(v:find("Any picks work for the open slots", 1, true), "AN-19 f: two slots open: " .. v)
+  t, v = plan("NONE", nil, "Brewmaster MONK", "Mistweaver MONK", "Arms WARRIOR", "Balance DRUID", "Enhancement SHAMAN")
+  ok(v:find("The general checks are fine; pick a dungeon", 1, true), "AN-19 f: no dungeon picked: " .. v)
+  -- AN-7, Best key: no cast that's answered already.
+  plan("KingsRest", 10, "Arms WARRIOR", "Protection WARRIOR")
+  UI:ShowBestKey(); RunTimers()
+  t = lines(UI.bestKey.list)
+  local named, hex = false, nil
+  for l in t:gmatch("[^\n]+") do
+    if l:find("Curse dispel", 1, true) then named = true; if l:find("Curse dispel (Hex", 1, true) then hex = l end end
+  end
+  ok(named and not hex, "AN-7: Best key doesn't blame Hex: " .. tostring(hex or named))
+  UI.bestKey:Hide()
+  e.state.keyLevelOverride = nil
+  UI:Hide()
+
+  ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL, CURRENT_AFFIXES = saved[1], saved[2], saved[3], saved[4], saved[5], saved[6]
+  EnsembleDB = nil
+end
+
+-- What the game hides from addons during a key or a boss fight (MK-1, MK-2). A hidden value here is
+-- a text that stays hidden in every text made from it, like the game's.
+do
+  local saved = { ROSTER, LISTING, APPLICANTS, CURRENT_AFFIXES }
+  local oldInfoTable, oldInfo, oldPI, oldResults = C_LFGList.GetActivityInfoTable, C_LFGList.GetSearchResultInfo, C_LFGList.GetSearchResultPlayerInfo, C_LFGList.GetSearchResults
+  EnsembleDB = nil
+  ROSTER = { player = { guid = "P", name = "Me", class = "ROGUE", spec = 259, role = "DAMAGER" } }
+  LISTING, APPLICANTS, CURRENT_AFFIXES = nil, {}, {}
+  local e = boot()
+  local LF, FS, FG = e.ListingFit, e.FinderSearch, e.FillGroup
+  local HID = "<?secret?>"
+  local info, member = nil, nil
+  C_LFGList.GetActivityInfoTable = function(id) if id == 9001 then return { mapID = 2813, fullName = "Murder Row" } end return oldInfoTable(id) end
+  C_LFGList.GetSearchResultInfo = function(id) return id == 61 and info or nil end
+  C_LFGList.GetSearchResultPlayerInfo = function(id, i) return id == 61 and member and member[i] or nil end
+  C_LFGList.GetSearchResults = function() return 1, { 61 } end
+  local function open()
+    info = { activityIDs = { 9001 }, numMembers = 2, isDelisted = false }
+    member = { { classFilename = "DEATHKNIGHT", specID = 250, assignedRole = "TANK" }, { classFilename = "MAGE", assignedRole = "DAMAGER" } }
+  end
+  open()
+  ok(#LF:Members(61) == 2 and LF.ResultInfo(61) == info, "nothing hidden: the result is read")
+  local had = LF:DungeonFor(61)
+  ok(had == "MurderRow", "nothing hidden: the listing's dungeon")
+  issecretvalue = function(v) return type(v) == "string" and v:find(HID, 1, true) ~= nil end
+  ok(LF:DungeonFor(61) == had and #LF:Members(61) == 2, "the check alone changes nothing")
+  -- One hidden field at a time: no answer, and no error.
+  local bad
+  for _, x in ipairs({ "numMembers", "isDelisted", "activityIDs", "classFilename", "assignedRole", "specID" }) do
+    open(); LF:ForResult(61); LF:MarkStale(61)   -- seen before the key, looked at again during it
+    if x == "activityIDs" then info.activityIDs = { HID } elseif info[x] ~= nil then info[x] = HID else member[1][x] = HID end
+    local good, members = pcall(LF.Members, LF, 61)
+    local good2, cached = pcall(LF.Cached, LF, 61)
+    local good3, res = pcall(LF.ForResult, LF, 61)
+    if not (good and good2 and good3) or members ~= nil or cached ~= nil or res ~= nil then bad = x .. ": " .. tostring(good and members and #members or members) end
+    if info[x] ~= nil and LF.ResultInfo(61) ~= nil then bad = x end
+  end
+  ok(not bad, "MK-1: a hidden search result reads as no result: " .. tostring(bad))
+  ok(pcall(LF.ForResult, LF, HID) and LF:ForResult(HID) == nil, "MK-1: a hidden result ID too")
+  local button = CreateFrame("Button")
+  button.resultID = 61
+  open(); LF:ForResult(61); LF:MarkStale(61); info.numMembers = HID
+  ok(pcall(FS.UpdateButton, FS, button), "MK-1: a row in the list draws without an error")
+
+  -- The report: a skipped check, not a failed one, and never a lost report.
+  local text = e.Report:Build()
+  ok(text:find("search results: hidden by the game right now", 1, true) and not text:find("group finder search: error", 1, true), "MK-2: hidden results are skipped, not a FAIL")
+  LISTING = "Altar of Fangs (Mythic Keystone)"
+  LISTING_MIN_RATING, LISTING_MIN_ILVL = HID, 300
+  local r, i, hidden = FG:ListingMinimums()
+  ok(r == nil and i == nil and hidden == true, "MK-2: a hidden minimum isn't a number")
+  text = e.Report:Build()
+  ok(text:find("listing minimums: rating <hidden>, item level 300", 1, true) and not text:find(HID, 1, true) and not text:find("could not run", 1, true), "MK-2: the report has its checks")
+  local fill = e.db.settings.fill
+  fill.rating = { on = true, source = "listing" }
+  ok(FG:Filters(e.db.settings, 10).rating.why == "hidden by the game right now", "MK-2: \"From my listing\" doesn't say your listing sets none")
+  LISTING_MIN_RATING = nil
+  ok(FG:Filters(e.db.settings, 10).rating.why == "your listing sets none", "MK-2: when it does set none, it says so")
+  LISTING_MIN_RATING, LISTING_MIN_ILVL = nil, nil
+  issecretvalue = nil
+  C_LFGList.GetActivityInfoTable, C_LFGList.GetSearchResultInfo, C_LFGList.GetSearchResultPlayerInfo, C_LFGList.GetSearchResults = oldInfoTable, oldInfo, oldPI, oldResults
+  ROSTER, LISTING, APPLICANTS, CURRENT_AFFIXES = saved[1], saved[2], saved[3], saved[4]
+  EnsembleDB = nil
+end
+
+-- MK-7: the work one change costs while hosting. The look-ahead waits until somebody reads it, an
+-- event that changes nothing keeps the ratings, and a premade's scale starts from what's known.
+do
+  local saved = { ROSTER, LISTING, APPLICANTS, CURRENT_AFFIXES, INSPECT_CACHE }
+  EnsembleDB = nil
+  ROSTER = { player = { guid = "P", name = "Me", class = "WARRIOR", spec = 73, role = "TANK" } }
+  LISTING, CURRENT_AFFIXES = "Temple of Sethraliss (Mythic Keystone)", {}
+  APPLICANTS = {
+    [1] = { { name = "Ann", class = "SHAMAN", role = "HEALER", spec = 264, score = 2700, ilvl = 640 } },
+    [2] = { { name = "Bob", class = "ROGUE", role = "DAMAGER", spec = 259, score = 3100, ilvl = 650 } },
+    [3] = { { name = "Cat", class = "MAGE", role = "DAMAGER", spec = 63, score = 3100, ilvl = 650 }, { name = "Dan", class = "HUNTER", role = "DAMAGER", spec = 254, score = 3000, ilvl = 650 } },
+  }
+  local e = boot()
+  local Fit, A, UI = e.ApplicantFit, e.Analysis, e.UI
+  local analyses, fills = 0, 0
+  local analyze, fill = A.Analyze, Fit.GreedyFill
+  A.Analyze = function(...) analyses = analyses + 1; return analyze(...) end
+  Fit.GreedyFill = function(...) fills = fills + 1; return fill(...) end
+
+  UI:Show("applicants"); RunTimers()   -- the tracker reads the applicants
+  Fit.ClearCache()
+  fills = 0
+  local ctx, evals = Fit:ForLiveGroup()
+  local by = {}
+  for _, ev in ipairs(evals) do by[ev.members[1].name] = ev end
+  ok(#evals == 3 and fills == 0, "MK-7: rating a list with slots to spare looks no further ahead (" .. fills .. " times)")
+  analyses = 0
+  e:Fire("SETTINGS_CHANGED")
+  local ctx2, evals2 = Fit:ForLiveGroup()
+  ok(ctx2 == ctx and evals2 == evals and analyses == 0, "MK-7: a settings event that changes nothing keeps the ratings (" .. analyses .. " analyses)")
+  e.db.settings.ignoredNeeds.soothe = true
+  e:Fire("SETTINGS_CHANGED")
+  ok(Fit:ForLiveGroup() ~= ctx, "MK-7: a need switched off counts right away")
+  e.db.settings.ignoredNeeds.soothe = nil
+
+  -- The scale of a premade: the first pick is known, and shapes share what they tried.
+  local members, settings = ctx.members, e.db.settings
+  local one = Fit:BuildContext(members, "TempleOfSethraliss", settings, 10)
+  analyses = 0
+  local single = Fit:PremadeRange(one, { "DAMAGER" })
+  ok(analyses == 0 and single.best == one.bestGain.DAMAGER, "MK-7: one pick needs no new analysis (" .. analyses .. ")")
+  Fit:PremadeRange(one, { "DAMAGER", "DAMAGER" })
+  local shared = Fit:PremadeRange(one, { "DAMAGER", "HEALER" })
+  local two = Fit:BuildContext(members, "TempleOfSethraliss", settings, 10)
+  local alone = Fit:PremadeRange(two, { "DAMAGER", "HEALER" })
+  ok(shared.best == alone.best and shared.worst == alone.worst and table.concat(shared.bestNames, ",") == table.concat(alone.bestNames, ","), "MK-7: sharing doesn't change the scale")
+  -- The best pair by hand: the first pick and its best partner, each analyzed.
+  local base = A:LadderTotal(analyze(A, members, "TempleOfSethraliss", settings, two.opts), 10)
+  local function gain(list)
+    local g = {}
+    for _, m in ipairs(members) do g[#g + 1] = m end
+    for _, id in ipairs(list) do g[#g + 1] = { specID = id } end
+    return base - A:LadderTotal(analyze(A, g, "TempleOfSethraliss", settings, two.opts), 10)
+  end
+  local first, second = nil, nil
+  for _, role in ipairs({ "DAMAGER", "HEALER" }) do
+    for _, id in ipairs(e.UD:SpecsForRole(role)) do local v = gain({ id }); if not first or v > first.v then first = { v = v, id = id, role = role } end end
+  end
+  for _, id in ipairs(e.UD:SpecsForRole(first.role == "HEALER" and "DAMAGER" or "HEALER")) do local v = gain({ first.id, id }); second = math.max(second or v, v) end
+  ok(math.abs(second - alone.best) < 0.001, "MK-7: and it's the scale from full analyses: " .. second .. " / " .. alone.best)
+
+  -- The details still say how to fill the rest, worked out there.
+  local score = by.Ann.score
+  UI.ap.selected = 1; UI:Refresh(); RunTimers()
+  local t = {}
+  for i = 1, UI.ap.detail.used do t[i] = UI.ap.detail.pool[i]:GetText() end
+  local note = table.concat(t, "\n"):match("Best way to fill the rest after inviting: ([^\n|]*)")
+  local _, commas = (note or ""):gsub(",", "")
+  ok(note and commas == 2 and fills > 0, "MK-7: the details name three partners: " .. tostring(note))
+  ok(by.Ann.score == score, "MK-7: and the rating stays")
+  UI:Hide()
+  A.Analyze, Fit.GreedyFill = analyze, fill
+  ROSTER, LISTING, APPLICANTS, CURRENT_AFFIXES, INSPECT_CACHE = saved[1], saved[2], saved[3], saved[4], saved[5]
+  EnsembleDB = nil
+end
 
 -- 107. Review fixes C
 -- (slot 107 start)
