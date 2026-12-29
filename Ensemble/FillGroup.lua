@@ -15,11 +15,13 @@
 --     Standard = also no high need MISSING (battle rez is a high generic need, so it's in)
 --     Strict   = nothing medium or worse MISSING, and no critical or high need THIN
 --     Match the key level = Relaxed to +6, Standard +7 to +11, Strict from +12 (default).
---   Needs unticked in What to check stay out. A need only counts as covered through a solid
---   source, so a Mass Dispel or an Imp can't make a group pass: never a pet, conditional,
---   long-cooldown or unconfirmed source, or a member whose spec isn't known. Optional talents
---   count when What to check's "Count optional talents" is on (the default; the author's call,
---   October 24, 2026, after the strict full-close test left Freedom to Mistweaver Monks only).
+--   Needs unticked in What to check stay out, and so does a dispel nothing in the dungeon or
+--   this week's affixes asks for (1.7.2; a must that asks for one still counts). A need only
+--   counts as covered through a solid source, so a Mass Dispel or an Imp can't make a group
+--   pass: never a pet, conditional, long-cooldown or unconfirmed source, or a member whose spec
+--   isn't known. Optional talents count when What to check's "Count optional talents" is on
+--   (the default; the author's call, October 24, 2026, after the strict full-close test left
+--   Freedom to Mistweaver Monks only).
 --   A fallback battle rez (a Paladin's Intercession, when no Death Knight, Druid or Warlock
 --   is in the group) counts as a THIN battle rez: Relaxed and Standard pass, Strict doesn't.
 -- Filters: minimum M+ rating and item level (each from "Suggested for the key", your listing's
@@ -49,7 +51,8 @@ FG.LEVELS = { "relaxed", "standard", "strict" }
 FG.LEVEL_LABEL = { auto = "Match the key level", relaxed = "Relaxed", standard = "Standard", strict = "Strict" }
 
 -- The generic needs a level can ask for, with the severity the needs model gives a group that
--- has none. Each follows its What to check box (`ignoredNeeds`).
+-- has none. Each follows its What to check box (`ignoredNeeds`); a dispel nothing in the picked
+-- dungeon asks for (the analysis's `unasked`) isn't a need there.
 local GENERIC = {
   { cap = "interrupt", sev = "critical" },
   { cap = "bloodlust", sev = "high" },
@@ -412,9 +415,10 @@ local function ItemStatus(it)
   return "covered"
 end
 
-local function GenericOn(g, settings)
-  local s = Settings(settings)
-  return not (s.ignoredNeeds or {})[g.cap]
+-- `r` = an analysis of this dungeon.
+local function GenericOn(g, settings, r)
+  if r.unasked and r.unasked[g.cap] then return false end
+  return not (Settings(settings).ignoredNeeds or {})[g.cap]
 end
 
 local function ShortSource(src) return src and (src:gsub("%s*%(.-%)", "")) or "" end
@@ -457,7 +461,7 @@ function FG:Judge(r, level, musts, settings)
   end
   local solidMissing = {}
   for _, g in ipairs(GENERIC) do
-    if GenericOn(g, settings) and not (g.cap == "bloodlust" and musts and musts.lust) then
+    if GenericOn(g, settings, r) and not (g.cap == "bloodlust" and musts and musts.lust) then
       local n, fb = SolidCount(r, { g.cap })
       if n == 0 then
         solidMissing[g.cap] = true
@@ -537,7 +541,7 @@ local function BuildSpecs(base, level, musts, settings)
     end
   end
   for _, g in ipairs(GENERIC) do
-    if GenericOn(g, settings) and not (g.cap == "bloodlust" and musts and musts.lust) and FG.LevelFails(level, "missing", g.sev) then
+    if GenericOn(g, settings, base) and not (g.cap == "bloodlust" and musts and musts.lust) and FG.LevelFails(level, "missing", g.sev) then
       specs[#specs + 1] = { keys = { g.cap }, min = 1, notMissing = true, label = UD:CapLabel(g.cap), generic = true,
         solid = FG.LevelFails(level, "thin", g.sev) }
     end

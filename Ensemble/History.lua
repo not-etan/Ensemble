@@ -530,6 +530,21 @@ function H:Runs(dungeonKey)
   return out
 end
 
+-- A run's saved gaps, without a dispel nothing in that dungeon asks for: runs saved before
+-- 1.7.2 list one as a gap (saved with no cast, since none asked for it). The saved run itself
+-- isn't changed.
+function H:RunGaps(run)
+  local out, unasked = {}, nil
+  for _, g in ipairs(run.gaps or {}) do
+    if not g.source and g.key and not unasked then
+      local ids = (run.affixes and #run.affixes > 0) and run.affixes or nil
+      unasked = ns.Analysis:UnaskedDispels(run.key, ns.db.settings, { keyLevel = run.level, affixIDs = ids })
+    end
+    if g.source or not (g.key and unasked[g.key]) then out[#out + 1] = g end
+  end
+  return out
+end
+
 -- One line on what likely mattered in a run, from its own gaps and your other keys in the
 -- same dungeon. Returns text, tone ("good" / "warn" / "muted").
 local SEV = { critical = 1, high = 2, medium = 3, low = 4 }
@@ -543,7 +558,7 @@ function H:RepeatIndex(runs)
     if run.result == "overtime" then
       idx.has[run] = true
       local seen = {}
-      for _, g in ipairs(run.gaps or {}) do
+      for _, g in ipairs(self:RunGaps(run)) do
         local k = RepeatKey(run.key, g)
         if not seen[k] then seen[k] = true; idx.counts[k] = (idx.counts[k] or 0) + 1 end
       end
@@ -556,8 +571,7 @@ end
 -- H:BestIndex(), optional, for the over-time lesson that names where the time went.
 function H:Lesson(run, runs, index, bestIndex)
   if run.result == "abandoned" then return nil end
-  local gaps = {}
-  for _, g in ipairs(run.gaps or {}) do gaps[#gaps + 1] = g end
+  local gaps = self:RunGaps(run)
   table.sort(gaps, function(a, b)
     if (a.status == "missing") ~= (b.status == "missing") then return a.status == "missing" end
     local x, y = SEV[a.severity] or 9, SEV[b.severity] or 9
@@ -722,19 +736,19 @@ function H:Insights(runs)
   s.rate = #finished > 0 and s.timed / #finished or nil
 
   -- Gap correlation.
-  local titles, seen = {}, {}
+  local titles, seen, has = {}, {}, {}
   for _, run in ipairs(finished) do
-    for _, g in ipairs(run.gaps or {}) do
+    has[run] = {}
+    for _, g in ipairs(self:RunGaps(run)) do
+      has[run][g.title] = true
       if not seen[g.title] then seen[g.title] = true; titles[#titles + 1] = g.title end
     end
   end
   for _, title in ipairs(titles) do
     local wn, wt, on, ot = 0, 0, 0, 0
     for _, run in ipairs(finished) do
-      local has = false
-      for _, g in ipairs(run.gaps or {}) do if g.title == title then has = true end end
       local timed = run.result == "timed" and 1 or 0
-      if has then wn, wt = wn + 1, wt + timed else on, ot = on + 1, ot + timed end
+      if has[run][title] then wn, wt = wn + 1, wt + timed else on, ot = on + 1, ot + timed end
     end
     if wn >= H.MIN_SAMPLE and on >= H.MIN_SAMPLE then
       local rw, ro = wt / wn, ot / on

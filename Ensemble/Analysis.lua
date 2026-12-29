@@ -317,6 +317,43 @@ end
 ---------------------------------------------------------------------------
 -- Dungeon readiness (Feature 5)
 ---------------------------------------------------------------------------
+-- What a dungeon asks for: its own rows, plus this week's affix rows at the key's level
+-- (category "affixes") unless they're turned off. Returns the rows, and the level the affixes
+-- were read at (nil = unknown) with true when affixes were read.
+local function AskedRows(d, dungeonKey, settings, opts)
+  if not ns.Affixes or (settings.dungeonCategories or {}).affixes == false or (opts and opts.noAffixes) then
+    return d.requirements
+  end
+  local level = (opts and opts.keyLevel) or ns.Affixes:KeyLevel(dungeonKey)
+  local extra = ns.Affixes:Requirements(dungeonKey, level, opts and opts.affixIDs)
+  if #extra == 0 then return d.requirements, level, true end
+  local reqs = {}
+  for _, q in ipairs(d.requirements) do reqs[#reqs + 1] = q end
+  for _, q in ipairs(extra) do reqs[#reqs + 1] = q end
+  return reqs, level, true
+end
+
+-- The friendly dispels none of these rows asks for, as its need or as an alternative:
+-- { [cap] = true }. Lacking one of these is not a gap (it reads NONE).
+local function UnaskedDispels(reqs)
+  local out = {}
+  for _, cap in ipairs(FRIENDLY_DISPELS) do out[cap] = true end
+  for _, q in ipairs(reqs) do
+    out[q.need] = nil
+    for _, a in ipairs(q.alt or {}) do out[a] = nil end
+  end
+  return out
+end
+
+-- The same for a dungeon by key (opts as in Analyze). Empty without a known dungeon: with
+-- nothing picked every dispel counts.
+function Analysis:UnaskedDispels(dungeonKey, settings, opts)
+  local d = dungeonKey and ns.Dungeons and ns.Dungeons.list[dungeonKey]
+  if not d then return {} end
+  settings = settings or (ns.db and ns.db.settings) or ns.DEFAULTS.settings
+  return UnaskedDispels((AskedRows(d, dungeonKey, settings, opts)))
+end
+
 local function DungeonCheck(r, resolved, dungeonKey, settings, opts)
   local DD = ns.Dungeons
   local d = DD and DD.list[dungeonKey]
@@ -332,18 +369,11 @@ local function DungeonCheck(r, resolved, dungeonKey, settings, opts)
   }
   local interruptReqs = 0
 
-  -- This week's affixes add their own requirements (category "affixes"), filtered by key level.
-  local reqs = d.requirements
-  if ns.Affixes and cats.affixes ~= false and not (opts and opts.noAffixes) then
-    local level = (opts and opts.keyLevel) or ns.Affixes:KeyLevel(dungeonKey)
-    local extra = ns.Affixes:Requirements(dungeonKey, level, opts and opts.affixIDs)
-    if #extra > 0 then
-      reqs = {}
-      for _, q in ipairs(d.requirements) do reqs[#reqs + 1] = q end
-      for _, q in ipairs(extra) do reqs[#reqs + 1] = q end
-    end
+  local reqs, level, withAffixes = AskedRows(d, dungeonKey, settings, opts)
+  if withAffixes then
     out.affixLevel, out.affixLevelAssumed = level or ns.Affixes.ASSUMED_LEVEL, level == nil
   end
+  r.unasked = UnaskedDispels(reqs)
 
   for _, req in ipairs(reqs) do
     out.total = out.total + 1
@@ -547,6 +577,7 @@ function Analysis:Analyze(members, dungeonKey, settings, opts)
     brez = { count = 0 }, lust = { present = false }, dispels = {},
     cc = { types = {}, typeCount = 0, stops = 0, aoeStops = 0 },
     findings = {},
+    unasked = {},   -- friendly dispels the picked dungeon never asks for: { [cap] = true }
   }
   Generic(r, resolved, settings)
   -- Needs the user chose to ignore drop out of the generic check too.
@@ -562,6 +593,11 @@ function Analysis:Analyze(members, dungeonKey, settings, opts)
     return a.text < b.text
   end)
   if dungeonKey and dungeonKey ~= "NONE" then DungeonCheck(r, resolved, dungeonKey, settings, opts) end
+  -- A dispel nothing in the picked dungeon asks for isn't a gap there: no finding, so every
+  -- reader (Needs, ratings, suggestions, listing text, Best key...) sees it the same way.
+  for i = #r.findings, 1, -1 do
+    if r.unasked[r.findings[i].cap] then table.remove(r.findings, i) end
+  end
   r.summary = BuildSummary(r)
   return r
 end

@@ -3489,7 +3489,9 @@ do
   ok(partialRaised and partialRaised:find("they only partly close a critical gap (", 1, true) and partialRaised:find("counts for 50%", 1, true),
     "a raised partial closer names the rule: " .. tostring(partialRaised))
   -- The Temple case reads in order: its position, then the partial rule with its source.
-  local ctxT = FitQ:BuildContext({ { specID = 73 }, { specID = 72 } }, "TempleOfSethraliss", set, 12)
+  -- (Three Warriors since 1.7.2: with two, the Disease dispel nothing in Temple asks for was
+  -- what put a Shadow Priest above 50.)
+  local ctxT = FitQ:BuildContext({ { specID = 73 }, { specID = 71 }, { specID = 72 } }, "TempleOfSethraliss", set, 12)
   local evT = FitQ:Evaluate(ctxT, { applicantID = 1, members = { { name = "Shadow", specID = 258 } } })
   local stT = FitQ:ScoreSteps(ctxT, evT)
   ok(stT[1].value == evT.position and stT[1].text:find("so " .. evT.position .. "/100", 1, true)
@@ -8072,7 +8074,8 @@ do
     local c = ctxAt(lv)
     if rate(c, 102).score < rate(c, 258).score then okRez = false end
   end
-  ok(okRez and druid.score == shadow.score, "reference: bringing the only battle rez rates no lower than a second dispeller for the critical cast (" .. druid.score .. " / " .. shadow.score .. ")")
+  -- (Tied until 1.7.2, when the Shadow Priest's Disease dispel stopped counting: Temple never asks for one.)
+  ok(okRez and druid.score >= shadow.score, "reference: bringing the only battle rez rates no lower than a second dispeller for the critical cast (" .. druid.score .. " / " .. shadow.score .. ")")
   ok(lock.score >= 95 and lock.rating.key == "great" and rogue.score < 20 and arms.score <= rogue.score,
     "reference: the best pick stays Great and the weakest Poor (" .. lock.score .. ", " .. rogue.score .. ", " .. arms.score .. ")")
   local d12 = rate(c12, 102)
@@ -9476,8 +9479,199 @@ do
 end
 
 -- 95. Dungeon needs: dispels nothing asks for
--- (slot 95 start)
--- (slot 95 end)
+do
+  local savedRoster, savedListing, savedApps, savedKey, savedLevel = ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL
+  ROSTER = { player = { guid = "P", name = "Me", class = "WARRIOR", spec = 73, role = "TANK" } }
+  LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL = nil, {}, nil, nil
+  EnsembleDB = nil
+  KEEP_VIEW = true
+  local e = boot()
+  KEEP_VIEW = nil
+  local A, UD, DD, FG, Fit, UI, H = e.Analysis, e.UD, e.Dungeons, e.FillGroup, e.ApplicantFit, e.UI, e.History
+  UI:Show("composition"); RunTimers()   -- builds the window's parts
+  local set = e.db.settings
+  local DISPELS = { "dispel_magic", "dispel_curse", "dispel_poison", "dispel_disease" }
+  local function plain(s) return (tostring(s):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("|H.-|h(.-)|h", "%1")) end
+  local function comp(ids)
+    local m = {}
+    for i, id in ipairs(ids) do local p = UD:GetSpec(id); m[i] = { specID = id, classFile = p.class, role = p.role, label = "P" .. i } end
+    return m
+  end
+  local function finding(r, cap) for _, f in ipairs(r.findings) do if f.cap == cap then return f end end end
+  local function has(list, word) for _, x in ipairs(list) do if plain(x):find(word, 1, true) then return x end end end
+
+  -- What each dungeon asks for, read here on its own: as a need or an alternative.
+  local function asked(key, cap)
+    for _, q in ipairs(DD.list[key].requirements) do
+      if q.need == cap then return true end
+      for _, a in ipairs(q.alt or {}) do if a == cap then return true end end
+    end
+    return false
+  end
+  local none = comp({ 73, 71, 72, 259, 261 })          -- nobody dispels anything
+  local nAsked, nUnasked, wrong = 0, 0, {}
+  for _, key in ipairs(DD.order) do
+    for _, lvl in ipairs({ 4, 10, 14 }) do
+      local r = A:Analyze(none, key, set, { keyLevel = lvl })
+      local rows = A:Readiness(r, set).rows
+      for _, cap in ipairs(DISPELS) do
+        if asked(key, cap) then
+          nAsked = nAsked + 1
+          if rows[cap].status ~= "missing" or not finding(r, cap) or r.unasked[cap] then wrong[#wrong + 1] = key .. " " .. cap end
+        else
+          nUnasked = nUnasked + 1
+          if rows[cap].status ~= "none" or finding(r, cap) or not r.unasked[cap] then wrong[#wrong + 1] = key .. " " .. cap end
+        end
+      end
+    end
+  end
+  ok(nAsked == 3 * 20 and nUnasked == 3 * 12 and #wrong == 0,
+    "a dispel is MISSING where the dungeon asks for it and NONE where nothing does (" .. nAsked .. " / " .. nUnasked .. "): " .. table.concat(wrong, ", "))
+  local r0 = A:Analyze(none, nil, set)
+  local rows0 = A:Readiness(r0, set).rows
+  for _, cap in ipairs(DISPELS) do
+    ok(finding(r0, cap) and rows0[cap].status == "missing", "no dungeon picked: every dispel still counts (" .. cap .. ")")
+  end
+  ok(finding(A:Analyze(none, "NoSuchDungeon", set), "dispel_curse"), "an unknown dungeon changes nothing")
+
+  -- A group that covers everything Ruby Life Pools asks for, with no Curse, Poison or Disease dispel.
+  local RLP = "RubyLifePools"
+  local five = comp({ 73, 256, 260, 254, 265 })
+  local four = comp({ 73, 256, 260, 254 })
+  local r5 = A:Analyze(five, RLP, set, { keyLevel = 12 })
+  local ready = A:Readiness(r5, set)
+  ok(#A:StillNeeded(r5) == 0 and ready.counts.missing == 0 and not plain(r5.summary):find("dispel", 1, true),
+    "Ruby: nothing missing: " .. plain(r5.summary))
+  ok(UI:NeedsListingText(r5, five) == "Group is full.", "Ruby: the listing text names no dispel: " .. UI:NeedsListingText(r5, five))
+  ok(not has({ UI:NeedsListingText(A:Analyze(four, RLP, set), four) }, "Curse dispel"), "Ruby: nor with a slot open")
+  ok(not has({ Fit:GroupAfter(r5, set, 0).text }, "dispel"), "Ruby: Group after: " .. Fit:GroupAfter(r5, set, 0).text)
+  for _, d in ipairs(A:RankDungeons(five, set)) do
+    if d.key == RLP then ok(d.counts.missing == 0 and #d.risks == 0, "Best key: Ruby has no gap for this group") end
+  end
+  -- Fill group: no strictness asks for them; a must that does still counts.
+  for _, level in ipairs(FG.LEVELS) do
+    local j = FG:Judge(r5, level, { reqs = {} }, set)
+    ok(j.pass and #j.fails == 0 and #j.thin == 0, "Fill group at " .. level .. ": the Ruby group passes")
+    for _, sp in ipairs(FG.BuildSpecs(r5, level, { reqs = {} }, set)) do
+      ok(not (sp.generic and sp.label:find("Curse", 1, true)), "Fill group at " .. level .. ": Curse isn't looked for")
+    end
+  end
+  local curseMust = { reqs = { { id = "T_CURSE", need = "dispel_curse", severity = "medium", minProviders = 1, source = "Test", confidence = "verified" } } }
+  local jm = FG:Judge(r5, "relaxed", curseMust, set)
+  local seen
+  for _, sp in ipairs(FG.BuildSpecs(r5, "relaxed", curseMust, set)) do if sp.must and sp.keys[1] == "dispel_curse" then seen = true end end
+  ok(not jm.pass and jm.fails[1].must and jm.fails[1].status == "missing" and seen, "a Curse dispel picked as a must is still asked for")
+  local strictDen = FG:Judge(A:Analyze(five, "DenOfNalorakk", set, { keyLevel = 12 }), "strict", { reqs = {} }, set)
+  local denCurse
+  for _, f in ipairs(strictDen.fails) do if f.label == "Curse dispel" then denCurse = true end end
+  ok(denCurse, "Den asks for a Curse dispel: Strict still fails without one")
+
+  -- Suggestions, ratings, comparing, your own fit.
+  local reasons = {}
+  for _, s in ipairs((A:SuggestClasses(four, e.SLOT_ROLES, RLP, set))) do
+    for _, c in ipairs(s.classes) do for _, x in ipairs(c.reasons) do reasons[#reasons + 1] = x end end
+  end
+  ok(#reasons > 0 and not has(reasons, "Curse dispel") and not has(reasons, "Poison dispel") and not has(reasons, "Disease dispel"),
+    "Ruby: no suggestion is made for a dispel nothing asks for")
+  local ctx = Fit:BuildContext(four, RLP, set, 12)
+  local function rate(id, i) return Fit:Evaluate(ctx, { applicantID = i or id, members = { { name = "A" .. id, specID = id, classFile = UD:GetSpec(id).class } } }) end
+  local mage = rate(63)
+  local curseLine
+  for _, c in ipairs(mage.complements) do if c.cap == "dispel_curse" then curseLine = c end end
+  ok(curseLine and curseLine.weight == 0 and curseLine.text == "Adds Curse dispel (nothing here asks for it)",
+    "an applicant's unasked dispel is listed, not praised: " .. tostring(curseLine and curseLine.text))
+  ok(not mage.headline:find("Curse", 1, true), "... and never the headline: " .. plain(mage.headline))
+  local steps = {}
+  for _, b in ipairs(mage.breakdown) do steps[#steps + 1] = b.text end
+  ok(#steps > 0 and not has(steps, "Curse"), "Why N?: no points for it: " .. plain(table.concat(steps, ", ")))
+  ok(not has(Fit:Evaluate(ctx, { applicantID = 5, members = { { name = "B", specID = 265, classFile = "WARLOCK" } } }).groupAfter.missing, "dispel"),
+    "Group after: no dispel missing with a Warlock")
+  local cmp = Fit:Compare(ctx, mage, rate(71))
+  local listed = has(cmp.onlyA, "Curse dispel (nothing here asks for it)")
+  ok(listed and listed == cmp.onlyA[#cmp.onlyA] and not cmp.verdict:find("Curse", 1, true), "Compare: listed last, never the verdict: " .. plain(cmp.verdict))
+  -- Fill group with real applicants: only a Marksmanship Hunter and an Affliction Warlock apply.
+  local fs = set.fill
+  fs.level, fs.rating.on, fs.ilvl.on, fs.skipNoData, fs.skipLeavers = "strict", false, false, false, false
+  local trio = comp({ 73, 256, 260 })
+  local ctx3 = Fit:BuildContext(trio, RLP, set, 12)
+  local function app(i, id) return { applicantID = i, members = { { name = "Q" .. i, specID = id, classFile = UD:GetSpec(id).class, role = "DAMAGER", status = "applied" } } } end
+  local plan3 = FG:Plan(ctx3, Fit:EvaluateAll(ctx3, { app(1, 254), app(2, 265) }), set)
+  ok(plan3.status == "ready" and #plan3.poolGaps == 0 and plan3.groupAfter.status ~= "missing",
+    "Fill group at Strict finds the Ruby group: " .. tostring(plan3.status) .. " " .. tostring(plan3.blocking))
+  local ctxDen = Fit:BuildContext(four, "DenOfNalorakk", set, 12)
+  local mageDen = Fit:Evaluate(ctxDen, { applicantID = 1, members = { { name = "A", specID = 63, classFile = "MAGE" } } })
+  ok(has((function() local t = {} for _, c in ipairs(mageDen.complements) do t[#t + 1] = c.text end return t end)(), "Adds Curse dispel - your group has none"),
+    "in a dungeon that asks for it, the same dispel still counts")
+  local lf = e.ListingFit:Evaluate(four, RLP, { specID = 63, classFile = "MAGE", role = "DAMAGER", label = "You" }, set, 12)
+  local shorts = {}
+  for _, list in ipairs({ lf.adds, lf.maybeAdds, lf.maybe, lf.still }) do for _, x in ipairs(list) do shorts[#shorts + 1] = x.label end end
+  ok(not has(shorts, "Curse dispel") and not has(shorts, "Disease dispel") and not has(shorts, "Poison dispel"),
+    "someone else's listing: no unasked dispel to add or still missing: " .. table.concat(shorts, ", "))
+  local bits = UI:SlotBadges(A:Analyze(comp({ 73, 256, 63 }), RLP, set), 3)
+  ok(plain(bits):find("Curse", 1, true) and not plain(bits):find("Curse!", 1, true), "slot badge: no ! on a dispel nothing asks for: " .. plain(bits))
+  ok(plain((UI:SlotBadges(A:Analyze(comp({ 73, 256, 63 }), "DenOfNalorakk", set), 3))):find("Curse!", 1, true), "slot badge: ! where the dungeon asks for it")
+
+  -- In the window: the verdict and "Fix first".
+  for i, m in ipairs(five) do e.db.currentComp[i] = m.specID end
+  e.db.selectedDungeon = RLP
+  e.state.keyLevelOverride = 12
+  UI:SetCompMode("planner"); UI:Show("composition"); RunTimers()
+  local all = {}
+  for _, fr in ipairs(ALLFRAMES) do if type(fr._text) == "string" and fr._shown then all[#all + 1] = plain(fr._text) end end
+  ok(not has(all, "Not ready for this +12") and not has(all, "Fix first"), "Essentials: the group is ready, nothing to fix first")
+  UI:Hide()
+  e.state.keyLevelOverride = nil
+
+  -- History: a new run saves no such gap, and one saved by an older version isn't shown or counted.
+  local function run(key, result, gaps) return { key = key, level = 12, affixes = {}, result = result, started = 1, gaps = gaps, comp = {} } end
+  e.db.activeRun = { key = RLP, level = 12, affixes = {}, started = 1, comp = {}, splits = {} }
+  local realSnap = H.Snapshot
+  H.Snapshot = function()
+    local a = e.db.activeRun
+    if a then a.comp = {} for i, m in ipairs(five) do a.comp[i] = { specID = m.specID, classFile = m.classFile, role = m.role, name = "x" } end end
+  end
+  H:Finish("overtime")
+  H.Snapshot = realSnap
+  ok(e.db.history[1] and e.db.history[1].key == RLP and #e.db.history[1].gaps == 0, "History: the Ruby run is saved with no gaps")
+  local curse = { title = "Curse dispel", status = "missing", key = "dispel_curse", severity = "medium" }
+  local old = run(RLP, "overtime", { curse, { title = "Battle resurrection", status = "missing", key = "battle_rez", severity = "high" } })
+  local den = run("DenOfNalorakk", "overtime", { curse })
+  ok(#H:RunGaps(old) == 1 and H:RunGaps(old)[1].key == "battle_rez" and #H:RunGaps(den) == 1 and #old.gaps == 2,
+    "History: an old run's unasked dispel is left out, the saved run unchanged")
+  ok(not H:Lesson(old, { old }):find("Curse", 1, true) and H:Lesson(den, { den }):find("no Curse dispel", 1, true), "History: the lesson too: " .. H:Lesson(old, { old }))
+  local runs = {}
+  for i = 1, 8 do runs[i] = run(RLP, i > 4 and "timed" or "overtime", i <= 4 and { curse } or {}) end
+  local shown
+  for _, g in ipairs(H:Insights(runs).gaps) do if g.title == "Curse dispel" then shown = true end end
+  ok(not shown, "History: Insights doesn't blame it")
+  for _, x in ipairs(runs) do x.key = "DenOfNalorakk" end
+  for _, g in ipairs(H:Insights(runs).gaps) do if g.title == "Curse dispel" then shown = true end end
+  ok(shown, "History: Insights still counts it where the dungeon asks")
+
+  -- An affix that asks for a dispel makes it count, in its key levels only.
+  EnsembleDB = nil
+  local f = boot()
+  local pulsar
+  for _, d in ipairs(f.Affixes.DEFS) do if d.key == "PULSAR" then pulsar = d end end
+  pulsar.requirements = { { need = "purge", alt = { "dispel_curse" }, severity = "medium", minProviders = 1, source = "Test affix", confidence = "verified" } }
+  local opts10, opts12 = { keyLevel = 10, affixIDs = { 162 } }, { keyLevel = 12, affixIDs = { 162 } }
+  local a10 = f.Analysis:Analyze(five, RLP, f.db.settings, opts10)
+  ok(not a10.unasked.dispel_curse and finding(a10, "dispel_curse") and a10.unasked.dispel_disease
+    and f.Analysis:Readiness(a10, f.db.settings).rows.dispel_curse.status == "missing", "asked by this week's affix alone: it still counts")
+  local jA = f.FillGroup:Judge(a10, "strict", { reqs = {} }, f.db.settings)
+  local okA
+  for _, x in ipairs(jA.fails) do if x.label == "Curse dispel" then okA = true end end
+  ok(okA, "... in Fill group too")
+  ok(f.Analysis:Analyze(five, RLP, f.db.settings, opts12).unasked.dispel_curse, "... only at the levels the affix is on")
+  f.db.settings.dungeonCategories.affixes = false
+  ok(f.Analysis:Analyze(five, RLP, f.db.settings, opts10).unasked.dispel_curse, "... and not with This week's affixes unticked")
+  f.db.settings.dungeonCategories.affixes = true
+  f.db.settings.ignoredNeeds = { dispel_magic = true }
+  local rIgn = f.Analysis:Analyze(none, RLP, f.db.settings, { keyLevel = 12 })
+  ok(not finding(rIgn, "dispel_magic") and not f.Analysis:Readiness(rIgn, f.db.settings).rows.dispel_magic, "a need unticked in What to check stays out")
+  EnsembleDB = nil
+  ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL = savedRoster, savedListing, savedApps, savedKey, savedLevel
+end
 
 -- 96. Key level and assignments
 -- (slot 96 start)

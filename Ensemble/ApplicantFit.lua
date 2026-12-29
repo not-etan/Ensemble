@@ -724,7 +724,12 @@ function Fit:Evaluate(ctx, group)
     local before, now = base.caps[key] or {}, after.caps[key] or {}
     if ApplicantProvides(now) then
       local label = UD:CapLabel(key)
-      if #before == 0 then
+      if after.unasked[key] then
+        -- A dispel nothing in this dungeon asks for: listed, never a reason to invite.
+        if #before == 0 then
+          ev.complements[#ev.complements + 1] = { weight = 0, cap = key, text = "Adds " .. label .. " (nothing here asks for it)" }
+        end
+      elseif #before == 0 then
         ev.complements[#ev.complements + 1] = { weight = 5, cap = key,
           text = "Adds " .. label .. " - your group has none" }
       elseif #before == 1 and BACKUP_CAPS[key] then
@@ -1122,17 +1127,22 @@ function Fit:Compare(ctx, a, b)
   stat("Item level", Avg(a.members, "itemLevel"), Avg(b.members, "itemLevel"), "%.0f")
 
   -- Utility: what each adds that the group lacks (or only has once, for backup-worthy caps).
+  -- A dispel nothing in this dungeon asks for comes last, says so, and never decides the
+  -- verdict (`list.asked` = the list holds something that counts).
+  local extra = {}
   for _, key in ipairs(KEY_CAPS) do
     local before = ctx.base.caps[key] or {}
     local pa, pb = ApplicantProvides(a.after.caps[key]), ApplicantProvides(b.after.caps[key])
-    local label
+    local unasked, label = ctx.base.unasked[key], nil
     if #before == 0 then label = UD:CapLabel(key)
-    elseif #before == 1 and BACKUP_CAPS[key] then label = "second " .. UD:CapLabel(key) end
+    elseif #before == 1 and BACKUP_CAPS[key] and not unasked then label = "second " .. UD:CapLabel(key) end
     if label and (pa or pb) then
       local list = (pa and pb) and out.both or (pa and out.onlyA) or out.onlyB
-      list[#list + 1] = label
+      if unasked then extra[#extra + 1] = { list = list, text = label .. " (nothing here asks for it)" }
+      else list[#list + 1] = label; list.asked = true end
     end
   end
+  for _, x in ipairs(extra) do x.list[#x.list + 1] = x.text end
   -- Dungeon requirements each one closes.
   local fa, fb = {}, {}
   for _, f in ipairs(a.dungeonFixes) do if f.id then fa[f.id] = f end end
@@ -1147,7 +1157,7 @@ function Fit:Compare(ctx, a, b)
   -- Verdict.
   local function reason(only, fixes)
     if fixes[1] then return fixes[1].text end
-    if only[1] then return "brings " .. only[1] end
+    if only.asked then return "brings " .. only[1] end
     return nil
   end
   if a.roleConflict ~= b.roleConflict then

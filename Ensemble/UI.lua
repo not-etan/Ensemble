@@ -2662,7 +2662,7 @@ function UI:SlotBadges(r, idx)
   for _, b in ipairs(BADGES) do
     for _, p in ipairs(r.caps[b.cap] or {}) do
       if p.index == idx then
-        local sole = #r.caps[b.cap] == 1 and SOLE_MATTERS[b.cap]
+        local sole = #r.caps[b.cap] == 1 and SOLE_MATTERS[b.cap] and not r.unasked[b.cap]
         bits[#bits + 1] = (sole and (HEX.warn .. b.short .. "!|r") or (HEX.text .. b.short .. "|r"))
       end
     end
@@ -6301,7 +6301,7 @@ function UI:RefreshHistory()
       L:Add(HEX.muted .. "Affixes: " .. table.concat(names, ", ") .. "|r", { indent = 22, size = 10, gap = 1 })
     end
     local gaps = {}
-    for _, g in ipairs(run.gaps or {}) do gaps[#gaps + 1] = (g.status == "missing" and HEX.bad or HEX.warn) .. g.title .. "|r" end
+    for _, g in ipairs(ns.History:RunGaps(run)) do gaps[#gaps + 1] = (g.status == "missing" and HEX.bad or HEX.warn) .. g.title .. "|r" end
     L:Add((#gaps > 0 and (HEX.muted .. "Gaps: |r" .. table.concat(gaps, HEX.muted .. ", |r")) or (HEX.muted .. "No gaps.|r")),
       { indent = 22, size = 11, gap = 2 })
     local lesson, tone = ns.History:Lesson(run, ns.db.history, repeatIndex, bestIndex)
