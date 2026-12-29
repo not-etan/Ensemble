@@ -1215,9 +1215,10 @@ end
 -- Blizzard's own button still updates the Invite buttons here.
 local cache = { evals = {} }
 local function ClearCache() cache.sig, cache.list, cache.ctxSig, cache.ctx, cache.evals = nil, nil, nil, nil, {} end
-ns:On("SETTINGS_CHANGED", ClearCache)
 Fit.ClearCache = ClearCache
 
+-- Every setting an evaluation reads is in here (Analysis:SettingsSig, Fit.PastSig), so a setting
+-- that changes nothing keeps the ratings instead of working them all out again.
 local function ContextSig(dungeonKey, level, levelSource, comp, settings)
   local parts = { tostring(dungeonKey), tostring(level), tostring(levelSource),
     ns.Affixes and ns.Affixes:Signature() or "", A:SettingsSig(settings), Fit.PastSig(settings) }

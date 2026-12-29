@@ -443,8 +443,10 @@ do
   -- Cache: same inputs reuse, settings change recomputes
   local c1 = select(1, Fit:ForLiveGroup()); local c2 = select(1, Fit:ForLiveGroup())
   ok(c1 == c2, "fit cache reused")
+  nsF.db.settings.countTalentSources = false
   nsF:Fire("SETTINGS_CHANGED")
   ok(select(1, Fit:ForLiveGroup()) ~= c1, "settings change invalidates fit cache")
+  nsF.db.settings.countTalentSources = true
   -- Key level
   nsF.state.keyLevelOverride = 15
   local ctx2, evals2 = Fit:ForLiveGroup()
