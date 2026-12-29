@@ -12753,6 +12753,78 @@ do
   EnsembleDB = nil
 end
 
+-- The full-group view in the docked panel: tall enough for "Group after" under the names when the
+-- panel is narrow, and as before when it's wide.
+do
+  local ROSTER0, LISTING0, APPLICANTS0 = ROSTER, LISTING, APPLICANTS
+  ROSTER = { player = { guid = "P1", name = "Me", class = "PALADIN", spec = 70, role = "DAMAGER" } }
+  OWNED_KEY, OWNED_LEVEL, INSTANCE, ACTIVE_CHALLENGE, TIMERS = 250, 12, nil, nil, {}
+  LISTING, LISTING_INFO = "Temple of Sethraliss (Mythic Keystone)", { isMythicPlusActivity = true, categoryID = 2 }
+  APPLICANTS = {}
+  for i, s in ipairs({ { "WARRIOR", "TANK", 73 }, { "SHAMAN", "HEALER", 264 }, { "MAGE", "DAMAGER", 63 }, { "DRUID", "DAMAGER", 102 } }) do
+    APPLICANTS[i] = { { name = "Applicant" .. i .. "-Realm", class = s[1], role = s[2], spec = s[3], score = 2900 + i * 20, ilvl = 330 } }
+  end
+  for _, side in ipairs({ "right", "below" }) do
+    EnsembleDB = nil
+    local e = boot()
+    local UI = e.UI
+    e.db.settings.fill.level, e.db.settings.fill.levelBy, e.db.settings.fill.wait = "standard", nil, 0
+    e.db.settings.finderPanel.side = side
+    UI:Show("applicants"); e.Tracker:RequestUpdate(0); RunTimers(); UI:Refresh()
+    e.FillGroup:SetArmed(true); e.FillGroup:CheckAutoFill(); RunTimers(); UI.frame:Hide()
+    PVEFrame._shown = true; PVEFrame._w = 563; UI:UpdateFinderPanel(); RunTimers()
+    local v = UI.fp.planView
+    ok(v:IsShown(), "109: the docked panel shows the full group (" .. side .. ")")
+    local _, breaks = tostring(v.side:GetText()):gsub("\n", "")
+    local lines = breaks + 1
+    v.side.GetStringHeight = function() return 11 * lines end
+    UI:RefreshFinderPanel()
+    local top
+    for _, p in ipairs(rawget(v.side, "_points")) do if p[1] == "TOPLEFT" then top = -p[3] end end
+    -- The buttons are 24 high, 8 up; the note beside them ends at the same height.
+    ok(lines >= 3 and top + 11 * lines + 8 <= UI.fp:GetHeight() - 32, "109: Group after ends above the buttons (" .. side .. ": " .. (top + 11 * lines) .. " of " .. UI.fp:GetHeight() .. ")")
+    ok(side == "below" or top == 112, "109: narrow: it's under the four names")
+    if side == "below" then ok(top == 36 and UI.fp:GetHeight() == 176, "109: wide: beside them, at the same height as before") end
+    PVEFrame._shown = false; UI:UpdateFinderPanel(); e.FillGroup:SetArmed(false)
+  end
+  PVEFrame._w = 100
+  OWNED_KEY, OWNED_LEVEL, LISTING_INFO = nil, nil, nil
+  ROSTER, LISTING, APPLICANTS = ROSTER0, LISTING0, APPLICANTS0
+  EnsembleDB = nil
+end
+
+-- "Show explanations" says where it does something, and does it there.
+do
+  KEEP_VIEW = true
+  EnsembleDB = nil
+  local e = boot()
+  local UI = e.UI
+  local function clean(t) return (tostring(t or ""):gsub("|T.-|t", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+  UI:OpenSettings("general"); RunTimers()
+  local box
+  for _, c in ipairs(UI.checks) do if c.label:GetText() == "Show explanations in the Everything view" then box = c end end
+  ok(box and box.tip:find("in Everything and in a gap you open in Essentials", 1, true), "109: the setting's name and hover say where it applies")
+  local function dump(L) local t = {} for i = 1, L.used do t[#t + 1] = clean(L.pool[i]:GetText()) end return table.concat(t, "\n") end
+  -- What each place says with the setting on and off.
+  local function both(draw)
+    e.db.settings.explain = true; local on = draw()
+    e.db.settings.explain = false; local off = draw()
+    return on, off
+  end
+  e:SetManualDungeon("TempleOfSethraliss"); e.db.currentComp[1] = 73
+  local function plan(view) return function() e.db.settings.view.plan = view; UI:Show("plan"); UI:Refresh(); RunTimers(); return dump(UI.pl.list) end end
+  local on, off = both(plan("everything"))
+  ok(#off < #on and on:find("Dispel every one or it stuns on expiry.", 1, true) and not off:find("Dispel every one or it stuns on expiry.", 1, true), "109: Everything on Plan: off takes the teaching text away")
+  on, off = both(plan("essentials"))
+  ok(on == off and #on > 100, "109: Essentials keeps its text either way, as the hover says")
+  UI:Show("composition"); RunTimers()
+  UI:SetOpen("gap:dispel_curse", true)
+  on, off = both(function() UI:Refresh(); return dump(UI.cp.ready) end)
+  ok(on:find("> See all needs", 1, true) and on:find("Removes Curses", 1, true) and #off < #on, "109: a gap opened in Essentials follows it")
+  UI:Hide()
+  KEEP_VIEW = nil; EnsembleDB = nil
+end
+
 -- 106. Review fixes B
 -- (slot 106 start)
 -- (slot 106 end)

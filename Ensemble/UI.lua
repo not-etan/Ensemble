@@ -5469,7 +5469,7 @@ function UI:BuildFinderPlanView()
     local r = Text(v, 11); r:SetPoint("TOPLEFT", 12, -36 - (i - 1) * 18); r:SetWidth(300); r:SetWordWrap(false)
     v.rows[i] = r
   end
-  v.side = Text(v, 11, C.text); v.side:SetPoint("TOPLEFT", 330, -36); v.side:SetPoint("RIGHT", -10, 0)
+  v.side = Text(v, 11, C.text)   -- placed by RenderFinderPlanView
   v.side:SetJustifyV("TOP")
   v.note = Text(v, 10, C.muted); v.note:SetPoint("BOTTOMLEFT", 12, 12); v.note:SetText("Nothing is sent until you click.")
   v.fill = Button(v, "Fill group", 128, 24)
@@ -5574,15 +5574,14 @@ function UI:RenderFinderPlanView(ctx)
   -- Size: as wide as the panel's layout, tall enough for the plan.
   local wide = self:FinderPanelLayout() == "below"
   local width = wide and math.max(2 * FP_COL_W - 20, (PVEFrame and PVEFrame.GetWidth and PVEFrame:GetWidth()) or 0) or math.max(FP_COL_W, 460)
-  fp:SetSize(width, FPP_H)
   v.side:ClearAllPoints()
-  if width >= 540 then
-    v.side:SetPoint("TOPLEFT", math.floor(width * 0.58), -36); v.side:SetPoint("RIGHT", -10, 0)
-    for _, r in ipairs(v.rows) do r:SetWidth(math.floor(width * 0.58) - 20) end
-  else
-    v.side:SetPoint("TOPLEFT", 12, -36 - 4 * 18 - 4); v.side:SetPoint("RIGHT", -10, 0)
-    for _, r in ipairs(v.rows) do r:SetWidth(width - 24) end
-  end
+  -- "Group after" beside the four names, or under them when the panel is narrow (docked at the
+  -- right or on its own); either way the panel is tall enough to end above the buttons.
+  local sideX, sideY = 12, 36 + 4 * 18 + 4
+  if width >= 540 then sideX, sideY = math.floor(width * 0.58), 36 end
+  v.side:SetPoint("TOPLEFT", sideX, -sideY); v.side:SetWidth(width - sideX - 10)
+  for _, r in ipairs(v.rows) do r:SetWidth(width >= 540 and sideX - 20 or width - 24) end
+  fp:SetSize(width, math.max(FPP_H, sideY + (v.side:GetStringHeight() or 0) + 44))
   for _, r in ipairs(fp.rows) do r:Hide() end
   fp.new:SetGlow(false); fp.new:Hide()
   fp.more:Hide(); fp.needs:Hide(); fp.open:Hide(); fp.title:Hide(); fp.sub:Hide()
@@ -7207,8 +7206,8 @@ function UI:BuildSettings_general(f)
   row("Essentials view on every tab", function() return UI:AllViews() == "essentials" end,
     function(v) UI:SetAllViews(v and "essentials" or "everything") end,
     "Composition, Dungeon and Plan show what matters most first; the rest is counted and one click away. Each tab also has its own Essentials / Everything switch.")
-  row("Show explanations (learning mode)", function() return S().explain ~= false end, function(v) S().explain = v end,
-    "Plain-language explanations of each need and what to do about each dungeon mechanic. Off hides only the teaching text, never data.")
+  row("Show explanations in the Everything view", function() return S().explain ~= false end, function(v) S().explain = v end,
+    "A plain-language line on what each need is (Composition) and what to do about each cast (Plan), in Everything and in a gap you open in Essentials. Essentials keeps its short reasons either way. Off hides only the teaching text, never data.")
   row("Pick the dungeon automatically", function() return S().liveAutoDungeon end, function(v) S().liveAutoDungeon = v end,
     "Use your keystone's dungeon in the planner, and your listing or current dungeon for your party and Applicants.")
   row("Open Applicants when you list a group", function() return S().autoOpenOnListing ~= false end,
