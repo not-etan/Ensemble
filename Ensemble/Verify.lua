@@ -910,6 +910,23 @@ local function CheckFill()
         tostring(plan.level), plan.leaves or 0, plan.checked or 0, #plan.skipped,
         plan.status == "ready" and (", " .. #plan.picks .. " to invite") or (plan.blocking and (": " .. plan.blocking) or "")))
     end
+    -- Does the game give the spec an applicant is in, or the one for the role they signed up as?
+    -- Not known: Ensemble plans by the spec, so a difference here would settle it. Counts only.
+    local known, off, pairsSeen = 0, 0, {}
+    for _, a in ipairs(ns.Tracker.applicants or {}) do
+      local sp = a.specID and ns.UD:GetSpec(a.specID)
+      local role = ns.Tracker.Readable(a.role)
+      if sp and (role == "TANK" or role == "HEALER" or role == "DAMAGER") then
+        known = known + 1
+        if role ~= sp.role then
+          local W = { TANK = "tank", HEALER = "healer", DAMAGER = "DPS" }
+          off = off + 1
+          pairsSeen[#pairsSeen + 1] = W[role] .. " in a " .. W[sp.role] .. " spec"
+        end
+      end
+    end
+    table.sort(pairsSeen)
+    Add("INFO", string.format("applied in another role than their spec's: %d of %d%s", off, known, off > 0 and (" (" .. table.concat(pairsSeen, ", ") .. ")") or ""))
     Add("INFO", "Auto-fill " .. (FG.armed and "armed for this listing" or "off for this listing"))
   end
 end
