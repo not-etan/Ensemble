@@ -4174,14 +4174,17 @@ function UI:BuildApplicantsPage()
   local lbl = Text(bar, 12, C.muted); lbl:SetPoint("LEFT", 0, 0); lbl:SetText("Key:")
   ap.dungeonBtn = Dropdown(bar, 240, 28, function(btn) UI:OpenDungeonMenu(btn) end)
   ap.dungeonBtn:SetPoint("LEFT", lbl, "RIGHT", 8, 0)
-  ap.minus = Button(bar, "-", 24, 24, function() UI:StepKeyLevel(-1) end)
+  ap.minus = Button(bar, "-", 24, 24, function() UI:StepKeyLevel(-1, "applicants") end)
   ap.minus:SetPoint("LEFT", ap.dungeonBtn, "RIGHT", 10, 0)
   ap.level = Text(bar, 13, C.text, "CENTER"); ap.level:SetPoint("LEFT", ap.minus, "RIGHT", 4, 0); ap.level:SetWidth(44)
-  ap.plus = Button(bar, "+", 24, 24, function() UI:StepKeyLevel(1) end)
+  ap.plus = Button(bar, "+", 24, 24, function() UI:StepKeyLevel(1, "applicants") end)
   ap.plus:SetPoint("LEFT", ap.level, "RIGHT", 4, 0)
-  ap.auto = Button(bar, "Auto", 48, 24, function() ns.state.keyLevelOverride = nil; UI:QueueRefresh(); UI:QueueFinderRefresh() end)
+  ap.auto = Button(bar, "Auto", 48, 24, function() UI:AutoKeyLevel("applicants") end)
   ap.auto:SetPoint("LEFT", ap.plus, "RIGHT", 6, 0)
-  ap.auto.tooltip = "Use your own keystone's level when it matches this dungeon"
+  ap.auto.tooltip = "Drop the level you set and use your own keystone's when it matches this dungeon"
+  for _, b in ipairs({ ap.minus, ap.plus }) do
+    if b.SetMotionScriptsWhileDisabled then b:SetMotionScriptsWhileDisabled(true) end  -- the tooltip says why it's off
+  end
   ap.levelNote = Text(bar, 11, C.muted); ap.levelNote:SetPoint("LEFT", ap.auto, "RIGHT", 8, 0); ap.levelNote:SetWidth(120)
   ap.levelNote:SetWordWrap(false)
   -- Legend (color + icon + word).
@@ -4277,11 +4280,35 @@ function UI:BuildApplicantsPage()
   ap.detail = LineList(right, W - 24 - (CARD_W + 16) - 10 - 12, colH - 34):Fill(6, -28, -6, 6)
 end
 
-function UI:StepKeyLevel(delta)
-  local dungeonKey = ns:GetEffectiveDungeon(true)
-  local cur = ns.state.keyLevelOverride or ns.ApplicantFit:GetKeyLevel(dungeonKey) or 10
-  ns.state.keyLevelOverride = math.max(2, math.min(30, cur + delta))
-  self:QueueRefresh(); self:QueueFinderRefresh()
+-- The dungeon a tab's key level is for, and the place a level set there belongs to
+-- (ns:SetKeyLevel). tab nil = the open one.
+function UI:KeyLevelTarget(tab)
+  tab = tab or self.currentTab
+  if tab == "dungeons" then return (self:PrimerResolve()), "dungeons" end
+  local live = tab == "applicants" or ns.state.mode == "live"
+  return (ns:GetEffectiveDungeon(live)), live and "live" or "planner"
+end
+
+-- One up or down from the level shown (from the assumed +10 when it isn't known).
+function UI:StepKeyLevel(delta, tab)
+  local dungeonKey, place = self:KeyLevelTarget(tab)
+  return ns:SetKeyLevel(dungeonKey, (ns:KeyLevel(dungeonKey) or ns.Affixes.ASSUMED_LEVEL) + delta, place)
+end
+
+function UI:AutoKeyLevel(tab)
+  return ns:ClearKeyLevel((self:KeyLevelTarget(tab)))
+end
+
+-- The - and + beside a level: off while a key is running in that dungeon, since its own level counts.
+function UI:SyncKeyLevelButtons(minus, plus, dungeonKey)
+  local running = select(3, ns:KeyLevel(dungeonKey)) == "running"
+  for _, b in ipairs({ minus, plus }) do
+    if running then b:Disable() else b:Enable() end
+    b:SetAlpha(running and 0.5 or 1)
+    b.tooltip = running and "This key is running: its own level counts."
+      or ((b == minus and "One level lower" or "One level higher")
+        .. ". A level you set lasts until the dungeon or your listing changes, or a key starts.")
+  end
 end
 
 function UI:RefreshApplicants()
@@ -4295,6 +4322,7 @@ function UI:RefreshApplicants()
     or (HEX.muted .. "No dungeon selected|r"))
   ap.level:SetText(ctx.keyLevel and ("+" .. ctx.keyLevel) or "+?")
   ap.levelNote:SetText(ctx.keyLevel and (ctx.keyLevelSource or "") or "level unknown")
+  self:SyncKeyLevelButtons(ap.minus, ap.plus, dungeonKey)
 
   -- Context: who is in, what's open, ideal pick.
   local open = ctx.open
@@ -4801,8 +4829,12 @@ function UI:OnListingUpdate(event)
   -- refresh): tell it when a listing starts, ends or changes dungeon.
   local okL, listedKey = pcall(function() return has and ns.Tracker.DetectListingDungeon and ns.Tracker:DetectListingDungeon() or nil end)
   listedKey = okL and listedKey or nil
-  if has ~= (was == true) or listedKey ~= self.listedKey then
-    self.listedKey = listedKey
+  -- Another activity is another listing, even for the same dungeon or for none of ours. An edit
+  -- that keeps the activity (title, minimum item level) isn't a change.
+  local okA, activity = pcall(function() return has and ns.Tracker.Readable(ns.Tracker.ListingActivity()) or nil end)
+  activity = okA and activity or nil
+  if has ~= (was == true) or listedKey ~= self.listedKey or activity ~= self.listedActivity then
+    self.listedKey, self.listedActivity = listedKey, activity
     if was ~= nil then
       if ns.Activity then ns.Activity:Log("listing", has and ("listed" .. (listedKey and (": " .. listedKey)
         or (not hosting and " (not a dungeon)") or "")) or "ended") end
@@ -5445,11 +5477,15 @@ function UI:RenderBestKey()
     L:Finish(); return
   end
   local ownKey, ownLevel = ns:OwnKeystoneDungeon()
+  -- The same level as everywhere else, so a dungeon counts the same here as on Composition.
+  local anyHand = false
   local ranked = Analysis:RankDungeons(members, ns.db.settings, function(key)
-    if key == ownKey then return ownLevel end
+    local level, _, kind = ns:KeyLevel(key)
+    if kind == "hand" then anyHand = true end
+    return level
   end)
   L:Add(HEX.muted .. "Ranked by how well your " .. #members .. "-player group covers each dungeon (this week's affixes"
-    .. " at your key's level, otherwise +10). Click one to check the group against it.|r", { size = 11, gap = 8 })
+    .. " at your key's level" .. (anyHand and " or the one you set" or "") .. ", otherwise +10). Click one to check the group against it.|r", { size = 11, gap = 8 })
   for i, d in ipairs(ranked) do
     local c = d.counts
     local status
@@ -5815,6 +5851,7 @@ end
 function UI:SetPrimerPick(key)
   self.primerPick = key
   self.primerPickDetected = key and (self:PrimerDetected()) or nil
+  ns:DropStaleKeyLevels()   -- a level set by hand on this tab was for the dungeon it showed
   self:QueueRefresh()
 end
 
@@ -5828,6 +5865,7 @@ function UI:PrimerResolve()
   self.primerKey = key
   return key, (not self.primerPick) and det and why or nil
 end
+ns.keyLevelPlaces.dungeons = function() return (UI:PrimerResolve()) end
 
 -- Open the boss window on the Dungeon tab's dungeon (first boss in your order).
 function UI:OpenPrimerBossCards()

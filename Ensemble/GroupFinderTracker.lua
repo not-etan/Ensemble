@@ -329,6 +329,7 @@ local function ListingActivity()
   if not ok or type(entry) ~= "table" then return nil end
   return (entry.activityIDs and entry.activityIDs[1]) or entry.activityID
 end
+Tracker.ListingActivity = ListingActivity
 
 -- An applicant's best run of the listed dungeon this season (Blizzard's own data):
 -- C_LFGList.GetApplicantDungeonScoreForListing(applicantID, memberIndex, activityID) ->

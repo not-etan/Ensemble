@@ -613,9 +613,10 @@ function ns:ResetDB()
   -- What's new stays seen (a reset isn't an update); the tour and tips start over.
   if ns.WhatsNew and ns.WhatsNew.Parse(ns.VERSION) then EnsembleDB.lastSeenVersion = ns.VERSION end
   EnsembleDB.tipsBaseline = true   -- History is empty now, so the first-key tip stays for the next key
-  -- Session state that would otherwise outlive the reset: assignments chosen by hand and the
-  -- boss window's progress through the current key.
+  -- Session state that would otherwise outlive the reset: assignments and key levels set by
+  -- hand, and the boss window's progress through the current key.
   if ns.Assignments and ns.Assignments.ClearOverrides then ns.Assignments:ClearOverrides() end
+  self:ClearKeyLevels()
   -- The key being recorded is gone with the old data, so History will never finish it:
   -- let go of the roster tracker it held (1.7.2; it kept its events and inspects until /reload).
   if ns.Tracker and ns.Tracker.IsHeldBy and ns.Tracker:IsHeldBy("history") then ns.Tracker:Release("history") end
@@ -637,7 +638,7 @@ ns.state = {
   autoDungeon = nil,    -- key detected from the Group Finder listing or the dungeon you're in (live only)
   autoSource = nil,     -- "listing" | "zone"
   liveDungeon = "AUTO", -- Live/Applicants pick for this session: "AUTO", "NONE" or a key
-  keyLevelOverride = nil, -- session-only keystone level set on the Applicants tab
+  handLevels = {},      -- key levels set by hand: dungeon key or "NONE" -> { level, places } (ns:SetKeyLevel)
 }
 
 ---------------------------------------------------------------------------
@@ -734,6 +735,97 @@ function ns:ActiveKeyLevel(dungeonKey)
   return nil
 end
 
+---------------------------------------------------------------------------
+-- Key level: what the affixes, pick ratings, Fill group and the plan go by. Every reader asks
+-- ns:KeyLevel; the only way to change it is ns:SetKeyLevel / ns:ClearKeyLevel.
+--
+-- A level set by hand belongs to one dungeon and to the place it was set in: "live" (Applicants,
+-- and Composition and Plan on your party), "planner" or "dungeons" (the Dungeon tab). It is
+-- forgotten when that place moves to another dungeon, picked or detected; when a listing is
+-- made, changed or ended; and when a key starts. So it never reaches a dungeon it wasn't set for,
+-- and going back to a dungeon starts from the automatic level again. Session only.
+---------------------------------------------------------------------------
+ns.KEY_LEVEL_MIN, ns.KEY_LEVEL_MAX = 2, 30
+-- What the note beside the level says, by where the level comes from.
+ns.KEY_LEVEL_SOURCE = { running = "the running key", hand = "set by hand", keystone = "your keystone" }
+
+-- The level for a dungeon, best answer first: the key running in it (yours or someone else's),
+-- the level you set by hand for it, your own keystone when it's for it. nil when none of them
+-- knows (the affix list then assumes +10). dungeonKey nil = no dungeon picked.
+-- Returns level, the source in words, and its kind ("running" | "hand" | "keystone").
+function ns:KeyLevel(dungeonKey)
+  local running = self:ActiveKeyLevel(dungeonKey)
+  if running then return running, self.KEY_LEVEL_SOURCE.running, "running" end
+  local hand = self.state.handLevels[dungeonKey or "NONE"]
+  if hand then return hand.level, self.KEY_LEVEL_SOURCE.hand, "hand" end
+  if not dungeonKey then return nil end
+  local key, level = self:OwnKeystoneDungeon()
+  if key == dungeonKey and level then return level, self.KEY_LEVEL_SOURCE.keystone, "keystone" end
+  return nil
+end
+
+-- The dungeon each place is on right now (nil = none). Read from the game, not from the roster
+-- tracker's last answer: that one is empty while nothing holds the tracker. UI.lua adds "dungeons".
+ns.keyLevelPlaces = {
+  live = function()
+    local pick = ns.state.liveDungeon or "AUTO"
+    if pick == "NONE" then return nil elseif pick ~= "AUTO" then return pick end
+    if ns.db.settings.liveAutoDungeon == false then return nil end
+    return ns.Tracker:DetectListingDungeon() or ns:CurrentInstanceDungeon()
+  end,
+  planner = function() return (ns:GetEffectiveDungeon(false)) end,
+}
+
+-- Set the level by hand for a dungeon (nil = no dungeon picked). `place`: where it was set (see
+-- above; left out = the window's current mode). Returns false when it changes nothing: not a
+-- number, or a key is running in that dungeon and the game gives its level, which always wins.
+function ns:SetKeyLevel(dungeonKey, level, place)
+  level = tonumber(level)
+  if not level or self:ActiveKeyLevel(dungeonKey) then return false end
+  if not self.keyLevelPlaces[place] then place = self.state.mode == "live" and "live" or "planner" end
+  local at = dungeonKey or "NONE"
+  local hand = self.state.handLevels[at] or { places = {} }
+  hand.level = math.max(self.KEY_LEVEL_MIN, math.min(self.KEY_LEVEL_MAX, math.floor(level)))
+  hand.places[place] = true
+  self.state.handLevels[at] = hand
+  self:Fire("DUNGEON_CHANGED")
+  return true
+end
+
+-- Back to the automatic level for a dungeon (nil = no dungeon picked).
+function ns:ClearKeyLevel(dungeonKey)
+  local at = dungeonKey or "NONE"
+  if not self.state.handLevels[at] then return false end
+  self.state.handLevels[at] = nil
+  self:Fire("DUNGEON_CHANGED")
+  return true
+end
+
+-- Every level set by hand goes: the listing or the key changed.
+function ns:ClearKeyLevels()
+  if next(self.state.handLevels) == nil then return false end
+  self.state.handLevels = {}
+  self:Fire("DUNGEON_CHANGED")
+  return true
+end
+
+-- Forget the levels whose place is on another dungeon now.
+function ns:DropStaleKeyLevels()
+  if not self.db then return end
+  for at, hand in pairs(self.state.handLevels) do
+    for place in pairs(hand.places) do
+      local ok, now = pcall(self.keyLevelPlaces[place])
+      if ok and (now or "NONE") ~= at then hand.places[place] = nil end
+    end
+    if next(hand.places) == nil then self.state.handLevels[at] = nil end
+  end
+end
+-- Core's listeners run first, so nothing redraws with a level that no longer counts.
+for _, ev in ipairs({ "DUNGEON_CHANGED", "SETTINGS_CHANGED", "BOSS_DUNGEON_ENTERED", "BOSS_DUNGEON_LEFT" }) do
+  ns:On(ev, function() ns:DropStaleKeyLevels() end)
+end
+ns:On("LISTING_CHANGED", function() ns:ClearKeyLevels() end)
+
 -- live: true = Live/Applicants context, false = Builder context, nil = the window's current mode.
 local function IsLive(self, live)
   if live == nil then return self.state.mode == "live" end
@@ -792,7 +884,8 @@ end
 -- Keystone watcher: when the key in your bags changes dungeon (new key after a run,
 -- a reroll), the Builder goes back to following it.
 local keyWatcher = CreateFrame("Frame")
-for _, ev in ipairs({ "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "CHALLENGE_MODE_COMPLETED", "CHALLENGE_MODE_MAPS_UPDATE" }) do
+for _, ev in ipairs({ "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "CHALLENGE_MODE_START", "CHALLENGE_MODE_COMPLETED",
+  "CHALLENGE_MODE_MAPS_UPDATE" }) do
   pcall(keyWatcher.RegisterEvent, keyWatcher, ev)
 end
 function ns:CheckKeystoneChange()
@@ -805,6 +898,7 @@ function ns:CheckKeystoneChange()
   self:Fire("DUNGEON_CHANGED")
 end
 keyWatcher:SetScript("OnEvent", function(_, event)
+  if event == "CHALLENGE_MODE_START" then ns:ClearKeyLevels() end   -- the running key's own level counts from here
   ns:CheckKeystoneChange()
   if event == "PLAYER_ENTERING_WORLD" or event == "CHALLENGE_MODE_MAPS_UPDATE" then ns:CheckSeason() end
 end)

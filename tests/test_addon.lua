@@ -42,6 +42,13 @@ local function boot(skipMeta)
     ns.db.settings.view = { composition = "everything", dungeons = "everything", plan = "everything" }
     ns.db.settings.walkRole = "ALL"
   end
+  -- Tests only: `ns.state.keyLevelOverride = N` puts every dungeon at +N whatever else is going
+  -- on. The addon keeps a level set by hand per dungeon (ns:SetKeyLevel; block 96).
+  local keyLevel = ns.KeyLevel
+  function ns:KeyLevel(dungeonKey)
+    if self.state.keyLevelOverride then return self.state.keyLevelOverride, "forced by the test", "hand" end
+    return keyLevel(self, dungeonKey)
+  end
   return ns
 end
 
@@ -7763,9 +7770,9 @@ do
   for _, a in ipairs(AF:Active(4)) do at4[#at4 + 1] = tostring(a.id) end
   ok(#at14 > #at4 and #AF:Active(14) == #at14, "B1: the affix list is the one for +14 (" .. table.concat(at14, ",") .. "), not a low key's (" .. table.concat(at4, ",") .. ")")
   CURRENT_AFFIXES = savedAffixes; AF:Refresh()
-  n1.state.keyLevelOverride = 17
-  ok(AF:KeyLevel("TempleOfSethraliss") == 17 and select(2, Fit1:GetKeyLevel("TempleOfSethraliss")) == "manual", "B1: the manual level still comes first")
-  n1.state.keyLevelOverride = nil
+  -- 1.7.2: the running key's level wins over one set by hand (up to 1.7.1 the hand-set one did).
+  n1:SetKeyLevel("TempleOfSethraliss", 17)
+  ok(AF:KeyLevel("TempleOfSethraliss") == 14 and select(2, Fit1:GetKeyLevel("TempleOfSethraliss")) == "the running key", "B1: a level set by hand doesn't override the running key")
   local vt1 = n1.Verify:Build()
   ok(vt1:find("[OK] running key: Temple of Sethraliss +14, affix IDs 9, 10, 147", 1, true), "B1: the checks name the running key")
   local savedSecret = issecretvalue
@@ -9851,8 +9858,179 @@ do
 end
 
 -- 96. Key level and assignments
--- (slot 96 start)
--- (slot 96 end)
+-- Proposal 4: a key level set by hand belongs to its dungeon and goes when the dungeon, the
+-- listing or the key changes; the running key's level always wins.
+do
+  local saved = { ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL, ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL, ACTIVE_KEY_AFFIXES, INSTANCE, CURRENT_AFFIXES }
+  EnsembleDB = nil
+  ROSTER = { player = { guid = "P", name = "Me", class = "WARRIOR", spec = 73, role = "TANK" } }
+  LISTING, APPLICANTS, INSTANCE, CURRENT_AFFIXES = nil, {}, nil, {}
+  OWNED_KEY, OWNED_LEVEL = 249, 10   -- your own Kings' Rest +10
+  ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL, ACTIVE_KEY_AFFIXES = nil, nil, {}
+  local ns96 = boot()
+  local UI, T, Fit, AF = ns96.UI, ns96.Tracker, ns96.ApplicantFit, ns96.Affixes
+  ns96.db.settings.bossWindow.autoOpen = false
+  local function fire(ev, ...)
+    for _, fr in ipairs(ALLFRAMES) do if fr._events[ev] and fr._scripts.OnEvent then fr._scripts.OnEvent(fr, ev, ...) end end
+    RunTimers()
+  end
+  local function list(name) LISTING = name; fire("LFG_LIST_ACTIVE_ENTRY_UPDATE") end
+  local function at(dk) local l, src = ns96:KeyLevel(dk); return tostring(l) .. " " .. tostring(src) end
+  fire("PLAYER_ENTERING_WORLD")
+  UI:Show("applicants"); RunTimers()
+  local ap = UI.ap
+  local function shown() return ap.level:GetText() .. " " .. ap.levelNote:GetText() end
+
+  -- Every reader gives the same level and source; the note names the source.
+  ns96:SetManualDungeon("KingsRest", true); RunTimers()
+  ok(shown() == "+10 your keystone", "4: your own keystone is named as the source: " .. shown())
+  ap.plus:Click(); RunTimers()
+  ok(shown() == "+11 set by hand" and AF:KeyLevel("KingsRest") == 11 and Fit:GetKeyLevel("KingsRest") == 11, "4: + sets the level by hand: " .. shown())
+  ok(at("MurderRow") == "nil nil" and at("DenOfNalorakk") == "nil nil" and at(nil) == "nil nil", "4: it counts for that dungeon only")
+  ok(ns96.Report:Build():find("key level: +11 (set by hand)", 1, true), "4: the report names the same source")
+  ap.auto:Click(); RunTimers()
+  ok(shown() == "+10 your keystone", "4: Auto goes back to your keystone")
+  ap.minus:Click(); RunTimers()
+  ok(shown() == "+9 set by hand", "4: - too")
+
+  -- Another dungeon picked by hand, and back: automatic again.
+  ns96:SetManualDungeon("DenOfNalorakk", true); RunTimers()
+  ok(shown() == "+? level unknown", "4: another dungeon doesn't get it: " .. shown())
+  ap.plus:Click(); RunTimers()
+  ok(shown() == "+11 set by hand", "4: from an unknown level, + starts at the assumed +10")
+  ns96:SetManualDungeon("KingsRest", true); RunTimers()
+  ok(shown() == "+10 your keystone", "4: going back to the first dungeon starts over: " .. shown())
+  ns96:SetManualDungeon("DenOfNalorakk", true); RunTimers()
+  ok(shown() == "+? level unknown", "4: and so does the second")
+  -- No dungeon at all, then one.
+  ns96:SetManualDungeon("NONE", true); RunTimers()
+  ap.plus:Click(); RunTimers()
+  ok(shown() == "+11 set by hand" and at("KingsRest") == "10 your keystone", "4: a level with no dungeon picked stays there")
+  ns96:SetManualDungeon("AUTO", true); RunTimers()
+  ok(at(nil) == "11 set by hand", "4: still no dungeon: kept")
+
+  -- Listing. Set before listing the same dungeon: creating the listing clears it.
+  ns96:SetManualDungeon("MurderRow", true); RunTimers()
+  ns96:SetKeyLevel("MurderRow", 14, "live"); RunTimers()
+  list("Murder Row (Mythic Keystone)")
+  ok(ns96:GetEffectiveDungeon(true) == "MurderRow" and shown() == "+? level unknown", "4: a new listing clears it: " .. shown())
+  -- Set while listed: an edit of the listing that keeps the dungeon keeps it (so does a roster change).
+  ap.plus:Click(); ap.plus:Click(); RunTimers()
+  list("Murder Row (Mythic Keystone)"); fire("GROUP_ROSTER_UPDATE")
+  ok(shown() == "+12 set by hand", "4: editing the same listing keeps it: " .. shown())
+  -- The window closed and opened again (the roster tracker lets go in between), with a dungeon event meanwhile.
+  UI:Hide(); RunTimers()
+  ok(not T.enabled and ns96.state.autoDungeon == nil, "4: nothing holds the roster now")
+  ns96:Fire("DUNGEON_CHANGED")
+  UI:Show("applicants"); RunTimers()
+  ok(shown() == "+12 set by hand", "4: closing the window keeps it: " .. shown())
+  list("Den of Nalorakk (Mythic Keystone)")
+  ok(shown() == "+? level unknown", "4: listing another dungeon clears it")
+  list("Murder Row (Mythic Keystone)")
+  ok(shown() == "+? level unknown", "4: and listing the first one again doesn't bring it back")
+  ap.plus:Click(); RunTimers()
+  LISTING_INFO = { isMythicPlusActivity = false }
+  list("Murder Row (Mythic)")
+  LISTING_INFO = nil
+  ok(shown() == "+? level unknown", "4: the same dungeon as another activity is another listing")
+  ap.plus:Click(); RunTimers()
+  ok(shown() == "+11 set by hand", "4: set again")
+  ns96:SetManualDungeon("MurderRow", true); RunTimers()   -- the same dungeon, now picked by hand
+  ok(shown() == "+11 set by hand", "4: picking the dungeon it's for keeps it")
+  list(nil)
+  ok(shown() == "+? level unknown", "4: ending the listing clears it")
+
+  -- Detected: walking into the dungeon you set it for keeps it, leaving for another one drops it.
+  ns96:SetKeyLevel("MurderRow", 13, "live")
+  INSTANCE = { "Murder Row", "party" }; fire("ZONE_CHANGED_NEW_AREA")
+  ok(ns96:GetEffectiveDungeon(true) == "MurderRow" and shown() == "+13 set by hand", "4: entering the same dungeon keeps it")
+  INSTANCE = { "Den of Nalorakk", "party" }; fire("ZONE_CHANGED_NEW_AREA")
+  ok(shown() == "+? level unknown", "4: entering another one drops it")
+  INSTANCE = { "Murder Row", "party" }; fire("ZONE_CHANGED_NEW_AREA")
+  ok(shown() == "+? level unknown", "4: for good")
+  UI:Hide(); RunTimers()
+  ns96:SetKeyLevel("MurderRow", 13, "live")
+  INSTANCE = { "Den of Nalorakk", "party" }; fire("ZONE_CHANGED_NEW_AREA")
+  INSTANCE = { "Murder Row", "party" }; fire("ZONE_CHANGED_NEW_AREA")
+  ok(at("MurderRow") == "nil nil", "4: also with the window closed")
+  UI:Show("applicants"); RunTimers()
+
+  -- A key starts: the running level wins, and what was set by hand is gone for good.
+  ns96:SetKeyLevel("MurderRow", 15, "live"); RunTimers()
+  ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL = 587, 8
+  UI:Refresh()
+  ok(shown() == "+8 the running key", "4: the running key's level wins at once: " .. shown())
+  fire("CHALLENGE_MODE_START")
+  ok(shown() == "+8 the running key" and not ap.minus:IsEnabled() and not ap.plus:IsEnabled()
+    and ap.plus.tooltip:find("its own level counts", 1, true), "4: - and + are off while it runs, and say why")
+  ok(ns96:SetKeyLevel("MurderRow", 20, "live") == false and at("MurderRow") == "8 the running key", "4: it can't be set over a running key")
+  ns96:SetKeyLevel("KingsRest", 16, "dungeons")
+  ok(at("KingsRest") == "10 your keystone", "4: a level for a place that is on another dungeon doesn't stick")
+  ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL = nil, nil
+  fire("CHALLENGE_MODE_COMPLETED"); UI:Refresh()
+  ok(shown() == "+? level unknown" and ap.plus:IsEnabled(), "4: after the key, still inside, the old hand-set level doesn't come back: " .. shown())
+  INSTANCE = nil; fire("PLAYER_ENTERING_WORLD"); UI:Refresh()
+  ok(at("MurderRow") == "nil nil", "4: nor outside")
+  -- The game hides the running level: setting it by hand still works.
+  ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL, INSTANCE = 587, nil, { "Murder Row", "party" }
+  fire("CHALLENGE_MODE_START")
+  ok(shown() == "+? level unknown" and ap.plus:IsEnabled(), "4: a hidden running level is unknown")
+  ap.plus:Click(); RunTimers()
+  ok(shown() == "+11 set by hand", "4: and can be set by hand")
+  ACTIVE_CHALLENGE, INSTANCE = nil, nil
+  fire("ZONE_CHANGED_NEW_AREA")
+  ok(at("MurderRow") == "nil nil", "4: until you leave the dungeon")
+
+  -- The planner, the party and the Dungeon tab each keep the level set there.
+  ns96.db.settings.compMode = "planner"
+  ns96:SetManualDungeon("AUTO", true)
+  UI:Show("composition"); RunTimers()
+  local dk, place = UI:KeyLevelTarget()
+  ok(dk == "KingsRest" and place == "planner", "4: Composition's level is for the planner's dungeon")
+  UI:StepKeyLevel(1); RunTimers()
+  ok(at("KingsRest") == "11 set by hand", "4: set in the planner")
+  UI:SetPrimerPick("DenOfNalorakk"); UI:SetPrimerPick(nil); RunTimers()
+  ok(at("KingsRest") == "11 set by hand", "4: reading about another dungeon on the Dungeon tab keeps it")
+  UI:Show("dungeons"); UI:SetPrimerPick("DenOfNalorakk"); RunTimers()
+  UI:StepKeyLevel(-1); RunTimers()
+  ok(at("DenOfNalorakk") == "9 set by hand" and at("KingsRest") == "11 set by hand", "4: the Dungeon tab's level is its own")
+  UI:SetPrimerPick("MurderRow"); RunTimers()
+  UI:SetPrimerPick("DenOfNalorakk"); RunTimers()
+  ok(at("DenOfNalorakk") == "nil nil" and at("KingsRest") == "11 set by hand", "4: it goes when the tab moves on")
+  -- The same dungeon in two places: it holds while either is still on it.
+  ns96:SetManualDungeon("KingsRest", true)
+  ns96:SetKeyLevel("KingsRest", 12, "live")
+  ns96:SetManualDungeon("MurderRow", false); RunTimers()
+  ok(at("KingsRest") == "12 set by hand", "4: still the party's dungeon")
+  ns96:SetManualDungeon("AUTO", true); RunTimers()
+  ok(at("KingsRest") == "10 your keystone", "4: nobody is on it any more")
+  -- A new keystone moves the planner to its dungeon.
+  ns96:SetManualDungeon("AUTO", false); RunTimers()
+  ns96:SetKeyLevel("KingsRest", 14, "planner")
+  OWNED_KEY, OWNED_LEVEL = 586, 7; fire("BAG_UPDATE_DELAYED")
+  ok(ns96:GetEffectiveDungeon(false) == "DenOfNalorakk" and at("KingsRest") == "nil nil" and at("DenOfNalorakk") == "7 your keystone",
+    "4: a keystone for another dungeon drops the planner's level")
+  -- Best key counts every dungeon at the level the rest of the window uses.
+  ns96.db.currentComp = { 73, 257, 63, 71, 260 }
+  ns96:SetKeyLevel("DenOfNalorakk", 13, "planner")
+  UI:Show("composition"); RunTimers()
+  local asked
+  local rank = ns96.Analysis.RankDungeons
+  ns96.Analysis.RankDungeons = function(self, m, s, f) asked = { f("DenOfNalorakk"), f("KingsRest") }; return rank(self, m, s, f) end
+  UI:ShowBestKey(); RunTimers()
+  ns96.Analysis.RankDungeons = rank
+  ok(asked and asked[1] == 13 and asked[2] == nil and UI.bestKey.list.pool[1]:GetText():find("or the one you set", 1, true), "4: Best key uses the level you set")
+  UI.bestKey:Hide()
+  -- Limits, nonsense and a full reset.
+  ns96:SetKeyLevel("DenOfNalorakk", 99, "planner")
+  ok(at("DenOfNalorakk") == "30 set by hand" and ns96:SetKeyLevel("DenOfNalorakk", "x", "planner") == false, "4: capped at +30")
+  ns96:SetKeyLevel("DenOfNalorakk", 0, "planner")
+  ok(at("DenOfNalorakk") == "2 set by hand", "4: and at +2")
+  ns96:ResetDB(); RunTimers()
+  ok(at("DenOfNalorakk") == "7 your keystone", "4: /ens reset forgets it")
+  UI:Hide(); RunTimers()
+  ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL, ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL, ACTIVE_KEY_AFFIXES, INSTANCE, CURRENT_AFFIXES = unpack(saved, 1, 10)
+end
 
 -- 97. Applicants: steady list and compare
 -- (slot 97 start)

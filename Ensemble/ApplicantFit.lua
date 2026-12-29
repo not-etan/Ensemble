@@ -295,22 +295,15 @@ function Fit:OpenRoles(members)
 end
 
 ---------------------------------------------------------------------------
--- Keystone level for the key being run.
--- The Applicants tab's manual level, then the key that is running (C_ChallengeMode.GetActiveKeystoneInfo,
--- guarded in ns:ActiveKey), then the player's OWN keystone when it matches the dungeon.
+-- Keystone level for the key being run, and where it comes from in words (ns:KeyLevel, the one
+-- place that decides it): the key that is running (C_ChallengeMode.GetActiveKeystoneInfo, guarded
+-- in ns:ActiveKey), then the level set by hand, then the player's OWN keystone when it matches the
+-- dungeon.
 -- confirmed present in 12.1.0 (build 69933) by /ens verify (keystone matched): C_MythicPlus.GetOwnedKeystoneChallengeMapID,
 -- C_MythicPlus.GetOwnedKeystoneLevel, C_ChallengeMode.GetMapUIInfo(mapID) -> name.
 ---------------------------------------------------------------------------
 function Fit:GetKeyLevel(dungeonKey)
-  Init()
-  if ns.state.keyLevelOverride then return ns.state.keyLevelOverride, "manual" end
-  if not dungeonKey then return nil end
-  -- A key running in this dungeon (yours or someone else's) says more than the one in your bags.
-  local running = ns.ActiveKeyLevel and ns:ActiveKeyLevel(dungeonKey)
-  if running then return running, "the running key" end
-  local key, level = ns:OwnKeystoneDungeon()
-  if key == dungeonKey and level then return level, "your keystone" end
-  return nil
+  return ns:KeyLevel(dungeonKey)
 end
 
 ---------------------------------------------------------------------------
