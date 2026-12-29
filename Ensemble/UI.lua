@@ -3540,7 +3540,7 @@ function UI:OpenReserveDialog(mode)
     d.title:SetText("Reserve a slot")
     d.ok.text:SetText("Reserve")
     d.nameNote:SetText("optional: type or browse")
-    d.note:SetText("Fill group plans only the other slots. Players still apply for this role: addons can't change your listing.")
+    d.note:SetText("Fill group plans only the other slots. With their name, it clears as soon as they join. Players still apply for this role: addons can't change your listing.")
   end
   d.nameNote:Show()
   if self.friendsPicker and self.friendsPicker.st.mode ~= "planner" then self.friendsPicker:Hide() end
@@ -3949,8 +3949,9 @@ function UI:OpenReserveMenu(anchor)
   local list = P:Reservations()
   if #list == 0 then self:OpenReserveDialog("reserve"); return end
   local items = { { text = "Reserved slots", header = true } }
+  local _, idle = P:Held()
   for i, r in ipairs(list) do
-    items[#items + 1] = { text = "Release: " .. P:ReservationLabel(r),
+    items[#items + 1] = { text = "Release: " .. P:ReservationLabel(r) .. (idle[r] and " - slot taken" or ""),
       tooltip = "Back to Fill group: it plans this slot again",
       onClick = function() P:Release(i) end }
   end
@@ -3961,8 +3962,8 @@ end
 -- "Reserved: Holy Priest (Ann)", or nil.
 function UI:ReservedText()
   local P = ns.Players
-  local parts = {}
-  for _, r in ipairs(P:Reservations()) do parts[#parts + 1] = P:ReservationLabel(r) end
+  local parts, _, idle = {}, P:Held()
+  for _, r in ipairs(P:Reservations()) do parts[#parts + 1] = P:ReservationLabel(r) .. (idle[r] and " - slot taken" or "") end
   if #parts == 0 then return nil end
   return "Reserved: " .. table.concat(parts, ", ")
 end
