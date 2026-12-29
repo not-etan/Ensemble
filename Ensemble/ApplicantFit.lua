@@ -599,22 +599,24 @@ function Fit:ExperienceWeight(level)
   return H.EXPERIENCE_WEIGHT_HIGH or 0.30
 end
 
+-- Never fewer points for a run of this dungeon than for none at all.
+local NO_RUN = 30
 local function MemberExperience(best, level)
   local lvl = best.level or 0
-  if lvl <= 0 then return 30, "new", "no run of this dungeon yet" end
+  if lvl <= 0 then return NO_RUN, "new", "no run of this dungeon yet" end
   if best.timed then
     if lvl >= level then return 100, "proven", string.format("timed +%d here", lvl) end
     if lvl >= level - 2 then return 80, "close", string.format("timed +%d here", lvl) end
-    return math.max(25, 80 - 15 * (level - 2 - lvl)), "stretch", string.format("best timed here +%d", lvl)
+    return math.max(NO_RUN, 80 - 15 * (level - 2 - lvl)), "stretch", string.format("best timed here +%d", lvl)
   end
   if lvl >= level then return 60, "close", string.format("+%d here, over time", lvl) end
-  return math.max(20, 50 - 10 * (level - lvl)), "stretch", string.format("best here +%d, over time", lvl)
+  return math.max(NO_RUN, 50 - 10 * (level - lvl)), "stretch", string.format("best here +%d, over time", lvl)
 end
 
 function Fit:Experience(members, level)
   Init()
   if not level then return nil end
-  local sum, n, worst = 0, 0, nil
+  local sum, n, worst, below = 0, 0, nil, false
   local texts = {}
   for _, m in ipairs(members or {}) do
     if m.bestHere then
@@ -622,11 +624,12 @@ function Fit:Experience(members, level)
       sum, n = sum + pts, n + 1
       texts[#texts + 1] = (#members > 1 and (tostring(m.name) .. ": ") or "") .. text
       if not worst or pts < worst.points then worst = { points = pts, verdict = verdict } end
+      if (m.bestHere.level or 0) < level then below = true end
     end
   end
   if n == 0 then return nil end
   return { points = math.floor(sum / n + 0.5), weight = self:ExperienceWeight(level), verdict = worst.verdict,
-           text = table.concat(texts, "; ") }
+           text = table.concat(texts, "; "), below = below }   -- below: someone's best here is under the key
 end
 
 ---------------------------------------------------------------------------
@@ -874,7 +877,8 @@ function Fit:Evaluate(ctx, group)
   -- Low keys: coach the host toward giving a newer player the run when they fit.
   local lowKey = ctx.keyLevel and ctx.keyLevel <= (H.LOW_KEY_LEVEL or 9)
   local utility = ev.immediate or 0
-  if lowKey and not ev.roleConflict and ev.experience and ev.experience.points < 70 and utility >= H.FIT_GOOD then
+  if lowKey and not ev.roleConflict and not ev.flat and ev.experience and ev.experience.points < 70 and ev.experience.below
+     and utility >= H.FIT_GOOD then
     ev.coaching = string.format("Less experienced here, but a strong fit: +%d is a good key to give them the run.", ctx.keyLevel)
     ev.notes[#ev.notes + 1] = ev.coaching
   end
