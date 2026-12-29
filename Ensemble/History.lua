@@ -283,14 +283,19 @@ function H:BossName(run, sp)
   return b and b.name or ("Boss " .. tostring(sp.boss or "?"))
 end
 
+-- Was the key started this season? A dungeon that comes back in a later season has other levels,
+-- timers and mechanics, so its older keys are only compared with each other.
+local function ThisSeason(run) return (tonumber(run.started) or 0) >= ns.Dungeons.SEASON_START end
+
 -- The two fastest timed runs with splits per dungeon and key level, in one pass (History draws
 -- many runs): index[dk][level] = { fastest, second }.
 function H:BestIndex(runs)
-  local idx = {}
+  local idx = { [true] = {}, [false] = {} }
   for _, r in ipairs(runs or ns.db.history or {}) do
     if r.result == "timed" and r.time and r.splits and #r.splits > 0 and r.key then
-      local byLevel = idx[r.key] or {}
-      idx[r.key] = byLevel
+      local season = idx[ThisSeason(r)]
+      local byLevel = season[r.key] or {}
+      season[r.key] = byLevel
       local lvl = tonumber(r.level) or 0
       local e = byLevel[lvl] or {}
       byLevel[lvl] = e
@@ -303,10 +308,11 @@ end
 
 -- The run to compare `run` with: your fastest timed run of this dungeon with splits at the
 -- key's own level, else at the nearest level (the higher one on a tie), never `run` itself
--- (1.5.0 review, N5: a +15 against a +8 mostly measured the level gap). Without a level on
--- `run`, the fastest at any level. index: H:BestIndex() over the whole history, optional.
+-- (1.5.0 review, N5: a +15 against a +8 mostly measured the level gap), and never a run from
+-- another season. Without a level on `run`, the fastest at any level. index: H:BestIndex() over
+-- the whole history, optional.
 function H:BestTimed(dk, run, index)
-  local byLevel = (index or self:BestIndex(ns.db.history))[dk]
+  local byLevel = (index or self:BestIndex(ns.db.history))[not run or ThisSeason(run)][dk]
   if not byLevel then return nil end
   local target = run and tonumber(run.level)
   local pick, pickLvl
@@ -801,7 +807,7 @@ function H:LastTime(dk)
   if not (dk and Enabled()) then return nil end
   local run, passed
   for _, r in ipairs(self:Runs(dk)) do   -- newest first
-    if (tonumber(r.started) or 0) >= ns.Dungeons.SEASON_START then
+    if ThisSeason(r) then
       if r.result == "timed" or r.result == "overtime" or (r.wipes and #r.wipes > 0) then run = r; break end
       passed = true
     end
