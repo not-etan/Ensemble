@@ -642,7 +642,7 @@ function BC:OnEncounterStart(encounterID, name)
   local dk = self.state.dk
   if not dk then return end
   local idx = self:IndexForEncounter(dk, encounterID, name)
-  if idx then self:Show(idx) end
+  if idx then self:Show(idx); ns:Fire("BOSS_PULLED") end
 end
 
 -- How kills were matched this session (for /ens report): by encounter ID, by name, by the

@@ -2504,7 +2504,7 @@ do
   BC:CheckZone(); RunTimers()
   ok(BW:IsShown(), "window opens on entering a Season dungeon")
   BC:Show(2); RunTimers()
-  ok(BW.title:GetText():find("The Writhing Coil", 1, true) and BW.title:GetText():find("2/3", 1, true), "title shows the boss and page")
+  ok(BW.title:GetText():find("The Writhing Coil", 1, true) and BW.page:GetText():find("2/3", 1, true), "title shows the boss and page")
   ok(BW.items[1] and BW.items[1].job and BW.items[1].tag:find("YOU", 1, true), "your assignment comes first, tagged YOU")
   ok(BW.rows[1].bar:IsShown() and BW.rows[1].edge:IsShown() and not BW.rows[2].bar:IsShown(), "job lines highlighted, notes not")
   local mine = #BW.items
@@ -4008,7 +4008,7 @@ do
   BC.state.index = 2; BC:Step(1)
   ok(BC.state.index == 1, "paging follows your order")
   ns61.BossWindow:Show()
-  ok(ns61.BossWindow.title:GetText():find("Lightblossom Trinity", 1, true) and ns61.BossWindow.title:GetText():find("2/4", 1, true),
+  ok(ns61.BossWindow.title:GetText():find("Lightblossom Trinity", 1, true) and ns61.BossWindow.page:GetText():find("2/4", 1, true),
     "boss window title numbers the boss by your order")
   ns61.BossWindow:Hide()
   BC.state = { killed = {} }
@@ -8602,7 +8602,7 @@ do
     and brief:find("Not yours, but know it\n Imbued Conduction Imbued Stormcaller  CRITICAL", 1, true) and brief:find("Bloodlust (suggested)\n1. Merektha, on pull", 1, true)
     and brief:find("No group needed.", 1, true), "Your brief is the left panel:\n" .. brief)
   ok(pp.bossBtn:IsShown() and pp.bestBtn.text:GetText() == "Best classes here" and pp.value == nil, "Open boss cards and Best classes here sit under the brief")
-  ok(walk:find("TRASH BEFORE ADDERIS AND ASPIX\nHIGH  Kick   Lightning Bolt (Storm Adept, Imbued Stormcaller)\nHIGH  Stop   Arrow Barrage (Sandswept Hunter channel)\n+ 2 more: Serrated Charge, Sunder Slam, Lightning Bite, Venomous Slash, Tainted Strike", 1, true),
+  ok(walk:find("TRASH BEFORE ADDERIS AND ASPIX\nHIGH  Kick   Lightning Bolt (Storm Adept, Imbued Stormcaller)\nHIGH  Stop   Arrow Barrage (Sandswept Hunter channel)\n+ 2 more: Serrated Charge, Sunder Slam / Lightning Bite / Venomous Slash / Tainted Strike", 1, true),
     "Essentials: the critical and high rows, one line each, the rest counted and named:\n" .. walk)
   ok(walk:find("TRASH BEFORE GALVAZZT\nHIGH  Purge   Accumulate Charge (Agitated Nimbus)\nCRITICAL  Magic dispel   Imbued Conduction (Imbued Stormcaller)  (not your role's, but know it)\nDispel every one or it stuns on expiry.", 1, true)
     and walk:find("Also here: Lightning Bolt (kick)", 1, true), "a critical row shows for every role; a need already shown is named on Also here")
@@ -8660,17 +8660,18 @@ do
   ed:Hide()
 
   -- The boss window: the trash on the way, then the card.
+  local function winTitle() return clean(BW.title:GetText()) .. "  " .. clean(BW.page:GetText()) end
   ok(#BC:Pages(TOS) == 8 and BC:Pages(TOS)[1].phase == "trash" and BC:Pages(TOS)[2].phase == "boss" and BC:HasTrashPage(TOS, 3), "pages: the trash before each boss, then the boss")
   ok(#BC:Pages("AltarOfFangs") == 6 and #BC:Pages("Nope") == 0, "every boss with trash rows gets a page for them")
   BW:Open(TOS); RunTimers()
-  ok(clean(BW.title:GetText()):find("^Adderis and Aspix  1/4") and BW.post:IsShown() and BW.shownPhase == "boss", "opened by hand: the first boss's card, as before")
+  ok(winTitle():find("^Adderis and Aspix  1/4") and BW.post:IsShown() and BW.shownPhase == "boss", "opened by hand: the first boss's card, as before")
   BW:Step(-1)
   local function winText() local t = {} for _, it in ipairs(BW.items) do t[#t + 1] = "[" .. clean(it.tag) .. "] " .. clean(it.text) end return table.concat(t, "\n") end
-  ok(clean(BW.title:GetText()) == "On the way to Adderis and Aspix  1/4" and BW.post:IsShown() and BW.shownPhase == "trash", "the arrows page to the trash before it, which has a Post of its own (block 103)")
+  ok(winTitle() == "On the way to Adderis and Aspix  1/4" and BW.post:IsShown() and BW.shownPhase == "trash", "the arrows page to the trash before it, which has a Post of its own (block 103)")
   ok(winText() == "[STOP] HIGH   Arrow Barrage (Sandswept Hunter channel)\n[KICK] HIGH   Lightning Bolt (Storm Adept, Imbued Stormcaller)\n[TANK] Defensive:  Sunder Slam,  Lightning Bite,  Venomous Slash,  Tainted Strike\n[] + 1 more: bleed Serrated Charge\n[] + 1 for other roles (the role button shows them).\n[] Next: Adderis and Aspix \194\183 no Bloodlust planned",
     "alone: what happens in the section, no names:\n" .. winText())
   BW:Step(1); BW:Step(1)
-  ok(clean(BW.title:GetText()) == "On the way to Merektha  2/4" and winText():find("Next: Merektha \194\183 Bloodlust on pull", 1, true), "the next page is the next section, which says a Bloodlust is planned on its boss")
+  ok(winTitle() == "On the way to Merektha  2/4" and winText():find("Next: Merektha \194\183 Bloodlust on pull", 1, true), "the next page is the next section, which says a Bloodlust is planned on its boss")
   BW.edit:GetScript("OnClick")(BW.edit); RunTimers()
   ok(ed:IsShown() and ed.section == 2, "Edit on a trash page opens that section's editor")
   ed:Hide()
@@ -8698,13 +8699,13 @@ do
   local realCur = e.CurrentInstanceDungeon
   e.CurrentInstanceDungeon = function() return TOS end
   BC:CheckZone(); RunTimers()
-  ok(BW:IsShown() and BC:Phase() == "trash" and clean(BW.title:GetText()) == "On the way to Adderis and Aspix  1/4" and e.db.bossProgress.phase == "trash", "entering the dungeon: the trash on the way to the first boss")
+  ok(BW:IsShown() and BC:Phase() == "trash" and winTitle() == "On the way to Adderis and Aspix  1/4" and e.db.bossProgress.phase == "trash", "entering the dungeon: the trash on the way to the first boss")
   BC:OnEncounterStart(0, "Adderis and Aspix"); RunTimers()
-  ok(BC:Phase() == "boss" and clean(BW.title:GetText()):find("^Adderis and Aspix  1/4") and BW.post:IsShown(), "on the pull: the boss card")
+  ok(BC:Phase() == "boss" and winTitle():find("^Adderis and Aspix  1/4") and BW.post:IsShown(), "on the pull: the boss card")
   BC:OnEncounterEnd(0, "Adderis and Aspix", 8, 5, 0); RunTimers()
   ok(BC:Phase() == "boss" and BC.state.index == 1, "a wipe keeps the card")
   BC:OnEncounterEnd(0, "Adderis and Aspix", 8, 5, 1); RunTimers()
-  ok(BC:Phase() == "trash" and BC.state.index == 2 and clean(BW.title:GetText()) == "On the way to Merektha  2/4", "after the kill: the trash on the way to the next boss")
+  ok(BC:Phase() == "trash" and BC.state.index == 2 and winTitle() == "On the way to Merektha  2/4", "after the kill: the trash on the way to the next boss")
   BW:Step(1)
   ok(BC:Phase() == "boss" and BC.state.index == 2, "inside, the arrows page the same way")
   for _, name in ipairs({ "Merektha", "Galvazzt", "Avatar of Sethraliss" }) do BC:OnEncounterEnd(0, name, 8, 5, 1) end
@@ -12535,6 +12536,167 @@ do
   UI:Hide()
   ROSTER, LISTING, APPLICANTS = ROSTER0, LISTING0, APPLICANTS0
   EnsembleDB = nil
+end
+
+-- 109. Review fixes: boss window, tour, game API
+-- The boss window starts every page at its top: all pages share one scroll frame.
+do
+  local TOS = "TempleOfSethraliss"
+  ROSTER = { player = { guid = "P", name = "Etan", class = "PALADIN", spec = 70, role = "DAMAGER" } }
+  LISTING, APPLICANTS, INSTANCE, ACTIVE_CHALLENGE, INSPECT_CACHE = nil, {}, nil, nil, {}
+  KEEP_VIEW = true
+  EnsembleDB = nil
+  local e = boot()
+  local BW, BC, UI = e.BossWindow, e.BossCards, e.UI
+  local function clean(t) return (tostring(t or ""):gsub("|T.-|t", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", "")) end
+  local realCur = e.CurrentInstanceDungeon
+  e.CurrentInstanceDungeon = function() return TOS end
+  BC:CheckZone(); RunTimers()
+  BW.scroll._h = 20
+  local function scroll() return BW.scroll:GetVerticalScroll() end
+  local function toEnd() for _ = 1, 20 do BW.scroll:GetScript("OnMouseWheel")(BW.scroll, -1) end end
+  toEnd()
+  ok(BW.shownPhase == "trash" and scroll() > 0, "109: the trash page scrolls (" .. scroll() .. ")")
+  local read = scroll()
+  e:Fire("LIVE_ROSTER_CHANGED"); RunTimers()
+  ok(scroll() == read, "109: a redraw of the same page keeps your place")
+  BC:OnEncounterStart(0, "Adderis and Aspix"); RunTimers()
+  ok(BW.shownPhase == "boss" and scroll() == 0, "109: the pull opens the boss card at its top (" .. scroll() .. ")")
+  toEnd()
+  BC:OnEncounterEnd(0, "Adderis and Aspix", 8, 5, 1); RunTimers()
+  ok(BW.shownPhase == "trash" and scroll() == 0, "109: so does the next section after the kill")
+  -- Read ahead: the card is already up and scrolled when the boss is pulled.
+  BW:Step(1); RunTimers(); toEnd()
+  ok(BW.shownPhase == "boss" and scroll() > 0, "109: the next card, read to its end before the pull")
+  BC:OnEncounterStart(0, "Merektha"); RunTimers()
+  ok(scroll() == 0, "109: the pull takes it back to its top")
+  -- A taller window or fewer rows can't leave the list scrolled past its end.
+  toEnd()
+  BW.scroll._h = 500; BW:Layout()
+  ok(scroll() == 0, "109: a window tall enough for everything isn't scrolled")
+
+  -- The title: the place in the order has its own text; a long one is shortened, then cut, with the whole on hover.
+  local tipText
+  local oldTip = GameTooltip.SetText
+  GameTooltip.SetText = function(_, t) tipText = t end
+  BW.title.GetUnboundedStringWidth = function(self) return 7 * #clean(self:GetText()) end
+  local function page(dk, i, phase) BC:Leave(); BW.view = { dk = dk, index = i, phase = phase }; BW:Refresh() end
+  local function hover() tipText = nil; BW.head:GetScript("OnEnter")(BW.head); return tipText end
+  BW.title._w = 212
+  page("RubyLifePools", 1, "trash")
+  ok(clean(BW.title:GetText()) == "To Melidrussa Chillworn" and clean(BW.page:GetText()) == "1/3", "109: a title without room says it shorter: " .. clean(BW.title:GetText()))
+  ok(hover() == "On the way to Melidrussa Chillworn  1/3", "109: and hovering shows the whole: " .. tostring(tipText))
+  BW.title._w = 400; BW:Layout()
+  ok(clean(BW.title:GetText()) == "On the way to Melidrussa Chillworn" and hover() == nil, "109: a wider window has room for it, and needs no hover")
+  BW.title._w = 100
+  page("RubyLifePools", 3)
+  ok(clean(BW.title:GetText()) == "Kyrakka and Erkhart Stormvein" and clean(BW.page:GetText()) == "3/3" and hover() == "Kyrakka and Erkhart Stormvein  3/3",
+    "109: a cut boss name keeps its place in the order, and hovers")
+  BW.head:GetScript("OnLeave")(BW.head)
+  GameTooltip.SetText = oldTip
+
+  -- "> Open in the boss window" under a boss, while you're in that dungeon and in another one.
+  BC:CheckZone(); RunTimers()
+  ok(BC.state.dk == TOS and BC:Phase() == "trash", "109: back in the dungeon")
+  local function link(boss, view)
+    BW:Hide(true)
+    UI:Show("dungeons"); UI:SetView("dungeons", view); RunTimers()
+    local L = UI.pp.asks
+    local open, at = {}, nil
+    for i = 1, L.bused do
+      local b = L.bpool[i]
+      if b:IsShown() and rawget(b, "tip") and type(b.tip) == "string" and (b.tip:find("in the boss window", 1, true) or b.tip:find("so the window shows that dungeon", 1, true)) then open[#open + 1] = b end
+    end
+    return open[boss]
+  end
+  UI:Show("dungeons"); UI:SetPrimerPick(TOS)
+  for _, view in ipairs({ "essentials", "everything" }) do
+    BC:Show(1, "trash")
+    local l = link(3, view)
+    ok(l and l.tip == "Shows this card in the boss window.", "109: " .. view .. ": the link says what it does")
+    if l then l:Click(); RunTimers() end
+    ok(BW:IsShown() and BW.shownPhase == "boss" and clean(BW.title:GetText()) == "Galvazzt", "109: " .. view .. ": and opens that boss: " .. clean(BW.title:GetText()))
+  end
+  UI:SetPrimerPick("KingsRest"); BC:Show(1, "trash")
+  local l = link(2, "essentials")
+  ok(l and l.tip == "You're in Temple of Sethraliss, so the window shows that dungeon until you leave it.", "109: another dungeon's link says the window stays: " .. tostring(l and l.tip))
+  if l then l:Click(); RunTimers() end
+  ok(clean(BW.title:GetText()):find("Adderis and Aspix", 1, true) and BC.state.index == 1, "109: and it stays")
+
+  -- Settings > Boss cards follows the window's own buttons.
+  UI:OpenSettings("bosses"); RunTimers()
+  local s = e.db.settings.bossWindow
+  local function box() for _, c in ipairs(UI.checks) do if c.label:GetText() == "Show every role's notes" then return c end end end
+  local synced = 0
+  local c = box(); local realSync = c.Sync
+  c.Sync = function(self) synced = synced + 1; return realSync(self) end
+  BW.bigger:Click(); BW.bigger:Click()
+  ok(s.fontSize == 14 and UI.bossFontLabel:GetText() == "Text size: 14 px", "109: A+ on the window, and Settings says the size: " .. tostring(UI.bossFontLabel:GetText()))
+  synced = 0; BW.roleBtn:Click()
+  ok(s.showAll == true and synced > 0, "109: the role button updates its checkbox too")
+  UI:Hide()
+
+  -- A /reload in the middle of a fight: no combat event comes, so the window asks the game.
+  BW:Hide(true)
+  local oldLock, oldAffecting = InCombatLockdown, UnitAffectingCombat
+  InCombatLockdown = function() return true end
+  BW:Show()
+  ok(BW.frame:GetAlpha() == 0.8, "109: opened in combat, it's faded at once (" .. BW.frame:GetAlpha() .. ")")
+  e:Fire("BOSS_COMBAT", false)
+  ok(BW.frame:GetAlpha() == 1, "109: and full again when the fight ends")
+  BW:Hide(true)
+  InCombatLockdown = function() return false end
+  UnitAffectingCombat = function(u) return u == "player" end
+  BW:Show()
+  ok(BW.frame:GetAlpha() == 0.8, "109: also when only the player's own combat flag says so")
+  UnitAffectingCombat = function() return false end
+  BW:Hide(true); BW:Show()
+  ok(BW.frame:GetAlpha() == 1, "109: opened out of combat, it's full")
+  InCombatLockdown, UnitAffectingCombat = oldLock, oldAffecting
+  BW:Hide(true)
+  e.CurrentInstanceDungeon = realCur
+  KEEP_VIEW = nil; ROSTER = {}
+end
+
+-- The boss editor: text you typed is never thrown away without your say.
+do
+  ROSTER = { player = { guid = "P", name = "Etan", class = "PALADIN", spec = 70, role = "DAMAGER" } }
+  EnsembleDB = nil
+  local e = boot()
+  local UI, BC = e.UI, e.BossCards
+  local RLP = "RubyLifePools"
+  local function plain(t) return (tostring(t or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+  UI:OpenBossEditor(RLP, 1)
+  local ed = UI.bossEditor
+  local first = ed.edit:GetText()
+  ed.edit:SetText(first .. "\nALL: my own line")
+  UI:OpenBossEditor(RLP, 2)
+  ok(ed.i == 2 and ed.edit:GetText() == BC:EditText(RLP, 2) and plain(ed.note:GetText()):find("What you typed for Melidrussa Chillworn is kept, not saved", 1, true),
+    "109: Edit on another boss says your text is kept: " .. plain(ed.note:GetText()))
+  UI:OpenBossEditor(RLP, 1)
+  ok(ed.edit:GetText() == first .. "\nALL: my own line" and plain(ed.note:GetText()):find("what you typed before, not saved yet", 1, true) and not BC:IsEdited(RLP, 1),
+    "109: and that card brings it back, still unsaved")
+  ed:Hide()   -- Escape
+  UI:OpenBossEditor(RLP, 1)
+  ok(ed.edit:GetText() == first .. "\nALL: my own line", "109: Escape keeps it too")
+  ed.cancel:Click(); UI:OpenBossEditor(RLP, 1)
+  ok(ed.edit:GetText() == first and plain(ed.note:GetText()) == "", "109: Cancel drops it")
+  ed.edit:SetText("ALL: saved line"); ed.save:Click(); UI:OpenBossEditor(RLP, 1)
+  ok(ed.edit:GetText() == "ALL: saved line" and plain(ed.note:GetText()) == "Your edited version. Reset to default to undo.", "109: Save saves it, and nothing is left over: " .. plain(ed.note:GetText()))
+  UI:OpenBossEditor(RLP, 2)
+  ok(plain(ed.note:GetText()) == "", "109: nothing typed, nothing said")
+  -- The note sits over the buttons, on as many lines as it needs, and the text box ends above it.
+  local function boxBottom() local b = 0 for _, p in ipairs(rawget(ed.box, "_points")) do if p[1] == "BOTTOMRIGHT" then b = p[3] end end return b end
+  ok(boxBottom() == 44, "109: no note: the text box has the room (" .. tostring(boxBottom()) .. ")")
+  local lines = BC.Lines
+  BC.Lines = function(s, a, b) return (lines(s, a, b)), true, true end
+  ed.note.GetStringHeight = function() return 24 end
+  UI:OpenBossEditor(RLP, 1)
+  ok(plain(ed.note:GetText()):find("The built-in card has been updated since you edited this one. Reset to see the new version.", 1, true) and boxBottom() == 70,
+    "109: the update note has its own room above the buttons (" .. tostring(boxBottom()) .. ")")
+  BC.Lines = lines
+  ed:Hide()
+  ROSTER = {}
 end
 
 -- 106. Review fixes B

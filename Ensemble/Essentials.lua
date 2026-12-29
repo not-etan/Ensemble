@@ -693,8 +693,9 @@ local function NeedWord(q)
 end
 
 -- Every ability a requirement's source names: "Lightning Spire soaks (Galvazzt), Caustic Stomp
--- (Orb Watcher)" -> "Lightning Spire soaks, Caustic Stomp" (a one-line mention must not drop
--- the one that happens in this section).
+-- (Orb Watcher)" -> "Lightning Spire soaks / Caustic Stomp" (a one-line mention must not drop
+-- the one that happens in this section). The mentions around it are split by commas and counted,
+-- so one need with two abilities uses a slash.
 local function AllNames(q)
   local flat = tostring(q.source or ""):gsub("%b()", "")
   local t = {}
@@ -702,7 +703,7 @@ local function AllNames(q)
     local name = part:gsub("^%s+", ""):gsub("%s+$", "")
     if name ~= "" then t[#t + 1] = name end
   end
-  return #t > 0 and table.concat(t, ", ") or AS().CastName(q)
+  return #t > 0 and table.concat(t, " / ") or AS().CastName(q)
 end
 UI.ReqNames = AllNames
 
@@ -866,7 +867,7 @@ function UI:RenderWalkEssentials(L, key)
         end
         self:WalkEssNeeds(L, key, st, reqs, others, "walk:" .. key .. ":b" .. i, false)
         L:Add(HEX.accent .. "> Open in the boss window|r" .. HEX.muted .. " (edit the card or post it from there)|r", { indent = 10, size = 10, gap = 4,
-          onClick = function() ns.BossWindow.view = { dk = key, index = i, phase = "boss" }; ns.BossWindow:Show() end })
+          onClick = function() ns.BossWindow:OpenBoss(key, i) end, tooltip = ns.BossWindow:OpenBossTip(key) })
       end
     end
   end

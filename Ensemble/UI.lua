@@ -6668,7 +6668,7 @@ function UI:RenderWalkthrough(L, key, explainOn)
           onClick = function() UI:SendLines(BC:ChatLines(key, i), "Boss card") end,
           tooltip = "Sends:\n" .. table.concat(BC:ChatLines(key, i), "\n") })
         L:Add(HEX.accent .. "> Open in the boss window|r", { indent = 10, size = 10, gap = 4,
-          onClick = function() ns.BossWindow.view = { dk = key, index = i }; ns.BossWindow:Show() end })
+          onClick = function() ns.BossWindow:OpenBoss(key, i) end, tooltip = ns.BossWindow:OpenBossTip(key) })
       end
     end
   end
