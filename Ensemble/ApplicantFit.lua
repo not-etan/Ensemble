@@ -215,10 +215,11 @@ function Fit.Stakes(best, worst, players)
 end
 
 -- A position (0-1) as a 0-100 score at stakes s: pulled toward FIT_STAKES_MID when little
--- separates the picks.
+-- separates the picks. Both are whole percents first, so the sum "Why N?" prints is this one.
 function Fit.Staked(pos, s)
   local mid = ns.Dungeons.HEURISTICS.FIT_STAKES_MID or 70
-  return math.floor(s * pos * 100 + (1 - s) * mid + 0.5)
+  local p, w = math.floor(pos * 100 + 0.5), math.floor(s * 100 + 0.5)
+  return math.floor((w * p + (100 - w) * mid) / 100 + 0.5)
 end
 
 ---------------------------------------------------------------------------
@@ -752,13 +753,15 @@ function Fit:Evaluate(ctx, group)
   end
   for _, b in ipairs(base.buffs.present) do
     if not b.universal then
-      local info = UD.BUFF_INFO[b.key]
+      local info, who = UD.BUFF_INFO[b.key], {}
       for _, a in ipairs(group.members) do
         local f = UD:BuffBenefit(info, (ProfileFor(a)))
-        if f and f >= 1 then
-          ev.complements[#ev.complements + 1] = { weight = 1, synergy = true,
-            text = "Benefits from your " .. ns.Links:Buff(b.key) .. " (" .. b.from .. ")" }
-        end
+        if f and f >= 1 then who[#who + 1] = tostring(a.name) end
+      end
+      if #who > 0 then
+        ev.complements[#ev.complements + 1] = { weight = 1, synergy = true,
+          text = (#group.members == 1 and "Benefits" or A.JoinNatural(who) .. (#who == 1 and " benefits" or " benefit"))
+            .. " from your " .. ns.Links:Buff(b.key) .. " (" .. b.from .. ")" }
       end
     end
   end
@@ -1236,7 +1239,9 @@ function Fit:Compare(ctx, a, b)
     if only.asked then return "brings " .. only[1] end
     return nil
   end
-  if a.roleConflict ~= b.roleConflict then
+  if a.roleConflict and b.roleConflict then
+    out.verdict = "neither fits an open slot"
+  elseif a.roleConflict ~= b.roleConflict then
     out.winner = a.roleConflict and "b" or "a"
     out.verdict = "only one of them fits an open slot"
   elseif math.abs(a.score - b.score) >= (DD.HEURISTICS.COMPARE_CLOSE or 10) then

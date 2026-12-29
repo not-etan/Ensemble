@@ -85,7 +85,12 @@ function UI:RenderVerdictStrip(r, ready, dungeonKey, slotMembers)
   local parts = {}
   if #missing > 0 then parts[#parts + 1] = HEX.muted .. "Fix first: |r" .. HEX.text .. Names(missing, 3) .. "|r" end
   if #thin > 0 then parts[#parts + 1] = HEX.muted .. (#missing > 0 and "Then (thin): " or "Thin: ") .. "|r" .. HEX.text .. Names(thin, 3) .. "|r" end
-  if #parts == 0 then parts[1] = HEX.muted .. (open > 0 and "Any pick works for the open slot; see the best ones on the left." or "Every need this dungeon and week ask for is covered.") .. "|r" end
+  if #parts == 0 then
+    parts[1] = HEX.muted .. (open > 1 and "Any picks work for the open slots; see the best ones on the left."
+      or open == 1 and "Any pick works for the open slot; see the best ones on the left."
+      or d and "Every need this dungeon and week ask for is covered."
+      or "The general checks are fine; pick a dungeon for what it asks for.") .. "|r"
+  end
   cp.sumRisks:SetText(table.concat(parts, HEX.muted .. ".  |r"))
   local total = c.ok + c.thin + c.missing
   cp.sumRight:SetText(TEX_OK .. " " .. HEX.text .. c.ok .. " of " .. total .. " needs covered|r\n" .. HEX.muted .. slots .. "|r")

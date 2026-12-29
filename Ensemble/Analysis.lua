@@ -94,7 +94,7 @@ local function Labels(providers, key)
   local out = {}
   for _, p in ipairs(providers) do
     local tag = ""
-    if p.member.pending then tag = " (assumed)"
+    if p.member.pending then tag = p.entry.name:find("(assumed)", 1, true) and "" or " (assumed)"
     elseif p.entry.conditional then tag = " (" .. p.entry.conditional .. ")"
     elseif p.entry.talent then tag = " (talent)"
     elseif p.entry.pet then tag = " (pet)"
@@ -191,7 +191,9 @@ local function Generic(r, resolved, settings)
     else
       if I.short <= 1 then
         AddFinding(r, "interrupts", "high",
-          string.format("Only %d rotational interrupt%s (%d total) - a single point of failure.", I.short, I.short == 1 and "" or "s", I.count),
+          I.short == 0 and (I.count == 1 and "No rotational interrupt: the only one is a long cooldown."
+              or string.format("No rotational interrupt: all %d are long cooldowns.", I.count))
+            or string.format("Only 1 rotational interrupt (%d total) - a single point of failure.", I.count),
           I.short == 0 and "no rotational interrupt" or "only one rotational interrupt", "interrupt")
       end
       if I.count == I.byRole.HEALER and I.count > 0 then
@@ -285,7 +287,8 @@ local function Generic(r, resolved, settings)
   if n > 0 then
     if C.stops == 0 then
       AddFinding(r, "cc", "high", "No stop-capable CC (stun/fear/incapacitate) to end channels.", "no stops", "stop")
-    elseif C.aoeStops == 0 then
+    end
+    if C.aoeStops == 0 then   -- a need of its own: nobody with a stop has no AoE stop either
       AddFinding(r, "cc", "medium", "No AoE stop for packs of casters.", "no AoE stop", "aoe_stop")
     end
     if C.typeCount <= 2 and n >= 3 then
@@ -313,7 +316,8 @@ local function Generic(r, resolved, settings)
   for _, m in ipairs(resolved) do if m.pending then pendingCount = pendingCount + 1 end end
   r.pendingCount = pendingCount
   if pendingCount > 0 then
-    AddFinding(r, "pending", "info", pendingCount .. " member(s) still have a pending spec - only utility their whole class shares is counted.",
+    AddFinding(r, "pending", "info", (pendingCount == 1 and "1 member's spec isn't" or (pendingCount .. " members' specs aren't"))
+      .. " known yet - only utility their whole class shares is counted.",
       "specs pending")
   end
 end
@@ -572,7 +576,9 @@ local function BuildSummary(r)
       for i = 1, math.min(n, #list) do out[i] = list[i] end
       return out
     end
-    if #all == 0 then
+    if #all == 0 and d and d.gaps and #d.gaps > 0 then
+      lead = nil   -- the dungeon's own gaps were just named
+    elseif #all == 0 then
       lead = "Strong utility coverage"
     elseif #serious == 0 and #minor <= 2 then
       lead = "Strong utility, but " .. JoinNatural(minor)
@@ -584,8 +590,11 @@ local function BuildSummary(r)
       lead = "Major gaps: " .. JoinNatural(firstN(all, 3))
       if #all > 3 then lead = lead .. string.format(" (+%d more)", #all - 3) end
     end
-    if r.filled < ns.NUM_SLOTS then lead = lead .. string.format(" (%d/%d slots filled)", r.filled, ns.NUM_SLOTS) end
-    parts[#parts + 1] = lead .. "."
+    if r.filled < ns.NUM_SLOTS then
+      local slots = string.format("%d/%d slots filled", r.filled, ns.NUM_SLOTS)
+      lead = lead and (lead .. " (" .. slots .. ")") or slots
+    end
+    if lead then parts[#parts + 1] = lead .. "." end
   end
   return table.concat(parts, " ")
 end
@@ -670,7 +679,7 @@ function Analysis:SynergyDelta(base, after)
         local who = {}
         for _, n in ipairs(b.full) do who[#who + 1] = n end
         for _, n in ipairs(b.partial) do who[#who + 1] = n .. " (partly)" end
-        local verb = before[b.key] and "now also boosts" or "brings it, boosting"
+        local verb = before[b.key] and "now also boosts" or "is new, boosting"
         local link = ns.Links and ns.Links:Buff(b.key) or b.name
         out[#out + 1] = { gain = gain, key = b.key,
           text = link .. ": " .. (before[b.key] and "boosts more of the group" or ("new, boosts " .. #who .. " member" .. (#who == 1 and "" or "s"))),
