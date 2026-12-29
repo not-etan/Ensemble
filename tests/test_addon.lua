@@ -9407,7 +9407,7 @@ do
   local function sync()   -- what the client shows for the world's state
     local k, inside = W.key, W.inside
     local shows = k and (inside == "key" or W.keepsMap)
-    ACTIVE_CHALLENGE = shows and k.d.map or nil
+    ACTIVE_CHALLENGE = shows and not W.late and k.d.map or nil   -- (late: not told yet)
     ACTIVE_KEY_LEVEL, ACTIVE_KEY_AFFIXES = shows and k.level or 0, {}
     DEATHS = k and inside == "key" and k.deaths or 0
     if inside == "key" then INSTANCE = { k.d.name, "party", W.difficulty or 8, k.d.inst }
@@ -9548,6 +9548,14 @@ do
     ok(r.left == nil and r.restart == nil and r.who == nil and r.ended == W.now - 5 and r.time == W.now - 5 - 1000005 - 10 + 20, "93b [" .. where .. "] the saved run has the game's time and no leftover fields")
     fire("CHALLENGE_MODE_COMPLETED"); advance(5); leave(); advance(4000); fire("CHALLENGE_MODE_RESET"); advance(5)
     is(runs(), "Temple +12 timed s4 w1 d4", "a second completion, leaving and the reset afterward add nothing")
+
+    -- RP-1: back in, and the game takes a moment to say which key is running.
+    n = world(opts); start(TEMPLE, 12); advance(300); wipe_(1); die(1); kill(1); leave(); advance(20)
+    W.late, W.inside = true, "key"
+    fire("PLAYER_ENTERING_WORLD", false, false)
+    if W.startAgain then fire("CHALLENGE_MODE_START", W.key.d.map) end
+    advance(2); W.late = false; advance(30); complete(true)
+    is(runs(), "Temple +12 timed s4 w1 d1", "the active key shows late: still one run, with its wipe")
 
     -- The time limit passes while you're outside; you come back to a depleted key and finish it.
     n = world(opts); start(TEMPLE, 12); advance(400); kill(1); leave(); advance(LIMIT)
@@ -13709,7 +13717,7 @@ do
   ok(look().status == "ready", "FP-1: one healer: a full group")
   APPLICANT_STATUS = { [1] = "invited" }
   p = look()
-  ok(p.status == "roles" and p.blocking == "2 healers: one has to change role first.", "FP-1: an invited second healer counts (" .. tostring(p.blocking) .. ")")
+  ok(p.status == "roles" and p.blocking == "2 healers with your invites: one has to decline or change role first.", "FP-1: an invited second healer counts (" .. tostring(p.blocking) .. ")")
   ok(inviteAll() == 3, "FP-1: three places left take three invites (" .. #INVITED .. ")")
 
   -- FP-8: a reservation without a name ends when somebody takes its role; until then it holds a slot
@@ -14749,7 +14757,73 @@ do
 end
 
 -- 113. Final review
---- (slot 113)
+do
+  local ROSTER0, LISTING0, INFO0, APPLICANTS0, STATUS0, INSTANCE0 = ROSTER, LISTING, LISTING_INFO, APPLICANTS, APPLICANT_STATUS, INSTANCE
+  local activity0, entry0 = C_LFGList.GetActivityInfoTable, C_LFGList.GetActiveEntryInfo
+  local ME = { guid = "P-me", name = "Me", class = "WARRIOR", spec = 73, role = "TANK" }
+  local n
+  local function fire(ev, ...)
+    for _, fr in ipairs(ALLFRAMES) do if fr._events[ev] and fr._scripts.OnEvent then fr._scripts.OnEvent(fr, ev, ...) end end
+  end
+  local function fresh()
+    EnsembleDB, ROSTER, INSTANCE, APPLICANTS, APPLICANT_STATUS, TIMERS = nil, { player = ME }, { "Dornogal", "none" }, {}, {}, {}
+    LISTING = { activityIDs = { 777 }, name = "x", requiredDungeonScore = 0 }
+    C_LFGList.GetActiveEntryInfo = function() return LISTING end
+    C_LFGList.GetActivityInfoTable = function() return { fullName = "Temple of Sethraliss (Mythic Keystone)", isMythicPlusActivity = true, categoryID = 2 } end
+    n = boot(); RunTimers()
+  end
+  local function app(id, name, spec, score)
+    local s = n.UD.specs[spec]
+    APPLICANTS[id] = { { name = name .. "-Realm", class = s.class, spec = spec, role = s.role, score = score, itemLevel = 715, level = 90,
+      tank = s.role == "TANK", healer = s.role == "HEALER", damage = s.role == "DAMAGER" } }
+  end
+
+  -- RP-3: "From my listing": raising the listing's own minimum changes who is skipped at once.
+  fresh()
+  app(1, "Heala", 264, 2600); app(2, "Healb", 65, 2000); app(11, "Da", 63, 2600); app(12, "Db", 259, 2000); app(13, "Dc", 254, 2600)
+  n.db.settings.fill.rating = { on = true, source = "listing" }
+  n:Fire("FILL_SETTINGS_CHANGED")
+  n.UI:Show("applicants"); RunTimers()
+  ok(#n.FillGroup:Current().skipped == 0, "RP-3: the listing asks for nothing: nobody skipped")
+  LISTING = { activityIDs = { 777 }, name = "x", requiredDungeonScore = 2500 }
+  fire("LFG_LIST_ACTIVE_ENTRY_UPDATE", false); RunTimers()
+  ok(#n.FillGroup:Current().skipped == 2, "RP-3: it asks for 2500 now: two are skipped (" .. #n.FillGroup:Current().skipped .. ")")
+
+  -- RP-4: a friend whose name the game hasn't loaded yet isn't somebody else.
+  for _, first in ipairs({ "Ann", "Unknown" }) do
+    fresh()
+    n.UI:Show("applicants"); RunTimers()
+    n.Players:Reserve(63, "Ann-Realm"); n.Players:Reserve(259); n.Players:Reserve(254); RunTimers()
+    ROSTER.party1 = { guid = "G1", name = first, realm = first == "Ann" and "Realm" or nil, class = "MAGE", spec = 63, role = "DAMAGER" }
+    fire("GROUP_ROSTER_UPDATE"); RunTimers()
+    ROSTER.party1.name, ROSTER.party1.realm = "Ann", "Realm"
+    fire("GROUP_ROSTER_UPDATE"); RunTimers()
+    ok(#n.db.reserved.list == 2, "RP-4: joined as " .. first .. ": only their own slot is used up (" .. #n.db.reserved.list .. ")")
+  end
+
+  -- RP-2: with nothing reserved, asking about reserved slots reads no applicant; with one, only the invited.
+  fresh()
+  for i = 1, 40 do app(i, "App" .. i, 63, 2000) end
+  local reads, member0 = 0, C_LFGList.GetApplicantMemberInfo
+  C_LFGList.GetApplicantMemberInfo = function(...) reads = reads + 1; return member0(...) end
+  n.UI:ReservedText(); n.UI:ReadyTitle()
+  local none = reads
+  n.Players:Reserve(259); reads = 0
+  APPLICANT_STATUS = { [3] = "invited" }
+  n.Players:Held()
+  ok(none == 0 and reads == 1, "RP-2: reserved slots read only the invited applicants (" .. none .. ", " .. reads .. ")")
+  C_LFGList.GetApplicantMemberInfo = member0
+
+  -- RP-6 and the Mistweaver's own Detox.
+  local head = n.History:Lesson({ key = "KingsRest", result = "overtime", deaths = 1, gaps = {}, comp = {} }, {})
+  ok(type(head) == "string" and head:find("(1 death)", 1, true) ~= nil, "RP-6: one death (" .. tostring(head) .. ")")
+  ok(n.UD:SpellID("Detox", 270) == 115450 and n.UD:SpellID("Detox", 268) == 218164 and n.UD:SpellID("Detox") == 218164
+    and n.Links:Ability("Detox", "dispel_magic", 270):find("115450", 1, true) ~= nil, "a Mistweaver's Detox is their own spell")
+
+  C_LFGList.GetActivityInfoTable, C_LFGList.GetActiveEntryInfo = activity0, entry0
+  ROSTER, LISTING, LISTING_INFO, APPLICANTS, APPLICANT_STATUS, INSTANCE = ROSTER0, LISTING0, INFO0, APPLICANTS0, STATUS0, INSTANCE0
+  EnsembleDB = nil
+end
 
 print(string.format("%d passed, %d failed", passes, fails))
 return fails

@@ -566,7 +566,7 @@ local function BringsLines(profile, settings)
       for _, e in ipairs(src) do
         local tag = e.talent and " (talent)" or e.pet and " (pet)" or e.long and " (long CD)"
           or e.conditional and (" (" .. e.conditional .. ")") or e.verify and " (unconfirmed)" or ""
-        names[#names + 1] = ns.Links:Ability(e.name, key) .. tag
+        names[#names + 1] = ns.Links:Ability(e.name, key, profile.id) .. tag
       end
       -- An ability named like its need ("Bloodlust / Heroism") isn't preceded by the same words.
       local label = UD:CapLabel(key)

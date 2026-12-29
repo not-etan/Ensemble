@@ -265,10 +265,15 @@ function UD:SourceCooldown(profile, entry, key)
   return self:Cooldown(entry.name, key, profile and profile.id)
 end
 
-function UD:SpellID(name)
+-- `specID` finds a spec's own spell where two share a name.
+UD.SPEC_SPELL_IDS = {
+  [270] = { ["Detox"] = 115450 },   -- Mistweaver's own; 218164 is the other Monks' talent (Warcraft Wiki)
+}
+function UD:SpellID(name, specID)
   if not name then return nil end
   local key = tostring(name):gsub("%s*%(.-%)", ""):gsub("%s*/.*$", "")
-  return self.SPELL_IDS[key]
+  local own = specID and self.SPEC_SPELL_IDS[specID]
+  return own and own[key] or self.SPELL_IDS[key]
 end
 
 UD.BUFF_INFO = {}

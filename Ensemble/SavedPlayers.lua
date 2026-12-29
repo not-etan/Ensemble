@@ -266,8 +266,9 @@ function P:ApplicantStatus(id)
   return type(st) == "string" and st or nil
 end
 
--- Each applicant member with their application's status: { { id, status, full, role } }.
-function P:ApplicantMembers()
+-- Each applicant member with their application's status: { { id, status, full, role } }. only: those
+-- with this status (the rest aren't read: with 40 applicants this runs often).
+function P:ApplicantMembers(only)
   local out = {}
   if not (self:Listed() and C_LFGList.GetApplicants and C_LFGList.GetApplicantMemberInfo) then return out end
   local ok, list = pcall(C_LFGList.GetApplicants)
@@ -277,7 +278,7 @@ function P:ApplicantMembers()
     local okI, info = pcall(C_LFGList.GetApplicantInfo, id)
     if okI and type(info) == "table" then
       local st = Readable(info.applicationStatus)
-      for m = 1, (tonumber(Readable(info.numMembers)) or 1) do
+      for m = 1, (only and st ~= only) and 0 or tonumber(Readable(info.numMembers)) or 1 do
         local okM, name, _, _, _, _, _, _, _, _, role = pcall(C_LFGList.GetApplicantMemberInfo, id, m)
         if okM then
           out[#out + 1] = { id = id, status = type(st) == "string" and st or nil,
@@ -292,11 +293,9 @@ end
 -- Invited applicants by role: they hold a slot until they join or the invite ends (R3).
 function P:InvitedRoles()
   local roles, n = { TANK = 0, HEALER = 0, DAMAGER = 0 }, 0
-  for _, a in ipairs(self:ApplicantMembers()) do
-    if a.status == "invited" then
-      n = n + 1
-      if roles[a.role] then roles[a.role] = roles[a.role] + 1 end
-    end
+  for _, a in ipairs(self:ApplicantMembers("invited")) do
+    n = n + 1
+    if roles[a.role] then roles[a.role] = roles[a.role] + 1 end
   end
   return roles, n
 end
@@ -387,6 +386,7 @@ end
 -- Names to show in "Group ready (1 slot reserved for Ann)": nil when the reservations are unnamed.
 function P:ReservedFor()
   local names, n = {}, 0
+  if #self:Reservations() == 0 then return n, names end
   for _, r in ipairs((self:Held())) do
     n = n + 1
     if r.full then names[#names + 1] = r.full:match("^([^%-]+)") or r.full end
@@ -451,11 +451,12 @@ function P:OnRoster()
   if not res or (#res.list == 0 and #res.pending == 0) then return end
   local n = (GetNumGroupMembers and GetNumGroupMembers()) or 0
   if n >= ns.NUM_SLOTS and not (IsInRaid and IsInRaid()) then self:ClearReservations("full"); return end
-  local present, classes = {}, {}
+  local present, classes, unread, named = {}, {}, false, false
   local FullName = ns.Tracker.FullName
   for i = 1, 4 do
     local ok, full = pcall(FullName, "party" .. i)
-    if ok and type(full) == "string" then present[Key(full)] = true end
+    if ok and type(full) == "string" then present[Key(full)] = true
+    else local okE, there = pcall(UnitExists, "party" .. i); if okE and ns.Tracker.Readable(there) then unread = true end end
     local okC, _, class = pcall(UnitClass, "party" .. i)
     class = okC and ns.Tracker.Readable(class)
     if class then classes[class] = true end
@@ -465,7 +466,8 @@ function P:OnRoster()
     local k = Key(res.list[i].full)
     if k and present[k] then table.remove(res.list, i); changed = true end
   end
-  if not (IsInRaid and IsInRaid()) and EndUnnamed(res.list, classes) then changed = true end
+  for _, r in ipairs(res.list) do if r.full then named = true end end
+  if not (unread and named) and not (IsInRaid and IsInRaid()) and EndUnnamed(res.list, classes) then changed = true end
   -- An invited friend who joined: their released reservation is done with.
   for i = #res.pending, 1, -1 do
     if present[Key(res.pending[i].full)] then table.remove(res.pending, i) end

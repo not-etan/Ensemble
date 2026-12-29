@@ -123,9 +123,9 @@ function Links:Make(name, id, typeKey, side, lookupName)
     .. "|T" .. tostring(icon or QUESTION) .. ":13:13:0:0|t " .. t.hex .. name .. "|r|h"
 end
 
--- Class ability by its UtilityDatabase entry name (e.g. "Spell Lock (Felhunter)").
-function Links:Ability(name, capKey)
-  local id = ns.UD and ns.UD:SpellID(name)
+-- Class ability by its UtilityDatabase entry name (e.g. "Spell Lock (Felhunter)"); whose, if known.
+function Links:Ability(name, capKey, specID)
+  local id = ns.UD and ns.UD:SpellID(name, specID)
   local lookup = tostring(name):gsub("%s*%(.-%)", ""):gsub("%s*/.*$", "")
   return self:Make(name, id, self.CAP_TYPE[capKey] or "utility", "a", lookup)
 end

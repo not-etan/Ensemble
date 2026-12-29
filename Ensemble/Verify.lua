@@ -335,6 +335,7 @@ end
 local function CheckSpells()
   Section("Spell IDs (icons and tooltips)")
   CheckSpellTable("class", ns.UD.SPELL_IDS, true)
+  for specID, ids in pairs(ns.UD.SPEC_SPELL_IDS) do CheckSpellTable(ns.UD:SpecName(specID), ids, true) end
   local buffs = {}
   for _, b in ipairs(ns.UD.BUFFS) do buffs[b.name] = b.spell end
   CheckSpellTable("raid buff", buffs, false)  -- buff names differ from cast names (e.g. Skyfury)
@@ -443,7 +444,7 @@ local function CheckCooldowns()
     for _, e in ipairs(p.caps[key] or {}) do
       -- "Improved Purify" is Purify's cooldown.
       local name = UD.COOLDOWN_GROUP[e.name] or e.name
-      local id = UD:SpellID(name)
+      local id = UD:SpellID(name, specID)
       if id and not seen[id] then
         seen[id] = true
         local ours = UD:Cooldown(e.name, key, specID)

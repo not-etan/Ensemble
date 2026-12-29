@@ -85,7 +85,7 @@ local function FullName(unit)
     local okR, sr = pcall(issecretvalue, realm)
     if not okN or sn or not okR or sr then return nil end
   end
-  if type(name) ~= "string" or name == "" then return nil end
+  if type(name) ~= "string" or name == "" or name == (UNKNOWNOBJECT or "Unknown") then return nil end
   realm = CleanRealm(realm) or MyRealm()
   return realm and (name .. "-" .. realm) or name
 end

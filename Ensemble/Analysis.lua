@@ -100,7 +100,7 @@ local function Labels(providers, key)
     elseif p.entry.pet then tag = " (pet)"
     elseif p.entry.long then tag = " (long CD)"
     elseif p.entry.verify then tag = " (unconfirmed)" end
-    local name = ns.Links and ns.Links:Ability(p.entry.name, p.viaKey or key) or p.entry.name
+    local name = ns.Links and ns.Links:Ability(p.entry.name, p.viaKey or key, p.member.specID) or p.entry.name
     out[#out + 1] = p.member.label .. ": " .. name .. tag
   end
   return out

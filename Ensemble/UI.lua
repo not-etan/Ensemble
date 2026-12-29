@@ -3973,9 +3973,9 @@ end
 -- "Reserved: Holy Priest (Ann)", or nil.
 function UI:ReservedText()
   local P = ns.Players
+  if #P:Reservations() == 0 then return nil end
   local parts, _, idle = {}, P:Held()
   for _, r in ipairs(P:Reservations()) do parts[#parts + 1] = P:ReservationLabel(r) .. (idle[r] and " - slot taken" or "") end
-  if #parts == 0 then return nil end
   return "Reserved: " .. table.concat(parts, ", ")
 end
 

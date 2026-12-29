@@ -719,7 +719,7 @@ function FG:Plan(ctx, evals, settings, opts)
   if not plan.dungeonKey or not DD.list[plan.dungeonKey] then plan.status = "nodungeon"; return plan end
 
   -- Pending invites count toward the group.
-  local open, over = {}, {}
+  local open, over, invitedOver = {}, {}, false
   for _, r in ipairs(ROLES) do open[r], over[r] = ctx.open[r] or 0, ctx.over and ctx.over[r] or 0 end
   local fixed = Concat(ctx.members, {})
   for _, ev in ipairs(evals or {}) do
@@ -727,7 +727,7 @@ function FG:Plan(ctx, evals, settings, opts)
       plan.pending[#plan.pending + 1] = ev
       for _, m in ipairs(Members(ev)) do fixed[#fixed + 1] = m end
       for _, r in ipairs(ev.roles or {}) do
-        if (open[r] or 0) > 0 then open[r] = open[r] - 1 else over[r] = (over[r] or 0) + 1 end
+        if (open[r] or 0) > 0 then open[r] = open[r] - 1 else over[r], invitedOver = (over[r] or 0) + 1, true end
       end
     end
   end
@@ -750,7 +750,8 @@ function FG:Plan(ctx, evals, settings, opts)
   end
   if extra > 0 then
     plan.status = "roles"
-    plan.blocking = table.concat(too, " and ") .. ": " .. (extra > 1 and extra .. " have" or "one has") .. " to change role first."
+    plan.blocking = table.concat(too, " and ") .. (invitedOver and " with your invites: " or ": ") .. (extra > 1 and extra .. " have" or "one has")
+      .. (invitedOver and " to decline or change role first." or " to change role first.")
     return plan
   end
 
@@ -1211,6 +1212,7 @@ local function SettingsSig(settings, dk)
   for _, k in ipairs({ "rating", "ilvl" }) do
     local c = fs[k] or {}
     parts[#parts + 1] = tostring(c.on) .. tostring(c.source) .. tostring(c.value)
+    if c.source == "listing" then local r, i = FG:ListingMinimums(); parts[#parts + 1] = tostring(r) .. "/" .. tostring(i) end
   end
   -- Past keys (1.5.0): the toggles, what counts as failed, and the history they read.
   parts[#parts + 1] = tostring(fs.preferTimed) .. tostring(fs.failedWith)

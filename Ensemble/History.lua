@@ -522,7 +522,8 @@ end
 
 function H:OnStart(eventMap)
   local run = OnRecord()
-  if run and ActiveMap() and self:SameKey(run) ~= false then
+  local map = ActiveMap() or eventMap
+  if run and map and (not run.mapID or run.mapID == map) and self:SameKey(run) ~= false then
     -- The dungeon and level of the key on record: a second key there, or the game announcing the
     -- one you came back to. Its timer tells once it's running.
     run.restart = Now()
@@ -781,7 +782,7 @@ function H:Lesson(run, runs, index, bestIndex)
   if #gaps == 0 then
     local w = self:WorstStretch(run, bestIndex)
     if w then return "Over time with no utility gaps: " .. self:StretchText(w) .. ".", "muted" end
-    return "Over time with no utility gaps: the time went elsewhere" .. (run.deaths and run.deaths > 0 and (" (" .. run.deaths .. " deaths)") or "") .. ".", "muted"
+    return "Over time with no utility gaps: the time went elsewhere" .. (run.deaths and run.deaths > 0 and (" (" .. run.deaths .. " death" .. (run.deaths == 1 and "" or "s") .. ")") or "") .. ".", "muted"
   end
   local lead = gaps[1]
   local text = "Over time with " .. Describe(lead)
