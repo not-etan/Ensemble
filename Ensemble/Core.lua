@@ -638,6 +638,7 @@ ns.state = {
   autoDungeon = nil,    -- key detected from the Group Finder listing or the dungeon you're in (live only)
   autoSource = nil,     -- "listing" | "zone"
   liveDungeon = "AUTO", -- Live/Applicants pick for this session: "AUTO", "NONE" or a key
+  keySig = nil,         -- your keystone and the running key as last seen (ns:CheckKeystoneChange)
   handLevels = {},      -- key levels set by hand: dungeon key or "NONE" -> { level, places } (ns:SetKeyLevel)
 }
 
@@ -881,21 +882,27 @@ function ns:GetDungeonPick(live)
   return self.db.selectedDungeon or "AUTO"
 end
 
--- Keystone watcher: when the key in your bags changes dungeon (new key after a run,
--- a reroll), the Builder goes back to following it.
+-- Keystone watcher. When the key in your bags changes dungeon (new key after a run, a reroll),
+-- the Builder goes back to following it. Any other change to it (up or down a level, gone), and
+-- a key starting or ending, redraws what shows the level (1.7.2; only the dungeon used to count).
 local keyWatcher = CreateFrame("Frame")
 for _, ev in ipairs({ "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "CHALLENGE_MODE_START", "CHALLENGE_MODE_COMPLETED",
-  "CHALLENGE_MODE_MAPS_UPDATE" }) do
+  "CHALLENGE_MODE_RESET", "CHALLENGE_MODE_MAPS_UPDATE" }) do
   pcall(keyWatcher.RegisterEvent, keyWatcher, ev)
 end
 function ns:CheckKeystoneChange()
   if not self.db then return end
-  local key = self:OwnKeystoneDungeon()
-  if not key or key == self.db.lastKeystoneDungeon then return end
-  local had = self.db.lastKeystoneDungeon
-  self.db.lastKeystoneDungeon = key
-  if had then self.db.selectedDungeon = "AUTO" end   -- a NEW key: follow it again
-  self:Fire("DUNGEON_CHANGED")
+  local key, level = self:OwnKeystoneDungeon()
+  local running, runningLevel = self:ActiveKey()
+  local sig = tostring(key) .. "+" .. tostring(level) .. "|" .. tostring(running) .. "+" .. tostring(runningLevel)
+  local changed = sig ~= self.state.keySig
+  self.state.keySig = sig
+  if key and key ~= self.db.lastKeystoneDungeon then
+    if self.db.lastKeystoneDungeon then self.db.selectedDungeon = "AUTO" end   -- a NEW key: follow it again
+    self.db.lastKeystoneDungeon = key
+    changed = true
+  end
+  if changed then self:Fire("DUNGEON_CHANGED") end
 end
 keyWatcher:SetScript("OnEvent", function(_, event)
   if event == "CHALLENGE_MODE_START" then ns:ClearKeyLevels() end   -- the running key's own level counts from here

@@ -538,6 +538,7 @@ ns:On("BOSS_NOTES_CHANGED", function()
 end)
 ns:On("LIVE_ROSTER_CHANGED", function() BW:QueueRefresh() end)
 ns:On("SETTINGS_CHANGED", function() BW:QueueRefresh() end)
+ns:On("DUNGEON_CHANGED", function() BW:QueueRefresh() end)   -- the key level, and your key's dungeon outside one
 ns:On("BOSS_COMBAT", function(on) BW.inCombat = on; BW:ApplyCombatFade() end)
 ns:On("LUST_CHANGED", function() BW:QueueRefresh() end)
 ns:On("BOSS_ORDER_CHANGED", function() BW:QueueRefresh() end)

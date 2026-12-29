@@ -1421,5 +1421,6 @@ end
 ns:On("LIVE_ROSTER_CHANGED", function() if FG.armed then FG:CheckAutoFill() end end)
 ns:On("FILL_SETTINGS_CHANGED", function() if FG.armed then FG:CheckAutoFill() end end)
 ns:On("SETTINGS_CHANGED", function() if FG.armed then FG:CheckAutoFill() end end)
+ns:On("DUNGEON_CHANGED", function() if FG.armed then FG:CheckAutoFill() end end)    -- the key level sets the bar
 ns:On("RESERVED_CHANGED", function() if FG.armed then FG:CheckAutoFill() end end)   -- 1.5.0
 ns:On("HISTORY_CHANGED", function() if FG.armed then FG:CheckAutoFill() end end)    -- past keys

@@ -10238,6 +10238,103 @@ do
   IsInGroup = savedInGroup
 end
 
+-- Fix 9a: your own keystone changing level (the same dungeon) redraws everything that shows it; so
+-- does one for another dungeon, a depleted one, none at all, and a key that starts or ends.
+do
+  local saved = { ROSTER, LISTING, OWNED_KEY, OWNED_LEVEL, ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL, INSTANCE, CURRENT_AFFIXES }
+  EnsembleDB = nil
+  ROSTER = { player = { guid = "P", name = "Me", class = "WARRIOR", spec = 73, role = "TANK" } }
+  LISTING, INSTANCE, ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL, CURRENT_AFFIXES = nil, nil, nil, nil, {}
+  OWNED_KEY, OWNED_LEVEL = 249, 10   -- Kings' Rest +10
+  local ns9 = boot()
+  local UI, BW = ns9.UI, ns9.BossWindow
+  ns9.db.settings.bossWindow.autoOpen = false
+  ns9.db.settings.compMode = "planner"
+  ns9.db.currentComp = { 73, 257, 63, 71, 260 }
+  local redraws = 0
+  ns9:On("DUNGEON_CHANGED", function() redraws = redraws + 1 end)
+  local function fire(ev)
+    for _, fr in ipairs(ALLFRAMES) do if fr._events[ev] and fr._scripts.OnEvent then fr._scripts.OnEvent(fr, ev) end end
+    RunTimers()
+  end
+  local function key(map, level) OWNED_KEY, OWNED_LEVEL = map, level; fire("BAG_UPDATE_DELAYED") end
+  local function listText(L) local t = {} for i = 1, L.used do t[#t + 1] = L.pool[i]:GetText() or "" end return table.concat(t, "\n") end
+  fire("PLAYER_ENTERING_WORLD")
+  UI:Show("composition"); RunTimers()
+  local function note() return UI.cp.dungeonNote:GetText() end
+  ok(note() == "From your keystone (+10)", "9a: +10 to start with: " .. note())
+  key(249, 11)
+  ok(note() == "From your keystone (+11)", "9a: a level up redraws Composition: " .. note())
+  redraws = 0
+  key(249, 11); key(249, 11)
+  ok(redraws == 0, "9a: other bag changes redraw nothing")
+  key(249, 9)
+  ok(note() == "From your keystone (+9)", "9a: so does a depleted key: " .. note())
+  UI:ShowBestKey(); RunTimers()
+  key(249, 12)
+  ok(listText(UI.bestKey.list):find("your key +12", 1, true), "9a: and Best key while it's open")
+  UI.bestKey:Hide()
+  -- The Dungeon tab and the Applicants tab.
+  UI:Show("dungeons"); RunTimers()
+  key(249, 13)
+  ok(UI.pp.note:GetText():find("+13", 1, true), "9a: the Dungeon tab's note: " .. tostring(UI.pp.note:GetText()))
+  ns9:SetManualDungeon("KingsRest", true)
+  UI:Show("applicants"); RunTimers()
+  key(249, 14)
+  ok(UI.ap.level:GetText() == "+14" and UI.ap.levelNote:GetText() == "your keystone", "9a: the Applicants tab: " .. UI.ap.level:GetText())
+  -- A level set by hand stays; Auto shows the new one.
+  UI.ap.plus:Click(); RunTimers()
+  key(249, 16)
+  ok(UI.ap.level:GetText() == "+15" and UI.ap.levelNote:GetText() == "set by hand", "9a: a level set by hand stays: " .. UI.ap.level:GetText())
+  UI.ap.auto:Click(); RunTimers()
+  ok(UI.ap.level:GetText() == "+16", "9a: Auto goes to the new level")
+  -- A key that starts and ends: the note says whose level it is, without touching anything.
+  -- (History off: while it records a key, it re-reads the roster, which redraws this tab too.)
+  ns9.db.settings.history = false
+  INSTANCE = { "Kings' Rest", "party" }; fire("PLAYER_ENTERING_WORLD")
+  ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL = 249, 8; fire("CHALLENGE_MODE_START")
+  ok(UI.ap.level:GetText() == "+8" and UI.ap.levelNote:GetText() == "the running key", "9a: a key that starts: " .. UI.ap.levelNote:GetText())
+  ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL = nil, nil; fire("CHALLENGE_MODE_RESET")
+  ok(UI.ap.level:GetText() == "+16" and UI.ap.levelNote:GetText() == "your keystone", "9a: and one that is reset: " .. UI.ap.levelNote:GetText())
+  INSTANCE = nil; fire("PLAYER_ENTERING_WORLD")
+  -- Auto-fill's bar follows the level.
+  local FG = ns9.FillGroup
+  local checks, real = 0, FG.CheckAutoFill
+  FG.CheckAutoFill = function(...) checks = checks + 1; return real(...) end
+  key(249, 17)
+  ok(checks == 0, "9a: Auto-fill off: nothing to check")
+  FG.armed = true
+  key(249, 18)
+  ok(checks > 0, "9a: Auto-fill on: the group is checked at the new level")
+  FG.armed, FG.CheckAutoFill = false, real
+
+  -- Another dungeon: the planner follows it again, with its level; the boss window too.
+  UI:Show("composition"); RunTimers()
+  BW.view = {}
+  BW:Show(); RunTimers()
+  ok(BW:Current() == "KingsRest", "9a: the boss window opens on your key's dungeon")
+  local before = BW.title:GetText()
+  ns9:SetManualDungeon("MurderRow", false); RunTimers()
+  key(586, 7)
+  ok(ns9:GetDungeonPick(false) == "AUTO" and ns9:GetEffectiveDungeon(false) == "DenOfNalorakk" and note() == "From your keystone (+7)",
+    "9a: a keystone for another dungeon is followed: " .. note())
+  local first = ns9.BossCards:Bosses("DenOfNalorakk")[ns9.BossCards:Order("DenOfNalorakk")[1]].name
+  ok(BW.title:GetText() ~= before and BW.title:GetText():find(first, 1, true), "9a: the boss window turns to it: " .. BW.title:GetText())
+  BW:Hide()
+  -- No keystone at all, and one again.
+  ns9:SetKeyLevel("DenOfNalorakk", 12, "planner")
+  key(nil, nil)
+  ok(note() == "No keystone; pick one" and ns9:GetEffectiveDungeon(false) == nil, "9a: no keystone any more: " .. note())
+  key(586, 7)
+  ok(note() == "From your keystone (+7)" and ns9:KeyLevel("DenOfNalorakk") == 7, "9a: and one again")
+  -- A pick made by hand holds through a level change and a lost key.
+  ns9:SetManualDungeon("MurderRow", false); RunTimers()
+  key(586, 8); key(nil, nil); key(586, 6)
+  ok(ns9:GetEffectiveDungeon(false) == "MurderRow", "9a: a dungeon picked by hand holds while your key is for the same one")
+  UI:Hide(); RunTimers()
+  ROSTER, LISTING, OWNED_KEY, OWNED_LEVEL, ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL, INSTANCE, CURRENT_AFFIXES = unpack(saved, 1, 8)
+end
+
 -- 97. Applicants: steady list and compare
 -- (slot 97 start)
 -- (slot 97 end)
