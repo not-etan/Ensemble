@@ -12436,7 +12436,7 @@ do
   local text = ap.idle.text:GetText()
   ok(not text:find("\n") and text:find("List your key in the Group Finder", 1, true) and text:find("everyone who applies shows up here", 1, true),
     "one line: what to do next and what the tab is for")
-  ok(ap.left:IsShown() and ap.dungeonBtn:IsShown() and ap.minus:IsShown() and ap.level:IsShown() and ap.auto:IsShown(), "the dungeon and the key level stay")
+  ok(ap.left:IsShown() and ap.dungeonBtn:IsShown() and ap.minus:IsShown() and ap.level:IsShown() and ap.plus:IsShown(), "the dungeon and the key level stay")
   -- What's useful before a listing, one click away.
   ap.idle.reserve:Click()
   ok(UI.reserveDialog:IsShown() and UI.reserveDialog.st.mode == "reserve", "Reserve a slot opens its dialog")
