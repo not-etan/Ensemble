@@ -2454,6 +2454,13 @@ function UI:AffixIcons(active)
   return table.concat(parts, ", ")
 end
 
+-- Each affix's advice, for hovering a line that only names them.
+function UI:AffixTip(active)
+  local tip = {}
+  for _, a in ipairs(active) do if a.def and a.def.note then tip[#tip + 1] = a.label .. ": " .. a.def.note end end
+  return #tip > 0 and table.concat(tip, "\n\n") or nil
+end
+
 function UI:RenderAffixLine(list, d, oneLine)
   local AF = ns.Affixes
   if not AF or ns.db.settings.dungeonCategories.affixes == false then return end
@@ -2466,7 +2473,7 @@ function UI:RenderAffixLine(list, d, oneLine)
   local lvl = "+" .. (level or AF.ASSUMED_LEVEL)
   list:Add(HEX.text .. "Affixes at " .. lvl .. ":|r " .. (#active > 0 and self:AffixIcons(active) or (HEX.muted .. "none|r"))
     .. (assumed and (HEX.muted .. "  (key level unknown: assuming " .. lvl .. "; set it above)|r") or ""),
-    { size = 11, gap = 2 })
+    { size = 11, gap = 2, tooltip = oneLine and self:AffixTip(active) or nil })
   if not oneLine then
     for _, a in ipairs(active) do
       if a.def and a.def.note then
@@ -6498,6 +6505,7 @@ function UI:RefreshPrimer()
   L:Add(HEX.muted .. DD:FreshnessText() .. "|r  " .. HEX.accent .. "Sources|r", { size = 10, gap = 4,
     onClick = function() UI:ShowSources() end, tooltip = "The guides this data comes from" })
   self:RenderAffixLine(L, { key = key }, ess)
+  self:RenderLevelChanges(L, key, ess)
   if ns.Walkthrough:HasTrashEdits(key) then
     local h, m = ns.Walkthrough:TrashEditCounts(key)
     L:Add(HEX.muted .. "Trash sections: " .. h .. " hidden and " .. m .. " moved by you.|r  " .. HEX.accent .. "> Reset to the guides|r", { size = 10, gap = 4,

@@ -33,6 +33,7 @@ AF.DEFS = {
   { key = "ASCENDANT", ids = { 148 }, match = "ascendant", bracket = "bargain",
     label = "Xal'atath's Bargain: Ascendant",
     note = "The orbs' absorb shield makes killing them impractical: stop, displace or dispel instead.",
+    gist = "stop, displace or dispel its orbs",
     requirements = {
       { need = "stop", alt = { "knockback", "interrupt" }, severity = "medium", minProviders = 2,
         source = "Ascendant orbs", note = "Plan stops, displacements, interrupts or dispels for the orbs.", confidence = V },
@@ -168,6 +169,44 @@ function AF:Active(level, ids)
     end
   end
   return out, assumed
+end
+
+-- An affix in a few words: its `gist`, else the first clause of its advice.
+function AF.Gist(def)
+  if not def then return nil end
+  local s = def.gist or (def.note and def.note:gsub("%s*%b()", ""):match("^(.-)[:;%.]"))
+  return s and (s:gsub("^%u", string.lower)) or nil
+end
+
+-- What a key at `level` brings that the level below doesn't (1.8.0, the Dungeon tab's line): the
+-- affixes that start and end this week, thin needs counting for more, and Fill group asking for
+-- more while it matches the key level. Each is asked of the code that applies it, so no threshold
+-- is written down twice. nil when nothing changes; the lowest level has none below it.
+-- Returns { level, starts, ends (affix entries), thin, fill (the new strictness), fillFrom }.
+function AF:Change(level, settings)
+  if level <= ns.KEY_LEVEL_MIN then return nil end
+  local c = { level = level, starts = {}, ends = {} }
+  local was, now = {}, {}
+  local before, after = (self:Active(level - 1)), (self:Active(level))
+  for _, a in ipairs(before) do was[a.id] = true end
+  for _, a in ipairs(after) do
+    now[a.id] = true
+    if not was[a.id] then c.starts[#c.starts + 1] = a end
+  end
+  for _, a in ipairs(before) do if not now[a.id] then c.ends[#c.ends + 1] = a end end
+  c.thin = level == ns.Dungeons.HEURISTICS.HIGH_KEY_LEVEL
+  local FG = ns.FillGroup
+  local from, to = (FG:Level(settings, level - 1)), (FG:Level(settings, level))
+  if from ~= to then c.fill, c.fillFrom = to, from end
+  if #c.starts + #c.ends == 0 and not c.thin and not c.fill then return nil end
+  return c
+end
+
+-- Every level that brings something this week, lowest first.
+function AF:Changes(settings)
+  local out = {}
+  for level = ns.KEY_LEVEL_MIN, ns.KEY_LEVEL_MAX do out[#out + 1] = self:Change(level, settings) end
+  return out
 end
 
 -- Requirement rows for the dungeon check, shaped like DungeonData requirements.

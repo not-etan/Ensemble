@@ -99,6 +99,15 @@ function FG.LevelFails(level, status, sev)
   return false
 end
 
+-- The severities whose needs stop a group at this level, most serious first ("missing" or "thin").
+function FG.LevelSeverities(level, status)
+  local t = {}
+  for sev, rank in pairs(SEV_RANK) do if FG.LevelFails(level, status, sev) then t[#t + 1] = { sev = sev, rank = rank } end end
+  table.sort(t, function(a, b) return a.rank < b.rank end)
+  for i, x in ipairs(t) do t[i] = x.sev end
+  return t
+end
+
 ---------------------------------------------------------------------------
 -- Filters
 ---------------------------------------------------------------------------

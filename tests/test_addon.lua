@@ -11400,7 +11400,8 @@ do
       k.plus:Click(); RunTimers()
       ok(shown(k) == "+10 set by hand" and k.auto:IsShown() and k.auto.tooltip:find("your keystone's +9", 1, true), what .. "+ : " .. shown(k))
       local at10 = x.text()
-      ok(at10 ~= at9 and at10:find("Tyrannical", 1, true) and not at9:find("Tyrannical", 1, true), what .. "+10 brings this week's second affix")
+      local without = at9:gsub("[^\n]*Next at[^\n]*", "")   -- the Dungeon tab names the next level's change
+      ok(at10 ~= at9 and at10:find("Tyrannical", 1, true) and not without:find("Tyrannical", 1, true), what .. "+10 brings this week's second affix")
       k.plus:Click(); k.plus:Click(); RunTimers()
       ok(x.text() ~= at10 and x.text():find("Xal'atath's Guile", 1, true) and shown(k) == "+12 set by hand", what .. "+12 brings Guile: " .. shown(k))
       k.auto:Click(); RunTimers()
@@ -11509,6 +11510,102 @@ do
   end
   UI:SetTextSize(100); UI:Hide()
   ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL, ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL, INSTANCE, CURRENT_AFFIXES = unpack(saved, 1, 9)
+  EnsembleDB = nil
+end
+
+-- Proposal 20: the Dungeon tab's line on what changes at this key level. Every threshold in it comes
+-- from the code that applies it.
+do
+  local saved = { ROSTER, OWNED_KEY, OWNED_LEVEL, CURRENT_AFFIXES }
+  EnsembleDB = nil
+  ROSTER = { player = { guid = "P", name = "Me", class = "WARRIOR", spec = 71, role = "DAMAGER" } }
+  OWNED_KEY, OWNED_LEVEL = nil, nil
+  AFFIX_INFO[165] = "Lindormi's Guidance"
+  CURRENT_AFFIXES = { 165, 158, 10, 9, 147 }
+  KEEP_VIEW = true
+  local e = boot()
+  KEEP_VIEW = nil
+  local UI, AF, FG, A, H = e.UI, e.Affixes, e.FillGroup, e.Analysis, e.Dungeons.HEURISTICS
+  local settings = e.db.settings
+  local function plain(t) return (t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")) end
+  -- The line, its hover text, and the line above it.
+  local function line()
+    local L = UI.pp.asks
+    for i = 1, L.used do
+      local t = plain(L.pool[i]:GetText() or "")
+      if t:find("^New at %+") or t:find("^Nothing new at %+") or t:find("^Next at %+") then
+        local tip
+        for b = 1, L.bused do if tostring(L.bpool[b].tip):find("What the key level changes", 1, true) then tip = L.bpool[b].tip end end
+        return t, tip, plain(L.pool[i - 1]:GetText())
+      end
+    end
+  end
+  local function at(level) e:SetKeyLevel(UI.primerKey, level, "dungeons"); RunTimers(); return (line()) end
+  UI:SetAllViews("essentials")
+  UI:Show("dungeons"); RunTimers()
+
+  -- Level unknown: the assumed +10, which the line above says.
+  local t, tip, above = line()
+  ok(t == "New at +10: Tyrannical (bosses hit harder and live longer). Next at +12: Xal'atath's Guile instead of Voidbound, and stricter checks."
+    and above:find("Affixes at +10:", 1, true) and above:find("assuming +10; set it above", 1, true) and tip:find("unknown, so +10 is assumed", 1, true), "20: level unknown: " .. tostring(t))
+  -- The control on the same tab changes it at once.
+  UI.pp.key.plus:Click(); RunTimers()
+  t, tip = line()
+  ok(t:find("^Nothing new at %+11%. Next at %+12: ") and tip:find("This key is +11.", 1, true), "20: + shows at once: " .. t)
+  UI.pp.key.plus:Click(); RunTimers()
+  ok(line() == "New at +12: Xal'atath's Guile instead of Voidbound (each death removes 15 seconds from the timer), a thin need counts for more, and "
+    .. "Fill group also asks for the medium needs. Nothing new after that.", "20: +12: " .. line())
+  ok(at(2) == "Next at +5: Xal'atath's Bargain: Voidbound instead of Lindormi's Guidance (swap to the Voidbound Emissary and burn it).", "20: the lowest key: " .. at(2))
+  ok(at(6) == "Nothing new at +6. Next at +7: Fortified (trash hits harder and lives longer), and stricter checks.", "20: +6: " .. at(6))
+  ok(at(7):find("^New at %+7: Fortified .* and Fill group also asks for the high needs%. Next at %+10: Tyrannical%.$"), "20: +7: " .. at(7))
+  ok(at(20) == "Nothing new at +20. The last change was at +12: Xal'atath's Guile instead of Voidbound, and stricter checks.", "20: +20: " .. at(20))
+  -- The hover text has every step of the week, with what the checks mean.
+  t, tip = line()
+  ok(tip:find("+5: ", 1, true) and tip:find("+7: ", 1, true) and tip:find("+10: ", 1, true) and tip:find("+12: ", 1, true) and not tip:find("+11: ", 1, true)
+    and tip:find("from Relaxed to Standard: no critical or high need missing.", 1, true)
+    and tip:find("from Standard to Strict: no critical, high, or medium need missing, and no critical or high one thin.", 1, true)
+    and tip:find("A thin need (covered, but not well enough) counts for more", 1, true), "20: the hover text: " .. tip)
+  -- Everything lists each affix's advice right above, so the line doesn't repeat it.
+  UI:SetView("dungeons", "everything"); RunTimers()
+  ok(at(12):find("^New at %+12: Xal'atath's Guile instead of Voidbound, a thin need"), "20: Everything: " .. at(12))
+  UI:SetView("dungeons", "essentials"); RunTimers()
+
+  -- It says what the code does at every level: the affixes, Fill group's strictness and what a
+  -- thin need weighs all change where the line says, and nowhere else.
+  local thinOne = { findings = {}, dungeon = { items = { { status = "thin", req = { severity = "high" } } } } }
+  local function wrong()
+    local bad = {}
+    for level = e.KEY_LEVEL_MIN + 1, e.KEY_LEVEL_MAX do
+      local c = AF:Change(level, settings) or { starts = {}, ends = {} }
+      local n0, n1 = #AF:Active(level - 1), #AF:Active(level)
+      if n1 - n0 ~= #c.starts - #c.ends then bad[#bad + 1] = level .. " affixes" end
+      if (A:Penalty(thinOne, level) ~= A:Penalty(thinOne, level - 1)) ~= (c.thin and true or false) then bad[#bad + 1] = level .. " thin" end
+      if (FG:Level(settings, level) ~= FG:Level(settings, level - 1)) ~= (c.fill ~= nil) then bad[#bad + 1] = level .. " fill" end
+    end
+    return table.concat(bad, ", ")
+  end
+  ok(wrong() == "", "20: every step is where the code changes: " .. wrong())
+  -- Other thresholds and another setting move the line, not only the behavior.
+  local high, strict = H.HIGH_KEY_LEVEL, H.FILL_STRICT_FROM
+  H.HIGH_KEY_LEVEL, H.FILL_STRICT_FROM = 9, 14
+  ok(wrong() == "" and at(9):find("^New at %+9: a thin need counts for more%. Next at %+10: Tyrannical"), "20: it follows the thin threshold: " .. at(9))
+  ok(at(14):find("^New at %+14: Fill group also asks for the medium needs%. Nothing new after that"), "20: and Fill group's: " .. at(14))
+  H.HIGH_KEY_LEVEL, H.FILL_STRICT_FROM = high, strict
+  settings.fill.level = "standard"
+  ok(at(7):find("^New at %+7: Fortified %(.*%)%. Next at") and wrong() == "", "20: a strictness set by hand doesn't change with the level: " .. at(7))
+  settings.fill.level = "auto"
+  -- This week's order of Fortified and Tyrannical, and another Bargain.
+  CURRENT_AFFIXES = { 148, 9, 10, 147 }; AF:Refresh()
+  ok(at(7):find("^New at %+7: Tyrannical") and at(5):find("^New at %+5: Xal'atath's Bargain: Ascendant %(stop, displace or dispel its orbs%)%."), "20: another week: " .. at(5))
+  -- Not known yet, or left out of the checks: no line, so it never says "nothing new" wrongly.
+  settings.dungeonCategories.affixes = false
+  ok(at(10) == nil, "20: no line with affixes off in What to check")
+  settings.dungeonCategories.affixes = true
+  CURRENT_AFFIXES = {}; AF:Refresh()
+  ok(at(9) == nil and plain(UI.pp.asks.pool[2]:GetText()):find("not loaded yet", 1, true), "20: no line before the week's affixes load")
+  UI:Hide()
+  AFFIX_INFO[165] = nil
+  ROSTER, OWNED_KEY, OWNED_LEVEL, CURRENT_AFFIXES = unpack(saved, 1, 4)
   EnsembleDB = nil
 end
 

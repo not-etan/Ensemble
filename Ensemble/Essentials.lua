@@ -273,11 +273,9 @@ function UI:RenderMissing(list, r, ready, members, dungeonKey)
     if #AF:Current() == 0 then
       list:Add(HEX.muted .. "This week's affixes: not loaded yet.|r", { indent = 2, size = 11, gap = 3 })
     else
-      local tip = {}
-      for _, a in ipairs(active) do if a.def and a.def.note then tip[#tip + 1] = a.label .. ": " .. a.def.note end end
       list:Add((#active > 0 and self:AffixIcons(active) or (HEX.muted .. "none|r"))
         .. (assumed and (HEX.muted .. "  (key level unknown: assuming " .. lvl .. "; set it above)|r") or (HEX.muted .. "  (hover for what each changes)|r")),
-        { indent = 2, size = 11, gap = 3, tooltip = #tip > 0 and table.concat(tip, "\n\n") or nil })
+        { indent = 2, size = 11, gap = 3, tooltip = self:AffixTip(active) })
     end
   end
   list:Space(8)
@@ -580,6 +578,84 @@ function UI:RenderPlanSkipped(L, plan)
   L:Space(4)
   L:Add(HEX.muted .. n .. " trash row" .. (n == 1 and "" or "s") .. " hidden by you " .. (n == 1 and "isn't" or "aren't") .. " in the plan or its posts: " .. table.concat(names, ", ")
     .. ". Change it from the Dungeon tab (Edit this section).|r", { size = 10, gap = 3 })
+end
+
+---------------------------------------------------------------------------
+-- Dungeon tab: what changes at this key level (1.8.0)
+---------------------------------------------------------------------------
+local function AndList(t, word)
+  if #t < 2 then return t[1] or "" end
+  return table.concat(t, ", ", 1, #t - 1) .. (#t > 2 and ", " or " ") .. (word or "and") .. " " .. t[#t]
+end
+
+-- "Xal'atath's Guile instead of Voidbound (each death removes 15 seconds from the timer)".
+local function AffixChange(c, gist)
+  if #c.starts + #c.ends == 0 then return nil end
+  local starts, ends = {}, {}
+  for _, a in ipairs(c.starts) do starts[#starts + 1] = a.label end
+  for _, a in ipairs(c.ends) do ends[#ends + 1] = a.label:match(":%s*(.+)$") or a.label end   -- "Voidbound"
+  if #starts == 0 then return AndList(ends) .. " no longer applies" end
+  local what = gist and #c.starts == 1 and ns.Affixes.Gist(c.starts[1].def)
+  return AndList(starts) .. (#ends > 0 and (" instead of " .. AndList(ends)) or "") .. (what and (" (" .. what .. ")") or "")
+end
+
+-- What Fill group newly asks for: the severities that may no longer be missing.
+local function FillChange(c)
+  local FG = ns.FillGroup
+  local had, new = {}, {}
+  for _, s in ipairs(FG.LevelSeverities(c.fillFrom, "missing")) do had[s] = true end
+  for _, s in ipairs(FG.LevelSeverities(c.fill, "missing")) do if not had[s] then new[#new + 1] = s end end
+  return "Fill group also asks for the " .. AndList(new) .. " needs"
+end
+
+-- The hover text: every step of this week, with what "thin" and Fill group's levels mean.
+local function ChangesTip(changes, level, assumed)
+  local FG = ns.FillGroup
+  local t = { "What the key level changes this week:" }
+  for _, c in ipairs(changes) do
+    local parts = { AffixChange(c, true) }
+    if c.thin then parts[#parts + 1] = "A thin need (covered, but not well enough) counts for more in suggestions and pick ratings" end
+    if c.fill then
+      local thin = FG.LevelSeverities(c.fill, "thin")
+      parts[#parts + 1] = "Fill group goes from " .. FG.LEVEL_LABEL[c.fillFrom] .. " to " .. FG.LEVEL_LABEL[c.fill] .. ": no "
+        .. AndList(FG.LevelSeverities(c.fill, "missing"), "or") .. " need missing" .. (#thin > 0 and (", and no " .. AndList(thin, "or") .. " one thin") or "")
+    end
+    t[#t + 1] = "+" .. c.level .. ": " .. table.concat(parts, ". ") .. "."
+  end
+  t[#t + 1] = assumed and ("This key's level is unknown, so +" .. level .. " is assumed.") or ("This key is +" .. level .. ".")
+  return table.concat(t, "\n\n")
+end
+
+-- One line under the affixes: what is new at this level, and the next level that brings something.
+-- Left out while the week's affixes aren't known (or are off in What to check): it couldn't say
+-- "nothing new" then. Everything lists each affix's advice right above, so it isn't repeated.
+function UI:RenderLevelChanges(L, key, ess)
+  local AF, settings = ns.Affixes, ns.db.settings
+  if settings.dungeonCategories.affixes == false or #AF:Current() == 0 then return end
+  local level = AF:KeyLevel(key)
+  local assumed = level == nil
+  level = level or AF.ASSUMED_LEVEL
+  local changes = AF:Changes(settings)
+  local now, last, after
+  for _, c in ipairs(changes) do
+    if c.level == level then now = c elseif c.level < level then last = c elseif not after then after = c end
+  end
+  local function short(c, gist)   -- another level's change: its affix, and that the checks get stricter
+    local affix = AffixChange(c, gist)
+    if not (c.thin or c.fill) then return affix end
+    return affix and (affix .. ", and stricter checks") or "stricter checks"
+  end
+  local text = {}
+  if now then
+    local parts = { AffixChange(now, ess) }
+    if now.thin then parts[#parts + 1] = "a thin need counts for more" end
+    if now.fill then parts[#parts + 1] = FillChange(now) end
+    text[1] = HEX.text .. "New at +" .. level .. ":|r " .. AndList(parts) .. "."
+  elseif level > ns.KEY_LEVEL_MIN then text[1] = "Nothing new at +" .. level .. "." end
+  if after then text[#text + 1] = HEX.text .. "Next at +" .. after.level .. ":|r " .. short(after, not now) .. "."
+  elseif now then text[#text + 1] = "Nothing new after that."
+  elseif last then text[#text + 1] = "The last change was at +" .. last.level .. ": " .. short(last) .. "." end
+  L:Add(HEX.muted .. table.concat(text, " "):gsub("|r", "|r" .. HEX.muted) .. "|r", { size = 10, gap = 5, tooltip = ChangesTip(changes, level, assumed) })
 end
 
 ---------------------------------------------------------------------------
