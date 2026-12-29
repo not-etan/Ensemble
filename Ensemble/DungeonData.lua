@@ -356,8 +356,9 @@ DD.CATEGORIES = {
 
 local V, NV = "verified", "needs_verification"
 -- Mechanic notes ("what it does; what to do") come from Method.gg's Season 2 dungeon guides,
--- with Icy Veins as a fallback (October 2026). Fel Crazed, Poison Nova, Deathly Roar and
--- Blaze Volley have no published effect description, so their notes only say what to do.
+-- with Icy Veins as a fallback (October 2026). Fel Crazed has no published effect description,
+-- so its note only says what to do. Poison Nova, Deathly Roar, Wretched Discharge and Blaze
+-- Volley: what they do is from Wowhead's and Raider.IO's Season 2 guides (December 29, 2026).
 
 local function add(key, def)
   def.key = key
@@ -469,7 +470,7 @@ add("DenOfNalorakk", {
     { id = "DN_TOXIC_SPORES", note = "Each mushroom soak stacks a poison; Poison dispel soakers and spread the soaks.", need = "dispel_poison", severity = "high", minProviders = 1,
       source = "Toxic Spores (boss soak)", confidence = V },
     { id = "DN_WINTERS_SHROUD", need = "interrupt", severity = "high", minProviders = 2,
-      source = "Winter's Shroud (adds)", note = "Keep interrupts on it.", confidence = V },
+      source = "Winter's Shroud (Fractured Shivercore)", note = "Keep interrupts on it.", confidence = V },
     { id = "DN_EARTH_BOLT", need = "interrupt", severity = "medium", minProviders = 2,
       source = "Earth Bolt (Earthwhisper Tender)", note = "Spare interrupts.", confidence = V },
     { id = "DN_GLACIAL_TORMENT", need = "dispel_magic", severity = "medium", minProviders = 1,
@@ -608,7 +609,7 @@ add("RubyLifePools", {
     { id = "RLP_LIVING_BOMB", note = "Random-player DoT that explodes when it expires; Magic dispel it to stop the explosion (since 12.1.5).",
       need = "dispel_magic", severity = "medium", minProviders = 1,
       source = "Living Bomb (Primalist Cinderweaver, Blazebound Destroyer; trash before Kokia)", confidence = V },
-    { id = "RLP_BLAZE_VOLLEY", note = "Repeated cast from the Firestorm add; keep interrupts on it and kill the add.", need = "interrupt", severity = "high", minProviders = 2,
+    { id = "RLP_BLAZE_VOLLEY", note = "Group-wide hit from the Firestorm add; keep interrupts on it and kill the add.", need = "interrupt", severity = "high", minProviders = 2,
       source = "Blaze Volley (Kokia's Blazebound Firestorm add)", confidence = V },
     { id = "RLP_SPARE", need = "interrupt", severity = "medium", minProviders = 3,
       source = "Frostbolt (Flashfrost Chillweaver), Fiery Blast (Blazebound Destroyer), Thunder Blast (Tempest Channeler), Storm Bolt (Ruinous Stormbringer)",
@@ -648,11 +649,11 @@ add("KingsRest", {
       source = "Unholy Mending (Seneschal M'bara)", note = "Interrupt every cast; purge if one lands.", confidence = V },
     { id = "KR_BIND_SOUL", need = "interrupt", severity = "critical", minProviders = 2,
       source = "Bind Soul (Queen Wasi)", note = "Interrupt every cast.", confidence = V },
-    { id = "KR_WRETCHED", note = "Interrupt every cast; casts that get through raise wipe risk on Mchimba.", need = "interrupt", severity = "high", minProviders = 2,
+    { id = "KR_WRETCHED", note = "Group-wide Disease DoT that can wipe the group on Mchimba; interrupt every cast, Disease dispel any that land.", need = "interrupt", severity = "high", minProviders = 2,
       source = "Wretched Discharge (Half-Finished Mummy, trash and Mchimba)", confidence = V },
-    { id = "KR_POISON_NOVA", note = "Council cast to always interrupt.", need = "interrupt", severity = "high", minProviders = 2,
+    { id = "KR_POISON_NOVA", note = "Zanazal's group-wide Poison DoT; interrupt every cast, Poison dispel any that land.", need = "interrupt", severity = "high", minProviders = 2,
       source = "Poison Nova (Council of Tribes)", confidence = V },
-    { id = "KR_DEATHLY_ROAR", note = "Reban's cast on the Dazar fight; keep it interrupted.", need = "interrupt", severity = "high", minProviders = 1,
+    { id = "KR_DEATHLY_ROAR", note = "Reban's group-wide fear on the Dazar fight; keep it interrupted.", need = "interrupt", severity = "high", minProviders = 1,
       source = "Deathly Roar (Reban, Dazar encounter)", confidence = V },
     { id = "KR_SPARE", need = "interrupt", severity = "medium", minProviders = 3,
       source = "Shadow Bolt (Risen Hexer), Soul Bolt (Queen Wasi), Spectral Bolt (Phantom Hex Priest)", note = "Spare interrupts.", confidence = V },
@@ -875,7 +876,7 @@ DD.AREAS = {
   },
   TempleOfSethraliss = {
     TOS_ARROW_BARRAGE = { 1 }, TOS_CHEAP_SHOT = { 1 }, TOS_LIGHTNING_BOLT = { 1, 3 }, TOS_BLEED = { 1, 2 },
-    TOS_TANK = { 1, 2, 4 }, TOS_CYTOTOXIN = { 2 }, TOS_SPARE = { 2 }, TOS_ADDLE_MIND = { 2 },
+    TOS_TANK = { 1, 4 }, TOS_CYTOTOXIN = { 2 }, TOS_SPARE = { 2 }, TOS_ADDLE_MIND = { 2 },
     TOS_IMBUED_CONDUCTION = { 3 }, TOS_ACCUMULATE = { 3 }, TOS_ESSENCE_DISRUPTION = { 4 }, TOS_FLAME_SHOCK = { 4 },
     TOS_TORMENTORS = { 4 }, TOS_GROUP_DAMAGE = { 4 },
   },

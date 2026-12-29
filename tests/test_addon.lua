@@ -8414,7 +8414,7 @@ do
   for _, st in ipairs(WT:Build(TOS).steps) do
     for _, q in ipairs(st.reqs) do rows = rows + 1; if not st.also[q.id] then full = full + 1 end end
   end
-  ok(rows == 23 and full == 16, "D1: Temple of Sethraliss prints 23 need rows for 16 needs; each need is first shown once (" .. rows .. " / " .. full .. ")")
+  ok(rows == 22 and full == 16, "D1: Temple of Sethraliss prints 22 need rows for 16 needs; each need is first shown once (" .. rows .. " / " .. full .. ")")
   ok(not step("trash", 1).also.TOS_LIGHTNING_BOLT and step("trash", 3).also.TOS_LIGHTNING_BOLT and step("boss", 4).also.TOS_FLAME_SHOCK,
     "D1: a later section marks a need an earlier one already showed")
   ok(WT:HideRow(TOS, "TOS_ACCUMULATE", 3) and fired == 1 and not has(step("trash", 3), "TOS_ACCUMULATE")
@@ -8734,8 +8734,8 @@ do
   BC:Enter(TOS)
   ok(BC:Phase() == "trash" and BC.state.index == 2, "coming back between pulls opens on the trash")
   -- A section with every row hidden keeps its page (the count); one that never had rows has none.
-  for _, id in ipairs({ "TOS_CYTOTOXIN", "TOS_SPARE", "TOS_ADDLE_MIND", "TOS_BLEED", "TOS_TANK" }) do WT:HideRow(TOS, id, 2) end
-  ok(BC:HasTrashPage(TOS, 2) and #WT:TrashStep(TOS, 2).reqs == 0 and #WT:TrashStep(TOS, 2).hidden == 5, "a section you hid completely still has its page, with the count")
+  for _, id in ipairs({ "TOS_CYTOTOXIN", "TOS_SPARE", "TOS_ADDLE_MIND", "TOS_BLEED" }) do WT:HideRow(TOS, id, 2) end
+  ok(BC:HasTrashPage(TOS, 2) and #WT:TrashStep(TOS, 2).reqs == 0 and #WT:TrashStep(TOS, 2).hidden == 4, "a section you hid completely still has its page, with the count")
   WT:ResetTrash(TOS)
   BC:Leave()
   e.CurrentInstanceDungeon = realCur
@@ -8909,7 +8909,7 @@ do
   local ev = dump(UI.pp.asks)
   ok(ev:find("Imbued Conduction (Imbued Stormcaller)  CRITICAL  (not your role's, but know it)", 1, true),
     "R2: Everything, filtered to a DPS, still shows the critical Magic dispel, marked:\n" .. ev)
-  ok(ev:find("+ 2 for other roles: Addle Mind (curse dispel), Sunder Slam (external)", 1, true) and not ev:find("EXTERNAL   Sunder Slam", 1, true),
+  ok(ev:find("+ 1 for other roles: Addle Mind (curse dispel)", 1, true) and ev:find("for other roles: Sunder Slam (external)", 1, true) and not ev:find("EXTERNAL   Sunder Slam", 1, true),
     "R2: the rows the filter leaves out are counted and named")
   e.db.settings.walkRole = "ALL"; UI:RefreshPrimer()
   local all = dump(UI.pp.asks)
