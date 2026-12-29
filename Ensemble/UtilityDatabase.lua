@@ -14,7 +14,8 @@
 -- against Warcraft Wiki / in-game tooltips and drop the flag once confirmed.
 --
 -- Entry flags (all optional) on a capability source:
---   long        = long cooldown (e.g. 45-60s interrupt), weaker than a rotational kick
+--   long        = long cooldown, weaker than a rotational kick or a normal dispel. Kicks get it
+--                 from their cooldown (UD.LONG_COOLDOWN and up, per spec); set by hand otherwise
 --   talent      = needs a talent choice; counted only if settings.countTalentSources
 --   core        = with talent: a talent every build takes (interrupts, the class dispel or
 --                 purge, a healer's signature cooldown). Shown as a talent, counted as reliable.
@@ -98,8 +99,8 @@ UD.GLOSSARY = {
   { "NONE", "Nobody brings it, and nothing in this dungeon or week asks for it." },
   { "[unconfirmed]", "Comes from data that couldn't be verified for this patch. Never shown as MISSING." },
   { "Severity", "How bad a miss is: CRITICAL (wipes or kills), HIGH, MEDIUM, LOW." },
-  { "Rotational kick", "An interrupt with a short cooldown (about 15-24s) that can be used on every pack." },
-  { "Long-CD kick", "An interrupt with a 30s+ cooldown (e.g. Silence, Solar Beam); helps, but can't cover a cast alone." },
+  { "Rotational kick", "An interrupt with a short cooldown (about 12-25s) that can be used on every pack." },
+  { "Long-CD kick", "An interrupt with a 30s+ cooldown (e.g. Silence, Solar Beam, a Restoration Shaman's Wind Shear); helps, but can't cover a cast alone." },
   { "Kick rotation", "Two or more players taking turns on the same dangerous cast, shortest cooldown first." },
   { "Stop", "Stun, fear or incapacitate that ends a cast. The backup for kicks." },
   { "AoE stop", "A stop that hits several enemies at once." },
@@ -200,32 +201,56 @@ UD.SPELL_IDS = {
 }
 
 ---------------------------------------------------------------------------
--- Base cooldowns (seconds) for kick and dispel assignments. Long-standing base values;
--- talents can shorten some (e.g. Counterspell, Quell, Mass Dispel). 0 = no cooldown
--- (global cooldown only). `UD.COOLDOWN_GROUP` maps abilities that share one cooldown.
+-- Base cooldowns (seconds) for kick, dispel, purge and soothe assignments, without the talents
+-- that shorten some of them (Quick Witted on Counterspell, Light of the Sun on Solar Beam).
+-- 0 = no cooldown (global cooldown only). `UD.COOLDOWN_GROUP` maps abilities that share one
+-- cooldown; UD.SPEC_COOLDOWNS holds the ones that differ in one spec.
+-- Checked in December 2026 (12.1.7) against each ability's Wowhead spell page. Where sources
+-- disagree: Counterspell 25 (Warcraft Wiki's interrupt table still says 24), Silence 30 (that
+-- table: 45) and Quell 20 (that table: 40); its lockouts are from before 12.0 too, so Wowhead's
+-- current pages win. Mass Dispel's 2 min is also on Icy Veins' Shadow Mythic+ page.
 ---------------------------------------------------------------------------
 UD.COOLDOWNS = {
   -- interrupts
-  ["Mind Freeze"] = 15, ["Disrupt"] = 15, ["Quell"] = 20, ["Counter Shot"] = 24, ["Counterspell"] = 24,
+  ["Mind Freeze"] = 15, ["Disrupt"] = 15, ["Quell"] = 20, ["Counter Shot"] = 24, ["Counterspell"] = 25,
   ["Spear Hand Strike"] = 15, ["Kick"] = 15, ["Wind Shear"] = 12, ["Spell Lock (Felhunter)"] = 24, ["Spell Lock (Fel Ravager)"] = 24, ["Avenger's Shield"] = 15,
   ["Pummel"] = 15, ["Solar Beam"] = 60, ["Skull Bash"] = 15, ["Muzzle"] = 15, ["Rebuke"] = 15,
-  ["Silence"] = 45, ["Axe Toss (Felguard)"] = 30,
+  ["Silence"] = 30, ["Axe Toss (Felguard)"] = 30,
   -- dispels
   ["Cauterizing Flame"] = 60, ["Cleanse Spirit"] = 8, ["Cleanse Toxins"] = 8, ["Cleanse"] = 8, ["Detox"] = 8,
-  ["Expunge"] = 8, ["Improved Purify"] = 8, ["Purify"] = 8, ["Mass Dispel"] = 45, ["Naturalize"] = 8,
+  ["Expunge"] = 8, ["Improved Purify"] = 8, ["Purify"] = 8, ["Mass Dispel"] = 120, ["Naturalize"] = 8,
   ["Nature's Cure"] = 8, ["Poison Cleansing Totem"] = 120, ["Purify Disease"] = 8, ["Purify Spirit"] = 8,
   ["Remove Corruption"] = 8, ["Remove Curse"] = 8, ["Singe Magic (Imp)"] = 15,
   -- purge / soothe
   ["Consume Magic"] = 10, ["Dispel Magic"] = 0, ["Purge"] = 0, ["Spellsteal"] = 0, ["Devour Magic (Felhunter)"] = 15,
   ["Tranquilizing Shot"] = 10, ["Paralysis (Pressure Points)"] = 45, ["Oppressing Roar (Overawe)"] = 120, ["Shiv"] = 30, ["Soothe"] = 10,
 }
+-- Where one spec's cooldown isn't the class's: [spec ID] = { [ability] = seconds }.
+UD.SPEC_COOLDOWNS = {
+  -- Restoration Shaman: 30 s (was 12) since 12.0, from Warcraft Wiki's Wind Shear page. Wowhead's
+  -- spell page only shows the class's 12 s.
+  [264] = { ["Wind Shear"] = 30 },
+}
 UD.COOLDOWN_GROUP = { ["Improved Purify"] = "Purify" }
 UD.DEFAULT_COOLDOWN = { interrupt = 15, purge = 0, soothe = 10 }   -- dispels default 8
 
-function UD:Cooldown(name, key)
-  local cd = self.COOLDOWNS[name]
+-- Seconds from this up make a kick "long-cooldown" (the glossary's "30s+"): it can't keep up on
+-- its own, so it isn't counted as rotational and the kick plan reaches for it last.
+UD.LONG_COOLDOWN = 30
+
+-- An ability's cooldown and whether it's in the tables above. `specID` finds a spec's own value.
+function UD:Cooldown(name, key, specID)
+  local own = specID and self.SPEC_COOLDOWNS[specID]
+  local cd = own and own[name] or self.COOLDOWNS[name]
   if cd then return cd, true end
   return self.DEFAULT_COOLDOWN[key] or 8, false
+end
+
+-- The cooldown of one of a profile's sources. A member whose spec isn't known yet carries it on
+-- the source itself (ClassCommonProfile), since their spec can't be looked up.
+function UD:SourceCooldown(profile, entry, key)
+  if entry.cd then return entry.cd, true end
+  return self:Cooldown(entry.name, key, profile and profile.id)
 end
 
 function UD:SpellID(name)
@@ -552,7 +577,7 @@ local SPECS = {
              addCC = { CC("Void Nova", "stun", { aoe = true, stop = true, talent = true }) } },
   -- Druid
   [102] = { class = "DRUID", name = "Balance",     role = "DAMAGER", range = "ranged",
-            set = { interrupt = { A("Solar Beam", { long = true, talent = true, core = true }) } } },
+            set = { interrupt = { A("Solar Beam", CORE) } } },
   [103] = { class = "DRUID", name = "Feral",       role = "DAMAGER", range = "melee",
             set = { interrupt = { A("Skull Bash", CORE) } },
             addCC = { CC("Maim", "stun", { stop = true, talent = true }) } },
@@ -640,7 +665,7 @@ local SPECS = {
             addCC = { CC("Holy Word: Chastise", "incapacitate", { stop = true, talent = true }) } },
   [258] = { class = "PRIEST", name = "Shadow",     role = "DAMAGER", range = "ranged",
             set = {
-              interrupt = { A("Silence", { long = true }) },
+              interrupt = { A("Silence") },
               dispel_disease = { A("Purify Disease", CORE) },
             } },  -- Psychic Horror was removed in Midnight (12.0).
   -- Rogue (Between the Eyes is no longer a stun in 12.1)
@@ -729,6 +754,10 @@ for specID, s in pairs(SPECS) do
       for _, e in ipairs(list) do table.insert(p.caps[key], ns.Util.DeepCopy(e)) end
     end
   end
+  -- A slow kick is a long-cooldown one: from the cooldown, so the two can't disagree.
+  for _, e in ipairs(p.caps.interrupt or {}) do
+    if UD:Cooldown(e.name, "interrupt", specID) >= UD.LONG_COOLDOWN then e.long = true end
+  end
   p.stat, p.school = SPEC_STAT[specID], SPEC_SCHOOL[specID]
   p.cc = CopyList(cls.cc)
   if s.removeCC then
@@ -804,10 +833,14 @@ function UD:Sources(profile, key, settings)
 end
 
 -- Profile for a member whose class is known but spec is pending: only what EVERY spec of
--- the class provides (intersection), so we never over-credit an unknown spec.
+-- the class provides (intersection), so we never over-credit an unknown spec. Where specs
+-- differ in an ability's cooldown (Wind Shear), it's the slowest one that fits `role` (their
+-- group role, when the game gives it; nil = any).
 local classCommon = {}
-function UD:ClassCommonProfile(classFile)
-  if classCommon[classFile] then return classCommon[classFile] end
+function UD:ClassCommonProfile(classFile, role)
+  if role ~= "TANK" and role ~= "HEALER" and role ~= "DAMAGER" then role = nil end
+  local cacheKey = tostring(classFile) .. (role or "")
+  if classCommon[cacheKey] then return classCommon[cacheKey] end
   local cls = self.classes[classFile]
   if not cls or #cls.specs == 0 then return nil end
   local first = self.specs[cls.specs[1]]
@@ -827,7 +860,23 @@ function UD:ClassCommonProfile(classFile)
       if not self.specs[cls.specs[i]].caps[key] then inAll = false; break end
     end
     if inAll then
-      local e = ns.Util.DeepCopy(list[1]); e.name = e.name .. " (assumed)"
+      local e = ns.Util.DeepCopy(list[1])
+      if self.COOLDOWNS[e.name] then
+        local slowest
+        for _, fits in ipairs({ role or false, false }) do   -- that role's specs, else any
+          for _, id in ipairs(cls.specs) do
+            local sp = self.specs[id]
+            for _, x in ipairs((not fits or sp.role == fits) and sp.caps[key] or {}) do
+              if x.name == e.name then
+                local cd = self:Cooldown(x.name, key, id)
+                if not slowest or cd > slowest then slowest, e.cd, e.long = cd, cd, x.long end
+              end
+            end
+          end
+          if slowest then break end
+        end
+      end
+      e.name = e.name .. " (assumed)"
       p.caps[key] = { e }
     end
   end
@@ -841,6 +890,6 @@ function UD:ClassCommonProfile(classFile)
     end
     if inAll then table.insert(p.cc, ns.Util.DeepCopy(c)) end
   end
-  classCommon[classFile] = p
+  classCommon[cacheKey] = p
   return p
 end

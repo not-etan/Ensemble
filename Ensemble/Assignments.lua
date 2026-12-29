@@ -7,10 +7,11 @@
 --     rotation of two kickers where possible (or the requirement's own minProviders);
 --     medium/low get one.
 --   * Each kicker carries a "load": every cast they take adds severity x (cooldown / 15s),
---     so a 24s Counterspell fills up faster than a 15s Pummel and a 45s Silence is only
+--     so a 25s Counterspell fills up faster than a 15s Pummel and a 60s Solar Beam is only
 --     used when nothing shorter is free. The next cast goes to whoever is cheapest:
 --     load + cooldown cost (+ a penalty for long-cooldown, pet or talent kicks, and for
 --     healers, who kick only when the others are loaded; their kicks also count for more).
+--     A cast never rests on long-cooldown kicks alone while someone has a short one.
 --   * Rotation order puts the shortest cooldown first; "every ~Ns" is the combined rate.
 --   * Dispels: each must-dispel debuff gets a primary and a backup who can remove that
 --     type. Load is tracked per COOLDOWN (one Nature's Cure covering Magic and Poison is
@@ -58,10 +59,10 @@ local function Candidates(r, key, settings)
   for i, m in ipairs(r.members) do
     local best
     for _, e in ipairs(UD:Sources(m.profile, key, settings) or {}) do
-      local cd, known = UD:Cooldown(e.name, key)
+      local cd, known = UD:SourceCooldown(m.profile, e, key)
       local soft = e.pet or (e.talent and not e.core) or e.conditional or e.verify or m.pending
       local c = { index = i, member = m, label = m.label, entry = e, ability = e.name, cd = cd, cdKnown = known,
-                  long = e.long or cd >= 30, soft = soft and true or false,
+                  long = e.long or cd >= UD.LONG_COOLDOWN, soft = soft and true or false,
                   group = UD.COOLDOWN_GROUP[e.name] or e.name }
       if not best or c.cd < best.cd or (c.cd == best.cd and best.soft and not c.soft) then best = c end
     end
@@ -195,6 +196,11 @@ function AS:Build(r, settings)
         return a.c.index < b.c.index
       end)
       local n = math.min(want, #pool)
+      -- A rotation of long-cooldown kicks can't hold a cast (Wind Shear at 30 s for Restoration,
+      -- Silence, Solar Beam): while anyone has a short one, the cheapest short one is in it.
+      local short
+      for i, e in ipairs(pool) do if not e.c.long then short = i; break end end
+      if short and short > n then table.insert(pool, n, table.remove(pool, short)) end
       local chosen = {}
       local o = self.overrides[req.id]
       local forced = o and o.kind == "kick" and OverrideWho(r, o)

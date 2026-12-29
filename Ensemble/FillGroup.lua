@@ -548,7 +548,7 @@ end
 local function ProfileFor(m)
   local p = m.specID and UD:GetSpec(m.specID)
   if p then return p, false end
-  if m.classFile then return UD:ClassCommonProfile(m.classFile), true end
+  if m.classFile then return UD:ClassCommonProfile(m.classFile, m.role), true end
   return nil, true
 end
 

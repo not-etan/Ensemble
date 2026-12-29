@@ -28,7 +28,7 @@ local function Resolve(members)
     if m.profile then profile = m.profile
     elseif m.specID and m.specID ~= 0 then profile = UD:GetSpec(m.specID) end
     if not profile and m.classFile then
-      profile = UD:ClassCommonProfile(m.classFile)
+      profile = UD:ClassCommonProfile(m.classFile, m.role)
       pending = true
     end
     if profile then
@@ -53,13 +53,19 @@ local function Resolve(members)
   return out
 end
 
--- Best usable source of `key` for one member (prefers non-soft), or nil.
+-- Best usable source of `key` for one member (prefers non-soft, then one that isn't a
+-- long-cooldown one: a Demonology Warlock's Spell Lock over Axe Toss, as in the kick plan), or nil.
 local function BestSource(member, key, settings)
   local list = UD:Sources(member.profile, key, settings)
   if not list then return nil end
   local best
   for _, e in ipairs(list) do
-    if not best or (UD:IsSoft(best) and not UD:IsSoft(e)) then best = e end
+    local better = not best
+    if best then
+      local bs, es = UD:IsSoft(best), UD:IsSoft(e)
+      better = (bs and not es) or (bs == es and best.long and not e.long) or false
+    end
+    if better then best = e end
   end
   return best
 end

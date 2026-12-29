@@ -31,7 +31,7 @@ local function Abilities(member, key, max)
   local UD = ns.UD
   local list = {}
   for _, e in ipairs(UD:Sources(member.profile, key, Settings()) or {}) do
-    list[#list + 1] = { name = e.name, cd = (UD:Cooldown(e.name, key)) or 0 }
+    list[#list + 1] = { name = e.name, cd = (UD:SourceCooldown(member.profile, e, key)) or 0 }
   end
   table.sort(list, function(a, b) if a.cd ~= b.cd then return a.cd < b.cd end return a.name < b.name end)
   local out = {}
