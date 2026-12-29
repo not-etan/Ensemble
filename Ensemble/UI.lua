@@ -4093,15 +4093,23 @@ function UI:RenderFillPlan(list, plan, ctx)
     end
     if plan.groupAfter then list:Add(self:GroupAfterText(plan.groupAfter, "full"), { size = 11, gap = 2, indent = 4 }) end
     list:Header("Why this group")
-    local why = "Highest total fit (" .. plan.total .. ") of the full groups that pass."
+    local adj = plan.pastAdj or 0
+    local why = "Highest total fit " .. (plan.pastCounted and "after past keys " or "") .. "(" .. plan.total + adj
+      .. (adj ~= 0 and (": " .. plan.total .. (adj > 0 and " + " or " - ") .. math.abs(adj)) or "") .. ") of the full groups that pass."
     local ru = plan.runnerUp
-    if ru and ru.out and ru.inn and ru.tied then
+    local function names(ev)
+      local t = {}
+      for _, m in ipairs(ev.members) do t[#t + 1] = tostring(m.name) end
+      return table.concat(t, " and ")
+    end
+    if ru and ru.tied and ru.out then
       -- A tie (1.5.1): what decided it, in the tiebreak chain's order.
       local win, lose = ru.out, ru.inn
-      local wn, ln = tostring(win.members[1].name), tostring(lose.members[1].name)
+      local wn, ln = names(win), names(lose)
       local st = ru.tieStep and ns.ApplicantFit.TIE_STEPS[ru.tieStep]
       local reason
-      if st then
+      if ru.tiePast then reason = "past keys decide."
+      elseif st then
         local a, b = ns.ApplicantFit.TieKey(win)[st.key] or 0, ns.ApplicantFit.TieKey(lose)[st.key] or 0
         reason = wn .. "'s " .. st.label .. " is higher, " .. st.fmt(a) .. " vs " .. st.fmt(b) .. "."
       else
@@ -4112,11 +4120,12 @@ function UI:RenderFillPlan(list, plan, ctx)
         reason = (ww and lw and ww ~= lw) and (wn .. " has waited longer.") or "no difference between them."
       end
       why = why .. " Tied with " .. ln .. " in " .. wn .. "'s place (fit " .. tostring(lose.score) .. "): " .. reason
-    elseif ru and ru.out and ru.inn then
-      why = why .. " Next best: " .. tostring(ru.inn.members[1].name) .. " instead of "
-        .. tostring(ru.out.members[1].name) .. " (total " .. ru.diff .. " lower)."
-    elseif plan.runnerUp then
-      why = why .. " Next best: total " .. plan.runnerUp.diff .. " lower."
+    elseif ru and ru.tied then
+      why = why .. " Another group has the same total: " .. (ru.tiePast and "past keys" or "the tiebreaks") .. " decided."
+    elseif ru and ru.out then
+      why = why .. " Next best: " .. names(ru.inn) .. " instead of " .. names(ru.out) .. " (total " .. ru.diff .. " lower)."
+    elseif ru then
+      why = why .. " Next best: total " .. ru.diff .. " lower."
     end
     -- 1.6.5: a premade's one rating counts once per member in the total.
     for _, ev in ipairs(plan.picks) do

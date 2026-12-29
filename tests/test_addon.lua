@@ -13851,6 +13851,43 @@ do
   local vt = e.Verify:Build()
   ok(vt:find("applied in another role than their spec's: 1 of 2 (healer in a DPS spec)", 1, true) and not vt:find("Ann", 1, true), "FP-12: the report counts it, no names")
   fresh()
+
+  -- FP-4: "Why this group" with fits set by hand: past keys named, and one swap only when it is one.
+  local function whyText(fits)
+    look()
+    local ctx, evals = Fit:ForLiveGroup()
+    for _, ev in ipairs(evals) do ev.score = fits[ev.members[1].name:match("^%a+")] end
+    local pl = FG:Plan(ctx, evals)
+    UI:RenderFillPlan(UI.ap.detail, pl, ctx)
+    Fit.ClearCache(); FG.ClearCache()
+    return (detail():match("Why this group\n([^\n]*)") or detail():match("WHY THIS GROUP\n([^\n]*)") or pl.status), pl
+  end
+  APPLICANTS = { one("Hol", "PALADIN", "HEALER", 65), one("Mag", "MAGE", "DAMAGER", 63), one("Ret", "PALADIN", "DAMAGER", 70),
+    one("Dk", "DEATHKNIGHT", "DAMAGER", 252), one("Rog", "ROGUE", "DAMAGER", 260) }
+  local fits = { Hol = 50, Mag = 80, Ret = 70, Dk = 60, Rog = 62 }
+  local text = whyText(fits)
+  ok(text == "Highest total fit (262) of the full groups that pass. Next best: Dk-Realm instead of Rog-Realm (total 2 lower).", "FP-4: no past keys: as before (" .. text .. ")")
+  s.fill.preferTimed = true
+  e.db.history = { { started = 9000, result = "timed", level = 10, dungeonKey = "AltarOfFangs", comp = { { label = "Dk", full = "Dk-Realm", classFile = "DEATHKNIGHT" } } } }
+  e:Fire("HISTORY_CHANGED")
+  text = whyText(fits)
+  ok(text == "Highest total fit after past keys (265: 260 + 5) of the full groups that pass. Next best: Rog-Realm instead of Dk-Realm (total 3 lower).",
+    "FP-4: past keys decided it (" .. text .. ")")
+  fits.Rog = 65
+  text = whyText(fits)
+  ok(text:find("Tied with Rog-Realm in Dk-Realm's place (fit 65): past keys decide.", 1, true), "FP-4: ... and break a tie (" .. text .. ")")
+  s.fill.preferTimed, e.db.history = false, {}
+  e:Fire("HISTORY_CHANGED")
+  -- A pair against two single players: not one swap.
+  APPLICANTS = { one("Hol", "PALADIN", "HEALER", 65), one("Mag", "MAGE", "DAMAGER", 63), one("Ret", "PALADIN", "DAMAGER", 70),
+    one("War", "WARLOCK", "DAMAGER", 265), { one("Dk", "DEATHKNIGHT", "DAMAGER", 252)[1], one("Rog", "ROGUE", "DAMAGER", 260)[1] } }
+  fits = { Hol = 50, Mag = 80, Ret = 74, War = 73, Dk = 75 }
+  text = whyText(fits)
+  ok(text:find("(280) of the full groups that pass. Next best: total 3 lower. A group applying together", 1, true), "FP-4: two for one: only the total (" .. text .. ")")
+  fits.Ret, fits.War = 75, 75
+  text = whyText(fits)
+  ok(text:find("Another group has the same total: the tiebreaks decided.", 1, true), "FP-4: ... and a tie names nobody (" .. text .. ")")
+  fresh()
   UI:Hide(); RunTimers()
   GetTime = clock
   C_LFGList.InviteApplicant, C_LFGList.GetNumInvitedApplicantMembers = invite0, count0

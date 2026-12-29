@@ -699,7 +699,7 @@ FG.JoinOr = JoinOr
 --   dungeonKey, keyLevel, level, levelAuto, levelUnknown, filters, musts,
 --   open = { role -> slots left after pending invites }, slots, pending = { ev },
 --   picks = { ev } (to invite, tank first), total, sig, judge, after (analysis), groupAfter,
---   runnerUp = { out = ev, inn = ev, diff } | nil, skipped = { { ev, reason } },
+--   runnerUp = { out = ev, inn = ev (one swap only), diff, tied, tiePast, tieStep } | nil, skipped = { { ev, reason } },
 --   poolGaps = { { label, keys, coverers, outside } }, blocking = text, closest = { picks, judge },
 --   checked = full analyses run, leaves = groups counted
 -- }
@@ -1138,6 +1138,7 @@ function FG:Plan(ctx, evals, settings, opts)
     plan.picks = picksOf(best)
     plan.total = best.total
     plan.pastAdj = best.adj ~= 0 and best.adj or nil
+    for _, c in ipairs(cands) do if c.adj ~= 0 then plan.pastCounted = true end end   -- totals include past keys
     past.timedIDs = {}
     for _, c in ipairs(best.list) do if c.timedN > 0 then past.timedIDs[c.ev.applicantID] = true end end
     plan.judge = best.judge
@@ -1146,17 +1147,20 @@ function FG:Plan(ctx, evals, settings, opts)
     plan.sig = plan.dungeonKey .. ":" .. sigOf(plan.picks)
     local second = passed[2]
     if second then
-      local inBest, inSecond = {}, {}
-      for _, c in ipairs(best.list) do inBest[c.ev.applicantID] = c.ev end
-      for _, c in ipairs(second.list) do inSecond[c.ev.applicantID] = c.ev end
-      local outEv, innEv
-      for id, ev in pairs(inBest) do if not inSecond[id] then outEv = ev end end
-      for id, ev in pairs(inSecond) do if not inBest[id] then innEv = ev end end
-      plan.runnerUp = { out = outEv, inn = innEv, diff = best.total - second.total }
+      -- "X instead of Y" is only true when the two groups differ by one application each.
+      local function only(a, b)
+        local has, out = {}, {}
+        for _, c in ipairs(b.list) do has[c] = true end
+        for _, c in ipairs(a.list) do if not has[c] then out[#out + 1] = c.ev end end
+        return #out == 1 and out[1] or nil
+      end
+      local ru = { out = only(best, second), inn = only(second, best), diff = best.total + best.adj - second.total - second.adj }
+      if not (ru.out and ru.inn) then ru.out, ru.inn = nil, nil end
+      plan.runnerUp = ru
       -- A tie on total (and past keys): say what decided it (1.5.1).
-      if best.total + best.adj == second.total + second.adj and best.tie == second.tie and outEv and innEv then
-        local _, step = Fit.TieCompare(outEv, innEv)
-        plan.runnerUp.tied, plan.runnerUp.tieStep = true, step
+      if ru.diff == 0 then
+        ru.tied, ru.tiePast = true, best.tie ~= second.tie
+        if ru.out and not ru.tiePast then ru.tieStep = select(2, Fit.TieCompare(ru.out, ru.inn)) end
       end
     end
     return plan
