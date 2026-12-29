@@ -336,6 +336,150 @@ local function CheckSpells()
   end
 end
 
+---------------------------------------------------------------------------
+-- Your cooldowns (1.8.0): the kick, dispel, purge and soothe cooldowns the plan counts with
+-- (UD:Cooldown) against the game's, for the abilities you know. Two numbers from the client:
+--   GetSpellBaseCooldown(spellID) -> cooldown, global cooldown (ms), "unmodified" (Warcraft Wiki,
+--     listed for 12.1.7 with no secret mark): the spell's own value, which is what the addon's
+--     table holds. 0 for a spell on charges.
+--   C_TooltipInfo.GetSpellByID(spellID, isPet) -> the tooltip's lines, one of them "15 sec
+--     cooldown": what you have now, talents, haste and your spec's own value included. Read
+--     through the game's own SPELL_RECAST_TIME_* texts, so in any language.
+--   For charges, C_Spell.GetSpellCharges(spellID).cooldownDuration (0 while nothing recharges).
+-- C_Spell.GetSpellCooldown isn't used: its duration is 0 unless the spell is on cooldown, and it's
+-- hidden in combat, encounters and keys.
+-- Neither number alone settles it (a talent shortens the tooltip's, a spec's own value may not be
+-- in the base), so one that agrees is enough, and a difference a talent could explain is
+-- "couldn't check", never a warning. Not confirmed in game yet.
+---------------------------------------------------------------------------
+-- A number the game gave, or nil and why not.
+local function PlainNumber(v)
+  if v ~= nil and issecretvalue then
+    local ok, secret = pcall(issecretvalue, v)
+    if not ok or secret then return nil, "hidden right now" end
+  end
+  if type(v) ~= "number" then return nil, "not given" end
+  return v
+end
+
+-- "%.3g sec cooldown" -> "^([%d%.,]+) sec cooldown$"
+local RECAST = {
+  { "SPELL_RECAST_TIME_SEC", 1, "%.3g sec cooldown" }, { "SPELL_RECAST_TIME_MIN", 60, "%.3g min cooldown" },
+  { "SPELL_RECAST_TIME_CHARGES_SEC", 1, "%.3g sec recharge" }, { "SPELL_RECAST_TIME_CHARGES_MIN", 60, "%.3g min recharge" },
+}
+local function TooltipCooldown(id, isPet)
+  local get = Lookup("C_TooltipInfo.GetSpellByID")
+  if not get then return nil end
+  local ok, data = pcall(get, id, isPet or nil)
+  if not ok or type(data) ~= "table" or type(data.lines) ~= "table" then return nil end
+  for _, line in ipairs(data.lines) do
+    for _, field in ipairs({ "rightText", "leftText" }) do
+      local text = line[field]
+      local secret = false
+      if text ~= nil and issecretvalue then
+        local okS, is = pcall(issecretvalue, text)
+        secret = not okS or is
+      end
+      if not secret and type(text) == "string" then
+        text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+        for _, r in ipairs(RECAST) do
+          local form = type(_G[r[1]]) == "string" and _G[r[1]] or r[3]
+          local a, b = form:find("%%[%d%$%.]*%a")
+          if a then
+            local function lit(t) return (t:gsub("%p", "%%%0")) end
+            local n = text:match("^%s*" .. lit(form:sub(1, a - 1)) .. "([%d%.,]+)" .. lit(form:sub(b + 1)) .. "%s*$")
+            n = n and tonumber((n:gsub(",", ".")))
+            if n then return n * r[2] end
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+
+-- What the addon's number is worth. ours: UD:Cooldown's; base: the spell's own; now: what you have
+-- right now (either may be nil); own: the addon keeps this number for your spec alone.
+-- Returns "match", "differs" or "unknown", and why it's unknown.
+function Verify.CompareCooldown(ours, base, now, own)
+  local function same(a) return a ~= nil and math.abs(a - ours) < 0.5 end
+  if same(now) then return "match" end
+  -- Longer than the addon counts on: nothing in the table's terms explains it.
+  if now and now > ours then return "differs" end
+  if same(base) then return "match" end   -- now is unread, or shorter: a talent, haste
+  if base == nil then return "unknown", now and string.format("%g s now, which a talent could explain", now) or nil end
+  if own and now == nil then return "unknown", string.format("the spell's own is %g s, and your spec's can't be read", base) end
+  return "differs"
+end
+
+local COOLDOWN_KEYS = { "interrupt", "dispel_magic", "dispel_curse", "dispel_poison", "dispel_disease", "dispel_bleed", "purge", "soothe" }
+local function CheckCooldowns()
+  Section("Your cooldowns", "match the game")
+  local UD = ns.UD
+  local specID = ns.API.GetPlayerSpecID()
+  local p = UD:GetSpec(specID)
+  if not p then Add("SKIP", "Your cooldowns: your spec isn't known, not checked"); return end
+  local function known(id, pet)
+    if not pet then return ns.ListingFit.KnowsSpell(id) end
+    local bank = Lookup("Enum.SpellBookSpellBank.Pet")
+    local fn = Lookup("C_SpellBook.IsSpellKnown")
+    local ok, yes
+    if fn and bank then ok, yes = pcall(fn, id, bank)
+    elseif IsSpellKnown then ok, yes = pcall(IsSpellKnown, id, true) end
+    if ok then return yes and true or false end
+    return nil
+  end
+  local matched, unknown, missing, seen = 0, {}, {}, {}
+  for _, key in ipairs(COOLDOWN_KEYS) do
+    for _, e in ipairs(p.caps[key] or {}) do
+      -- "Improved Purify" is Purify's cooldown.
+      local name = UD.COOLDOWN_GROUP[e.name] or e.name
+      local id = UD:SpellID(name)
+      if id and not seen[id] then
+        seen[id] = true
+        local ours = UD:Cooldown(e.name, key, specID)
+        local label = string.format("%s (%d)", name, id)
+        local okK, has = pcall(known, id, e.pet)
+        if okK and has == nil then unknown[#unknown + 1] = label .. ": the game doesn't say if you know it"
+        elseif not (okK and has) then missing[#missing + 1] = name
+        else
+          local base, why
+          if type(GetSpellBaseCooldown) == "function" then
+            local ok, ms = pcall(GetSpellBaseCooldown, id)
+            if ok then base, why = PlainNumber(ms) else why = "refused" end
+          else why = "GetSpellBaseCooldown isn't there" end
+          base = base and base / 1000
+          local okT, now = pcall(TooltipCooldown, id, e.pet)
+          if not okT then now = nil end
+          local get = Lookup("C_Spell.GetSpellCharges")
+          local okC, charges = false, nil
+          if get then okC, charges = pcall(get, id) end
+          local onCharges = okC and type(charges) == "table" and (PlainNumber(charges.maxCharges) or 0) > 1
+          if onCharges then
+            now = now or PlainNumber(charges.cooldownDuration)
+            if now == 0 then now = nil end
+            why = "on charges"
+          end
+          -- 0 is a real answer only for an ability the addon also has at 0.
+          if base == 0 and (ours > 0 or onCharges) then base, why = nil, why or "the game says 0" end
+          local verdict, reason = Verify.CompareCooldown(ours, base, now, (UD.SPEC_COOLDOWNS[specID] or {})[e.name] ~= nil)
+          if verdict == "match" then matched = matched + 1
+          elseif verdict == "unknown" then unknown[#unknown + 1] = label .. ": " .. (reason or why or "not given")
+          else
+            local theirs = {}
+            if now then theirs[#theirs + 1] = string.format("%g s for you now", now) end
+            if base then theirs[#theirs + 1] = string.format("%g s without talents", base) end
+            Add("WARN", string.format("%s: the addon has %g s, the game %s", label, ours, table.concat(theirs, ", ")))
+          end
+        end
+      end
+    end
+  end
+  if matched > 0 then Add("OK", string.format("%d cooldown%s the plan counts on match the game", matched, matched == 1 and "" or "s"), matched) end
+  if #unknown > 0 then Add("INFO", "couldn't check " .. table.concat(unknown, "; ")) end
+  if #missing > 0 then Add("INFO", "not checked, you don't know them right now: " .. table.concat(missing, ", ")) end
+end
+
 local function CheckDungeons()
   Section("Dungeons", "matched")
   local DD = ns.Dungeons
@@ -1112,6 +1256,7 @@ function Verify:Build()
   Try("client functions", CheckAPIs)
   Try("specs", CheckSpecs)
   Try("spell IDs", CheckSpells)
+  Try("your cooldowns", CheckCooldowns)
   Try("dungeons", CheckDungeons)
   Try("affixes", CheckAffixes)
   Try("history", CheckHistory)

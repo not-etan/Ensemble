@@ -11993,8 +11993,112 @@ do
 end
 
 -- 104. Report: cooldown check
--- (slot 104 start)
--- (slot 104 end)
+do
+  local oldBase, oldTip, oldKnown, oldCharges, oldSecret, oldBook = GetSpellBaseCooldown, C_TooltipInfo, IsPlayerSpell, C_Spell.GetSpellCharges, issecretvalue, C_SpellBook
+  EnsembleDB = nil
+  ROSTER = { player = { guid = "P", name = "Etan", class = "MAGE", spec = 63, role = "DAMAGER" } }
+  local e = boot()
+  local V, UD = e.Verify, e.UD
+  -- The game: base[id] in seconds, tip[id] the tooltip's own text, charges[id], known[id].
+  local base, tip, charges, known = {}, {}, {}, nil
+  function GetSpellBaseCooldown(id) if base[id] == "error" then error("refused") end return base[id] and base[id] * 1000, 1500 end
+  C_TooltipInfo = { GetSpellByID = function(id)
+    return { type = 1, id = id, lines = { { leftText = "A spell" }, { leftText = "40 yd range", rightText = nil }, { leftText = "Instant", rightText = tip[id] },
+      { leftText = "Stops the cast. The next one has a 99 sec cooldown for them." } } }
+  end }
+  C_Spell.GetSpellCharges = function(id) return charges[id] end
+  function IsPlayerSpell(id) if known then return known[id] or false end return true end
+  local function check(class, spec)
+    ROSTER.player.class, ROSTER.player.spec = class, spec
+    local rep = V:Report()
+    local out = { problems = {}, lines = {} }
+    for _, l in ipairs(rep.problems) do if l:find("Your cooldowns", 1, true) then out.problems[#out.problems + 1] = l end end
+    local on
+    for _, l in ipairs(rep.checks) do
+      if l:find("^Your cooldowns") then on = true elseif not l:find("^ ") then on = false end
+      if on then out.lines[#out.lines + 1] = l end
+    end
+    out.text = table.concat(out.lines, "\n")
+    return out
+  end
+  local CS, STEAL, CURSE, SHEAR = UD.SPELL_IDS.Counterspell, UD.SPELL_IDS.Spellsteal, UD.SPELL_IDS["Remove Curse"], UD.SPELL_IDS["Wind Shear"]
+
+  -- Everything agrees: one folded count.
+  base = { [CS] = 25, [STEAL] = 0, [CURSE] = 8 }
+  tip = { [CS] = "25 sec cooldown", [CURSE] = "8 sec cooldown" }
+  local r = check("MAGE", 63)
+  ok(#r.problems == 0 and r.text == "Your cooldowns: 3 match the game", "104: cooldowns that agree are a count:\n" .. r.text)
+  -- A difference: the spell and both numbers.
+  base[CS], tip[CS] = 24, "24 sec cooldown"
+  r = check("MAGE", 63)
+  ok(#r.problems == 1 and r.problems[1] == "[WARN] Your cooldowns: Counterspell (2139): the addon has 25 s, the game 24 s for you now, 24 s without talents"
+    and r.text == "Your cooldowns: 2 match the game, 1 under Problems", "104: a difference is a warning with both numbers: " .. tostring(r.problems[1]) .. "\n" .. r.text)
+  -- A talent shortens it: the spell's own value agrees, so it's fine.
+  base[CS], tip[CS] = 25, "20 sec cooldown"
+  ok(#check("MAGE", 63).problems == 0 and check("MAGE", 63).text:find("^Your cooldowns: 3 match"), "104: a talent's shorter cooldown isn't a difference")
+  -- An ability the addon has without a cooldown, which the game gives one.
+  base[STEAL] = 8
+  ok(check("MAGE", 63).problems[1]:find("Spellsteal (30449): the addon has 0 s, the game 8 s without talents", 1, true), "104: a cooldown the addon doesn't know of")
+  base[STEAL] = 0
+  -- The mistake this check is for: Restoration's 30 s Wind Shear, in the base or only in the tooltip.
+  known = { [SHEAR] = true }
+  base[SHEAR], tip[SHEAR] = 12, "30 sec cooldown"
+  r = check("SHAMAN", 264)
+  ok(#r.problems == 0 and r.text:find("^Your cooldowns: 1 match the game\n") and r.text:find("you don't know them right now: ", 1, true), "104: a spec's own cooldown, read from the tooltip:\n" .. r.text)
+  local own = UD.SPEC_COOLDOWNS[264]
+  UD.SPEC_COOLDOWNS[264] = nil
+  ok(tostring(check("SHAMAN", 264).problems[1]):find("Wind Shear (57994): the addon has 12 s, the game 30 s for you now, 12 s without talents", 1, true), "104: the 1.7.1 mistake would have been reported")
+  UD.SPEC_COOLDOWNS[264] = own
+  tip[SHEAR] = nil
+  r = check("SHAMAN", 264)
+  ok(#r.problems == 0 and r.text:find("couldn't check Wind Shear (57994): the spell's own is 12 s, and your spec's can't be read", 1, true), "104: without the tooltip that can't be settled:\n" .. r.text)
+  -- No false alarm when the game gives nothing to compare with.
+  known = { [CS] = true }
+  local function quiet(why, word)
+    local x = check("MAGE", 63)
+    ok(#x.problems == 0 and x.text:find("couldn't check Counterspell (2139)" .. (word and (": " .. word) or ""), 1, true), "104: " .. why .. ":\n" .. x.text .. table.concat(x.problems))
+  end
+  base[CS], tip[CS] = nil, nil; quiet("no value", "not given")
+  base[CS] = 0; quiet("zero", "the game says 0")
+  base[CS] = "error"; quiet("the game refuses", "refused")
+  base[CS] = nil; tip[CS] = "20 sec cooldown"; quiet("only a shorter tooltip", "20 s now, which a talent could explain")
+  base[CS], tip[CS], charges[CS] = 0, nil, { maxCharges = 2, currentCharges = 2, cooldownDuration = 0 }; quiet("on charges, none recharging", "on charges")
+  charges[CS].cooldownDuration = 25
+  ok(#check("MAGE", 63).problems == 0 and check("MAGE", 63).text:find("^Your cooldowns: 1 match"), "104: a recharge that agrees counts")
+  charges = {}
+  local SECRET = {}
+  base[CS] = setmetatable({}, { __mul = function() return SECRET end }); tip[CS] = "24 sec cooldown"
+  issecretvalue = function(v) return v == SECRET or v == "24 sec cooldown" end
+  quiet("hidden by the game", "hidden right now")
+  issecretvalue = nil
+  local fn = GetSpellBaseCooldown; GetSpellBaseCooldown = nil; tip[CS] = nil
+  quiet("the function is gone", "GetSpellBaseCooldown isn't there")
+  GetSpellBaseCooldown = fn
+  -- A client in another language: the game's own wording is what's read.
+  SPELL_RECAST_TIME_SEC, SPELL_RECAST_TIME_MIN = "%.3g Sek. Abklingzeit", "%.3g Min. Abklingzeit"
+  base[CS], tip[CS] = nil, "25 Sek. Abklingzeit"
+  ok(check("MAGE", 63).text:find("^Your cooldowns: 1 match"), "104: read in the client's language")
+  SPELL_RECAST_TIME_SEC, SPELL_RECAST_TIME_MIN = nil, nil
+  local MD = UD.SPELL_IDS["Mass Dispel"]
+  known = { [MD] = true }; base[MD], tip[MD] = 120, "2 min cooldown"
+  ok(check("PRIEST", 258).text:find("^Your cooldowns: 1 match") , "104: minutes: " .. check("PRIEST", 258).text)
+  -- A pet's kick counts while that pet is out.
+  local LOCK = UD.SPELL_IDS["Spell Lock"]
+  local oldEnum = Enum
+  Enum = { SpellBookSpellBank = { Player = 0, Pet = 1 } }
+  C_SpellBook = { IsSpellKnown = function(id, bank) return bank == 1 and id == LOCK end }
+  known = {}; base[LOCK] = 24
+  r = check("WARLOCK", 265)
+  ok(r.text:find("^Your cooldowns: 1 match") and r.text:find("Singe Magic (Imp)", 1, true), "104: the pet you have out:\n" .. r.text)
+  Enum, C_SpellBook = oldEnum, oldBook
+  -- Can't tell what you know: no comparison, no alarm.
+  IsPlayerSpell = nil
+  r = check("MAGE", 63)
+  ok(#r.problems == 0 and r.text:find("the game doesn't say if you know it", 1, true), "104: unreadable talents")
+  ROSTER = {}
+  ok(table.concat(V:Report().checks, "\n"):find("Your cooldowns: your spec isn't known, not checked", 1, true), "104: no spec")
+  GetSpellBaseCooldown, C_TooltipInfo, IsPlayerSpell, C_Spell.GetSpellCharges, issecretvalue, C_SpellBook = oldBase, oldTip, oldKnown, oldCharges, oldSecret, oldBook
+end
 
 -- 105. Review fixes A
 -- (slot 105 start)

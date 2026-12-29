@@ -211,6 +211,7 @@ local function KnowsSpell(id)
   if ok then return known and true or false end
   return nil
 end
+LF.KnowsSpell = KnowsSpell   -- also for the report's cooldown check
 
 -- Copy of the spec profile where talent abilities you know are no longer "maybe". Names with
 -- a qualifier in brackets ("Paralysis (Pressure Points)") depend on a second talent, so they
