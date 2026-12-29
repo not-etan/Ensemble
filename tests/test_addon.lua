@@ -10748,6 +10748,64 @@ do
   LISTING, APPLICANTS, APPLICANT_STATUS, ROSTER = nil, {}, {}, {}
 end
 
+-- 9e: what a preview shows is what gets copied or sent.
+do
+  EnsembleDB = nil
+  LISTING, APPLICANTS, APPLICANT_STATUS = "Voidscar Arena (Mythic Keystone)", {}, {}
+  ROSTER = { player = { guid = "P", name = "Faelan", class = "WARRIOR", spec = 73, role = "TANK" },
+    party1 = { guid = "H", name = "Healy", class = "PRIEST", spec = 256, role = "HEALER" } }
+  local n = boot()
+  local UI, P = n.UI, n.Players
+  UI:Show("plan"); RunTimers()
+  n.Tracker:Rescan(); RunTimers()
+  local pl = UI.pl
+  local tipText
+  local oldTip = GameTooltip.SetText
+  GameTooltip.SetText = function(self, t) tipText = t end
+  -- The line's hover text, less its first line, and what a click on it puts in the copy window.
+  local function preview()
+    local b = pl.list.bpool[pl.list.bused]   -- the list's last line
+    tipText = nil
+    b._scripts.OnEnter(b)
+    b:Click(); RunTimers()
+    return tostring(tipText):match("^For your Group Finder listing's description:\n(.*)$"), n.Verify.frame and n.Verify.frame.report
+  end
+  local shown, copied = preview()
+  ok(shown and shown == copied and shown:find("^LF 3 DPS"), "97: the preview is the text it copies: " .. tostring(shown) .. " / " .. tostring(copied))
+  -- A reserved slot: the friend's role and what they bring are off both.
+  ok(P:Reserve(262), "97: a slot reserved")
+  UI:Refresh()
+  local withFriend, copied2 = preview()
+  ok(withFriend == copied2 and withFriend:find("^LF 2 DPS") and not withFriend:find("Lust", 1, true) and shown:find("Lust", 1, true),
+    "97: with a reserved slot too: " .. tostring(withFriend) .. " / " .. tostring(copied2))
+  -- Read when you hover it, so a change since the list was drawn is in it.
+  n.state.keyLevelOverride = 2
+  local low, copied3 = preview()
+  n.state.keyLevelOverride = 20
+  local high, copied4 = preview()
+  ok(low == copied3 and high == copied4 and low ~= nil, "97: and at any key level: " .. tostring(low) .. " / " .. tostring(high))
+  -- The posts: each button's hover text ends with the exact lines it sends.
+  local sent = {}
+  local oldSend, oldIn = SendChatMessage, IsInGroup
+  SendChatMessage = function(m) sent[#sent + 1] = m end
+  IsInGroup = function() return true end
+  for _, style in ipairs({ "full", "short" }) do
+    n.db.settings.chatStyle = style
+    UI:Refresh()
+    for _, b in ipairs(pl.postButtons) do
+      sent = {}
+      b:Click(); RunTimers()
+      local text = table.concat(sent, "\n")
+      ok(#sent > 0 and b.tooltip:sub(-#text) == text and b.tooltip:sub(1, -#text - 1):find("Sends to party chat:\n$"),
+        "97: " .. b.text:GetText() .. " (" .. style .. "): the preview is what it sends (" .. #sent .. " lines)")
+    end
+  end
+  SendChatMessage, IsInGroup = oldSend, oldIn
+  GameTooltip.SetText = oldTip
+  UI:Hide()
+  LISTING, APPLICANTS, APPLICANT_STATUS, ROSTER = nil, {}, {}, {}
+end
+
 -- 98. Small fixes
 -- (slot 98 start)
 -- (slot 98 end)

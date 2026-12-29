@@ -411,8 +411,10 @@ end
 -- Scrollable line list (FontString pool + optional clickable rows)
 ---------------------------------------------------------------------------
 local function ListRowEnter(btn)
-  if btn.tip and GameTooltip then
-    GameTooltip:SetOwner(btn, "ANCHOR_RIGHT"); GameTooltip:SetText(btn.tip, 1, 1, 1, 1, true); GameTooltip:Show()
+  local tip = btn.tip
+  if type(tip) == "function" then tip = tip() end   -- text that has to be current when it's read
+  if tip and GameTooltip then
+    GameTooltip:SetOwner(btn, "ANCHOR_RIGHT"); GameTooltip:SetText(tip, 1, 1, 1, 1, true); GameTooltip:Show()
   end
 end
 local function TooltipHide() if GameTooltip then GameTooltip:Hide() end end
@@ -464,7 +466,7 @@ local function LineList(parent, width, height)
     self.used, self.bused, self.y = 0, 0, 0
   end
 
-  -- opts: size, color, indent, gap, onClick, tooltip
+  -- opts: size, color, indent, gap, onClick, tooltip (text, or a function that returns it)
   function L:Add(text, opts)
     opts = opts or {}
     self.used = self.used + 1
@@ -2287,9 +2289,11 @@ function UI:NeedsListingText(r, members)
   return table.concat(parts, ". ") .. "."
 end
 
+-- For the live group, reserved slots included. The preview on Plan and the copy both use this.
+function UI:NeedsText() return self:NeedsListingText(self:LiveAnalysis()) end
+
 function UI:CopyNeedsText()
-  local r, comp = self:LiveAnalysis()
-  local text = self:NeedsListingText(r, comp)
+  local text = self:NeedsText()
   if not (ns.Verify and ns.Verify:ShowText(text, "what we need: paste it into your listing's description")) then ns:Print(text) end
   return text
 end
@@ -2399,7 +2403,7 @@ function UI:RenderPostGaps(side, r)
     side:Add(HEX.accent .. "> Copy \"what we need\" for your listing|r", {
       size = 12, gap = 4,
       onClick = function() UI:CopyNeedsText() end,
-      tooltip = "For your Group Finder listing's description:\n" .. self:NeedsListingText(r, ns.Tracker:GetComp()),
+      tooltip = function() return "For your Group Finder listing's description:\n" .. UI:NeedsText() end,
     })
   end
 end
