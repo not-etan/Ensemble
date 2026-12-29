@@ -762,11 +762,11 @@ function FG:Plan(ctx, evals, settings, opts)
   local classRule = FillSettings(settings).oneClassPerRole ~= false and not opts.ignoreClassRule
   plan.classRule = classRule
   local held = {}
-  -- The spec's role first, as for the open slots (ApplicantFit): an Elemental Shaman assigned as
-  -- healer holds Shaman among the DPS, where he counts.
+  -- The role the group gave first, as for the open slots (ApplicantFit): an Elemental Shaman assigned
+  -- as healer holds Shaman among the healers, where he counts.
   local function MemberRoleClass(m)
     local p = m.specID and UD:GetSpec(m.specID)
-    return p and p.role or m.role, m.classFile or (p and p.class)
+    return ns.Analysis.MemberRole(m), m.classFile or (p and p.class)
   end
   for _, m in ipairs(fixed) do
     local r, cl = MemberRoleClass(m)

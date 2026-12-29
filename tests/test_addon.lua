@@ -12276,7 +12276,7 @@ do
   GetSpellBaseCooldown, C_TooltipInfo, IsPlayerSpell, C_Spell.GetSpellCharges, issecretvalue, C_SpellBook = oldBase, oldTip, oldKnown, oldCharges, oldSecret, oldBook
 end
 
--- 105. Review fixes A
+-- 105. The first-run question, and Applicants while you are not hosting
 -- Learning or Expert (1.8.0): one question before the tour, the first time the window opens.
 do
   KEEP_TOUR, KEEP_VIEW, KEEP_TIPS = true, true, true
@@ -12545,7 +12545,7 @@ do
   EnsembleDB = nil
 end
 
--- 109. Review fixes: boss window, tour, game API
+-- 106. Review fixes: boss window, tour, game API
 -- The boss window starts every page at its top: all pages share one scroll frame.
 do
   local TOS = "TempleOfSethraliss"
@@ -13041,7 +13041,7 @@ do
   OWNED_KEY, OWNED_LEVEL, EnsembleDB, ROSTER = nil, nil, nil, ROSTER0
 end
 
--- 106. Review fixes B
+-- 107. Review fixes: ratings and needs
 -- Ratings, suggestions and listings (AN-1 to AN-19, UI-11), and what the game hides during a key
 -- (MK-1, MK-2) and the work a joining player costs (MK-7).
 do
@@ -13539,7 +13539,7 @@ do
   EnsembleDB = nil
 end
 
--- 107. Review fixes C
+-- 108. Review fixes: Fill group, reserved slots, posts, brief
 do
   -- Fill group (FP-1 to FP-5, FP-8, FP-10, FP-11) and the posts.
   EnsembleDB = nil
@@ -13794,13 +13794,17 @@ do
   ok(p.status == "ready" and #p.skipped == 0 and p.reserved == 0, "FP-10: her slot went to Bob: she's planned like anyone")
   s.fill.oneClassPerRole = true
 
-  -- FP-11: the class rule reads the spec's role, as the open slots do.
+  -- FP-11: the class rule reads the role the group gave, as the open slots do.
   fresh(); P:ClearReservations("test")
   ROSTER.party1 = who("E1", "Eli", "SHAMAN", 262, "HEALER")   -- Elemental, assigned as healer
-  APPLICANTS = { one("Res", "SHAMAN", "HEALER", 264), one("Enh", "SHAMAN", "DAMAGER", 263), one("Mag", "MAGE", "DAMAGER", 63), one("Ret", "PALADIN", "DAMAGER", 70) }
+  APPLICANTS = { one("Enh", "SHAMAN", "DAMAGER", 263), one("Mag", "MAGE", "DAMAGER", 63), one("Ret", "PALADIN", "DAMAGER", 70) }
   p = look()
-  ok(p.status == "ready" and names(p.picks) == "Mag Res Ret" and #p.skipped == 1 and p.skipped[1].reason == "same class as Eli (DPS)",
-    "FP-11: a Restoration Shaman fits beside an Elemental one, an Enhancement one doesn't (" .. names(p.picks) .. ")")
+  ok(p.status == "ready" and names(p.picks) == "Enh Mag Ret" and #p.skipped == 0,
+    "FP-11: an Enhancement Shaman fits beside one who holds the healer slot (" .. names(p.picks) .. ")")
+  ROSTER.party1 = who("E1", "Eli", "SHAMAN", 262, "DAMAGER")
+  APPLICANTS = { one("Enh", "SHAMAN", "DAMAGER", 263), one("Mag", "MAGE", "DAMAGER", 63), one("Ret", "PALADIN", "DAMAGER", 70), one("Hea", "PRIEST", "HEALER", 257) }
+  p = look()
+  ok(#p.skipped == 1 and p.skipped[1].reason == "same class as Eli (DPS)", "FP-11: ... and not beside one who holds a DPS slot (" .. names(p.picks) .. ")")
 
   -- FP-2: a need somebody applying brings, but skipped or without an open slot, says so.
   fresh()
@@ -14142,7 +14146,7 @@ do
   EnsembleDB = nil
 end
 
--- 108. Review fixes D
+-- 109. Review fixes: main window, lists, menus
 do
   local ROSTER0, LISTING0, INFO0, APPLICANTS0, INSPECT0, KEY0, LEVEL0, KEEP0 = ROSTER, LISTING, LISTING_INFO, APPLICANTS, INSPECT_CACHE, OWNED_KEY, OWNED_LEVEL, KEEP_VIEW
   local lead0 = UnitIsGroupLeader
@@ -14407,7 +14411,7 @@ do
     if who ~= "alone" then ROSTER.party1 = TANKY end
     UnitIsGroupLeader = function(u) return who == "leader" and u == "player" end
     LISTING = "Temple of Sethraliss (Mythic Keystone)"
-    fire("LFG_LIST_ACTIVE_ENTRY_UPDATE"); RunTimers()
+    fire("LFG_LIST_ACTIVE_ENTRY_UPDATE", opens); RunTimers()   -- (the event says whether you created it)
     local open = UI.frame and UI.frame:IsShown() and UI.currentTab == "applicants" or false
     ok(open == opens and ns8.FillGroup.armed == opens, "UI-15: " .. who .. ": window " .. tostring(open) .. ", Auto-fill " .. tostring(ns8.FillGroup.armed))
     if who == "member" then
@@ -14416,7 +14420,7 @@ do
       fire("PARTY_LEADER_CHANGED"); fire("LFG_LIST_ACTIVE_ENTRY_UPDATE"); RunTimers()
       ok(not (UI.frame and UI.frame:IsShown()) and not ns8.FillGroup.armed, "UI-15: the lead alone doesn't open it either")
       LISTING = nil; fire("LFG_LIST_ACTIVE_ENTRY_UPDATE")
-      LISTING = "Murder Row (Mythic Keystone)"; fire("LFG_LIST_ACTIVE_ENTRY_UPDATE"); RunTimers()
+      LISTING = "Murder Row (Mythic Keystone)"; fire("LFG_LIST_ACTIVE_ENTRY_UPDATE", true); RunTimers()
       ok(UI.frame:IsShown() and ns8.FillGroup.armed, "UI-15: their own listing does")
     end
     if UI.frame then UI:Hide() end
