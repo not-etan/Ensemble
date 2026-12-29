@@ -385,9 +385,42 @@ local function FixSettingTypes(cur, def)
   end
 end
 
+-- Where a window was left. The game errors on a point it doesn't know, and a window that errors
+-- while it's built never opens again: a place with anything wrong in it goes back to the default.
+local POINTS = { TOPLEFT = true, TOP = true, TOPRIGHT = true, LEFT = true, CENTER = true, RIGHT = true,
+  BOTTOMLEFT = true, BOTTOM = true, BOTTOMRIGHT = true }
+local function CleanPlace(cur, def)
+  local good = true
+  for _, k in ipairs({ "point", "relPoint" }) do good = good and (cur[k] == nil or POINTS[cur[k]] ~= nil) end
+  for _, k in ipairs({ "x", "y", "left", "top" }) do good = good and (cur[k] == nil or type(cur[k]) == "number") end
+  if not good then
+    for _, k in ipairs({ "point", "relPoint", "x", "y", "left", "top" }) do cur[k] = def[k] end
+  end
+  for _, k in ipairs({ "width", "height" }) do if type(cur[k]) ~= "number" then cur[k] = def[k] end end
+  return good
+end
+
+local function Within(v, low, high) return math.max(low, math.min(high, v)) end
+
+-- A list without the entries that aren't `good`; nil when it isn't a list at all.
+local function KeepGood(list, good)
+  if type(list) ~= "table" then return nil end
+  for i = #list, 1, -1 do if not good(list[i]) then table.remove(list, i) end end
+  return list
+end
+local function ClearUnless(t, kind, keys)
+  for _, k in ipairs(keys) do if type(t[k]) ~= kind then t[k] = nil end end
+end
+
 local function SanitizeDB(db)
   if type(db.settings) ~= "table" then db.settings = Util.DeepCopy(ns.DEFAULTS.settings) end
   FixSettingTypes(db.settings, ns.DEFAULTS.settings)
+  local set, def = db.settings, ns.DEFAULTS.settings
+  set.textSize = Within(set.textSize, ns.UI.TEXT_MIN, ns.UI.TEXT_MAX)
+  set.bossWindow.fontSize = Within(set.bossWindow.fontSize, ns.BossWindow.FONT_MIN, ns.BossWindow.FONT_MAX)
+  CleanPlace(set.window, def.window)
+  CleanPlace(set.bossWindow, def.bossWindow)
+  if not CleanPlace(set.finderPanel, def.finderPanel) then set.finderPanel.docked = true end
   -- The control-less check switches (1.6.5, S10): only `buffs` is left.
   for k in pairs(db.settings.checks) do if k ~= "buffs" then db.settings.checks[k] = nil end end
   -- 1.7.0: Composition's "Summary view" switch became the Essentials / Everything switch.
@@ -427,6 +460,8 @@ local function SanitizeDB(db)
         if type(c.slots[s]) ~= "number" then c.slots[s] = 0 end
       end
       if c.people ~= nil then c.people = CleanPeople(c.people) end
+      ClearUnless(c, "number", { "created" })
+      ClearUnless(c, "string", { "dungeon" })
     end
   end
   -- A dungeon picked in a season that is over isn't in the data anymore: follow your key again.
@@ -584,11 +619,15 @@ local function SanitizeDB(db)
         elseif w.best ~= nil and type(w.best) ~= "number" then w.best = nil end
       end
     elseif run.wipes ~= nil then run.wipes = nil end
-    if type(run.comp) == "table" then
-      for _, m in ipairs(run.comp) do
-        if type(m) == "table" and m.full ~= nil and type(m.full) ~= "string" then m.full = nil end
-      end
-    end
+    -- The rest of a run: only the part that's damaged goes (one bad value used to keep the
+    -- whole History tab from drawing).
+    run.comp = KeepGood(run.comp, function(m) return type(m) == "table" end)
+    for _, m in ipairs(run.comp or {}) do ClearUnless(m, "string", { "full", "classFile" }); ClearUnless(m, "number", { "specID" }) end
+    run.gaps = KeepGood(run.gaps, function(g) return type(g) == "table" and type(g.title) == "string" end)
+    for _, g in ipairs(run.gaps or {}) do ClearUnless(g, "string", { "key", "source", "severity" }) end
+    run.affixes = KeepGood(run.affixes, function(id) return type(id) == "number" end)
+    ClearUnless(run, "string", { "key" })
+    ClearUnless(run, "number", { "mapID", "level", "time", "timeLimit", "upgrade", "deaths", "started", "ended", "left", "restart", "seq" })
   end
   for i = #db.history, 1, -1 do
     if type(db.history[i]) ~= "table" then table.remove(db.history, i) else CleanRun(db.history[i]) end
@@ -599,6 +638,18 @@ local function SanitizeDB(db)
   for who, run in pairs(db.awayRuns or {}) do
     if type(run) ~= "table" or type(run.left) ~= "number" then db.awayRuns[who] = nil else CleanRun(run) end
   end
+  -- Your boss-card edits ({ text, base } by boss) and the errors kept for /ens report.
+  if type(db.bossNotes) ~= "table" then db.bossNotes = nil end
+  for dk, byBoss in pairs(db.bossNotes or {}) do
+    if type(byBoss) ~= "table" then db.bossNotes[dk] = nil
+    else
+      for boss, e in pairs(byBoss) do
+        if type(e) ~= "table" or type(e.text) ~= "string" then byBoss[boss] = nil else ClearUnless(e, "string", { "base" }) end
+      end
+    end
+  end
+  db.errors = KeepGood(db.errors, function(e) return type(e) == "table" and type(e.msg) == "string" end)
+  for _, e in ipairs(db.errors or {}) do ClearUnless(e, "number", { "count", "time" }); ClearUnless(e, "string", { "version", "stack", "tab" }) end
   -- Tour, tips and What's new (1.6.0): tips seen (id -> true), the last version whose
   -- highlights were shown.
   if type(db.tipsSeen) ~= "table" then db.tipsSeen = {} end

@@ -6950,7 +6950,7 @@ function UI:RefreshHistory()
     local bits = {}
     if run.time then bits[#bits + 1] = Clock(run.time) .. (run.timeLimit and (" / " .. Clock(run.timeLimit)) or "") end
     if run.deaths then bits[#bits + 1] = run.deaths .. " death" .. (run.deaths == 1 and "" or "s") end
-    bits[#bits + 1] = date and date("%b %d, %H:%M", run.started or 0) or ""
+    if date and run.started then bits[#bits + 1] = date("%b %d, %H:%M", run.started) end
     L:Add(HEX.muted .. table.concat(bits, "   ") .. "|r", { indent = 22, size = 11, gap = 1 })
     -- Boss splits (1.5.0): kill time on the key's timer, deaths in that stretch, and the
     -- difference from your best timed run here.

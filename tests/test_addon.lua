@@ -8487,7 +8487,8 @@ do
   local b = Brief:Build(TOS, solo, AS:Build(solo))
   ok(b.solo and b.kick.abilities[1] == "Disrupt" and names(b.kick.mine) == "Essence Disruption, Flame Shock, Lightning Bolt, Poison Spit" and names(b.kick.free) == "Venom Bolt"
     and #b.kick.backup == 0 and b.kick.shared == nil, "brief, no group: every critical and high kick is yours first, the rest when free")
-  ok(names(b.stop.mine) == "Arrow Barrage" and names(b.stop.also):find("A Knot of Snakes", 1, true) and b.defense.count == 4 and b.defense.label == "tank busters"
+  -- (1.8.0: with nobody to dispel them, the medium casts you can stop instead are yours too.)
+  ok(names(b.stop.mine) == "Arrow Barrage, Addle Mind, Poisoned Cheap Shot" and names(b.stop.also):find("A Knot of Snakes", 1, true) and b.defense.count == 4 and b.defense.label == "tank busters"
     and #b.notYours == 1 and b.notYours[1].cast == "Imbued Conduction" and b.notYours[1].why:find("you can't remove it", 1, true),
     "brief: your stop, the tank busters, and the critical dispel that isn't yours")
   ok(b.lust and #b.lust.uses == 2 and not b.lust.custom and not b.lust.yours and b.rest > 0 and b.skipped == 0, "brief: the Bloodlust plan and a count of what it leaves out")
@@ -14026,6 +14027,119 @@ do
   ok(ret:find("You can also answer: Bloodthorn Roots (Freedom), Earthrupture Strike (External).", 1, true), "FP-7: the smaller needs you can answer: " .. ret)
   ok(ret:find("When free: Light Bolt [Radiant Spellsower]", 1, true), "FP-9: your brief says which Light Bolt")
   e.UI:Hide(); RunTimers()
+end
+do
+  -- Damaged saved data (MK-3): only the damaged part goes, and the window always opens.
+  local function boots(saved)
+    EnsembleDB = saved
+    local e = boot()
+    e.db.tourSeen, e.db.levelAsked = true, true
+    e.UI:Show("history"); RunTimers()
+    return e
+  end
+  local function run(more)
+    local r = { key = "TempleOfSethraliss", mapID = 250, level = 12, time = 1700, timeLimit = 1800, deaths = 2, started = 1800000000, result = "overtime",
+      comp = { { specID = 73, classFile = "WARRIOR", role = "TANK", name = "Ann", full = "Ann-Realm" }, { specID = 65, classFile = "PALADIN", role = "HEALER", name = "Bob", full = "Bob-Realm" } },
+      gaps = { { title = "Bloodlust", key = "bloodlust", status = "missing", severity = "high" } }, affixes = { 9, 10 } }
+    for k, v in pairs(more or {}) do r[k] = v end
+    return r
+  end
+  local good = { "level", "time", "timeLimit", "deaths", "started" }
+  local e = boots({ schema = 5, settings = { textSize = 0, window = { point = "MIDDLE", relPoint = "CENTER", x = 5, y = 5, width = 1000, height = 700 },
+      bossWindow = { fontSize = -4, point = "RIGHT", relPoint = 5, x = "a", width = "wide" }, finderPanel = { docked = false, point = "Q", relPoint = "TOP", x = 1, y = 1 } },
+    savedComps = { { name = "Mine", slots = { 73, 65, 0, 0, 0 }, created = "x", dungeon = 7 }, { name = "Other", slots = { 73, 0, 0, 0, 0 }, created = 5 } },
+    bossNotes = { AltarOfFangs = { ["Rav'i"] = { text = "ALL: Mine", base = 7 }, ["Zul'jan"] = 7 }, KingsRest = 7 },
+    errors = { 7, { msg = "a real one", count = "x", time = {} } },
+    history = { run({ comp = { 7, { specID = "x", classFile = 5, name = "Ann", full = "Ann-Realm" }, false, { specID = 65, classFile = "PALADIN", name = "Bob", full = 5 } } }),
+      run({ gaps = { 7, { title = 7 }, { title = "Bloodlust", status = "missing", source = {}, severity = 5 } } }), run({ affixes = { false, 9, "x" } }), 7,
+      run({ level = "x" }), run({ time = "x", timeLimit = {} }), run({ deaths = "x" }), run({ started = "x" }), run({ result = "timed", upgrade = true }), run({ key = 7, mapID = "x" }),
+      run({ comp = 7, gaps = 7, affixes = "x" }) } })
+  local set, h = e.db.settings, e.db.history
+  ok(e.UI.frame and e.UI.frame:IsShown() and set.textSize == 80, "MK-3: a text size of 0 is the smallest the slider has, and the window opens")
+  ok(set.window.point == "CENTER" and set.window.x == 0 and set.window.width == 1000, "MK-3: a window point the game doesn't know: back to the middle, at its size")
+  ok(set.bossWindow.point == nil and set.bossWindow.x == nil and set.bossWindow.width == nil and set.bossWindow.fontSize == e.BossWindow.FONT_MIN and set.finderPanel.docked and set.finderPanel.point == "TOPLEFT",
+    "MK-3: the boss window and the Group Finder panel too")
+  ok(#h == 10 and #h[1].comp == 2 and h[1].comp[1].full == "Ann-Realm" and h[1].comp[1].specID == nil and h[1].comp[2].specID == 65 and h[1].comp[2].full == nil,
+    "MK-3: a run keeps the good players beside a bad one")
+  ok(#h[2].gaps == 1 and h[2].gaps[1].title == "Bloodlust" and h[2].gaps[1].source == nil and h[2].gaps[1].severity == nil and #h[3].affixes == 1 and h[3].affixes[1] == 9, "MK-3: its good gaps and affixes too")
+  local bad = { nil, nil, nil, { "level" }, { "time", "timeLimit" }, { "deaths" }, { "started" }, { "upgrade" } }
+  local kept = true
+  for i = 4, 8 do
+    local gone = {}
+    for _, k in ipairs(bad[i]) do gone[k] = true; kept = kept and h[i][k] == nil end
+    for _, k in ipairs(good) do kept = kept and (gone[k] or h[i][k] ~= nil) end
+    kept = kept and #h[i].comp == 2 and #h[i].gaps == 1
+  end
+  ok(kept and h[9].key == nil and h[9].mapID == nil and h[10].comp == nil and h[10].gaps == nil and h[10].affixes == nil and h[10].time == 1700, "MK-3: a bad number goes, the rest of the run stays")
+  ok(e.db.savedComps[1].name == "Mine" and e.db.savedComps[1].created == nil and e.db.savedComps[1].dungeon == nil and e.db.savedComps[2].created == 5, "MK-3: so with a saved comp")
+  ok(e.db.bossNotes.AltarOfFangs["Rav'i"].text == "ALL: Mine" and e.db.bossNotes.AltarOfFangs["Zul'jan"] == nil and e.db.bossNotes.KingsRest == nil and #e.db.errors == 1 and e.db.errors[1].count == nil,
+    "MK-3: and with your boss-card edits and the kept errors")
+  local seen = {}
+  for i = 1, e.UI.hp.runs.used do seen[i] = tostring(e.UI.hp.runs.pool[i]:GetText()) end
+  local page = table.concat(seen, "\n")
+  ok(select(2, page:gsub("OVER TIME", "")) == 9 and page:find("Unknown dungeon  ", 1, true) and not page:find("map nil", 1, true) and not page:find("nil", 1, true), "MK-3: the History tab lists them all")
+  ok(select(2, page:gsub("%a%a%a %d%d, %d%d:%d%d", "")) == 9, "a run without a start time shows no date")
+  for _, tab in ipairs({ "composition", "applicants", "dungeons", "plan", "settings" }) do e.UI:SetTab(tab); RunTimers() end
+  e.BossWindow:Show(); e.BossWindow:Hide()
+  ok(e.Report:Build():find("a real one", 1, true) ~= nil, "MK-3: /ens report still writes")
+  e.UI:Hide(); RunTimers()
+
+  -- A clean save comes through untouched.
+  local before = run()
+  e = boots({ schema = 5, settings = { textSize = 110, window = { point = "TOPLEFT", relPoint = "BOTTOMLEFT", left = 40, top = 700, x = 0, y = 0, width = 1000, height = 700 } }, history = { run() } })
+  local same = e.db.settings.textSize == 110 and e.db.settings.window.left == 40 and e.db.settings.window.point == "TOPLEFT"
+  for k, v in pairs(before) do if type(v) ~= "table" then same = same and e.db.history[1][k] == v end end
+  ok(same and #e.db.history[1].comp == 2 and e.db.history[1].comp[1].full == "Ann-Realm" and e.db.history[1].gaps[1].severity == "high" and #e.db.history[1].affixes == 2, "undamaged data isn't touched")
+  e.UI:Hide(); RunTimers()
+
+  -- Time lost is only read against this season's timed keys.
+  local H, SEASON = e.History, e.Dungeons.SEASON_START
+  local function key(level, time, started, result)
+    return { key = "TempleOfSethraliss", level = level, result = result or "timed", time = time, started = started, splits = { { enc = 2124, t = time / 4 }, { enc = 2125, t = time / 2 } } }
+  end
+  local old, new, slow = key(12, 1200, SEASON - 100), key(10, 1500, SEASON + 100), key(12, 2000, SEASON + 200, "overtime")
+  e.db.history = { slow, new, old }
+  ok(H:BestTimed("TempleOfSethraliss", slow) == new, "a key is compared with a timed one of this season, not last season's at its level")
+  e.db.history = { slow, old }
+  ok(H:BestTimed("TempleOfSethraliss", slow) == nil and H:WorstStretch(slow) == nil and not (H:LastTime("TempleOfSethraliss") or { text = "" }).text:find("Most time lost", 1, true),
+    "with none this season, nothing says where time was lost")
+  ok(H:BestTimed("TempleOfSethraliss", key(12, 1300, SEASON - 50)) == old and #e.db.history == 2 and e.db.history[2] == old, "older keys still compare with each other, and stay in the history")
+  e.db.history = {}
+
+  -- MK-5: a key the game announces before it shows it as active.
+  local ACTIVE0 = ACTIVE_CHALLENGE
+  local hf
+  for _, f in ipairs(ALLFRAMES) do if f._events and f._events.CHALLENGE_MODE_START and f._events.INSTANCE_ABANDON_VOTE_FINISHED then hf = f end end
+  ACTIVE_CHALLENGE = nil
+  e.db.activeRun = nil
+  hf._scripts.OnEvent(hf, "CHALLENGE_MODE_START", 250)
+  ok(e.db.activeRun and e.db.activeRun.mapID == 250 and e.db.activeRun.key == "TempleOfSethraliss", "MK-5: the start event's own map says which dungeon it is")
+  e.db.activeRun = nil
+  hf._scripts.OnEvent(hf, "CHALLENGE_MODE_START")
+  ok(e.db.activeRun and e.db.activeRun.mapID == nil and e.db.activeRun.key == nil, "MK-5: with neither, it's recorded without one")
+  e.db.activeRun = nil
+  ACTIVE_CHALLENGE = ACTIVE0
+  RunTimers()
+
+  -- MK-4: a post in several lines stops when the group ends in the middle of it.
+  local ROSTER0, SENT0 = ROSTER, SENT
+  ROSTER = { player = { guid = "P", name = "Me", class = "WARRIOR", spec = 73, role = "TANK" }, party1 = { guid = "H", name = "Hal", class = "PRIEST", role = "HEALER" } }
+  SENT, PRINTED = {}, ""
+  e.UI:SendLines({ "one", "two", "three" }, "Test")
+  local first = #SENT
+  ROSTER = { player = ROSTER.player }
+  RunTimers()
+  ok(first == 1 and #SENT == 1 and not PRINTED:find("two", 1, true) and not PRINTED:find("not in a group", 1, true), "MK-4: the group ended after the first line: nothing more is sent or printed (" .. #SENT .. ")")
+  ROSTER = { player = ROSTER.player, party1 = { guid = "H", name = "Hal", class = "PRIEST", role = "HEALER" } }
+  SENT = {}
+  e.UI:SendLines({ "one", "two", "three" }, "Test"); RunTimers()
+  ok(#SENT == 3 and SENT[3].msg == "three" and SENT[3].channel == "PARTY", "MK-4: with the group there, all of it goes out")
+  local raid = IsInRaid
+  SENT = {}
+  e.UI:SendLines({ "one", "two" }, "Test"); IsInRaid = function() return true end; RunTimers(); IsInRaid = raid
+  ok(#SENT == 2 and SENT[1].channel == "PARTY" and SENT[2].channel == "RAID", "MK-4: a group that became a raid gets the rest in raid chat")
+  ROSTER, SENT = ROSTER0, SENT0
+  EnsembleDB = nil
 end
 
 -- 108. Review fixes D

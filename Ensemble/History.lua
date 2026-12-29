@@ -288,7 +288,8 @@ end
 local function ThisSeason(run) return (tonumber(run.started) or 0) >= ns.Dungeons.SEASON_START end
 
 -- The two fastest timed runs with splits per dungeon and key level, in one pass (History draws
--- many runs): index[dk][level] = { fastest, second }.
+-- many runs), this season's apart from the older ones: index[this season][dk][level] =
+-- { fastest, second }.
 function H:BestIndex(runs)
   local idx = { [true] = {}, [false] = {} }
   for _, r in ipairs(runs or ns.db.history or {}) do
