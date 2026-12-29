@@ -505,23 +505,11 @@ end
 
 -- Rows for a dungeon with no group yet: the data's requirements, most dangerous first.
 local function DataRows(dk)
-  local out = {}
+  local reqs = {}
   for _, cat in ipairs(UI:CheatSheetRows(dk) or {}) do
-    for _, req in ipairs(cat.reqs) do
-      local kind = req.need == "interrupt" and "kick" or (AS().DISPEL_KEYS[req.need] and "dispel" or "other")
-      out[#out + 1] = { kind = kind, big = BIG[req.severity] or false,
-        row = { req = req, cast = AS().CastName(req), severity = req.severity, need = req.need, type = AS().DISPEL_KEYS[req.need], notes = {} } }
-    end
+    for _, req in ipairs(cat.reqs) do reqs[#reqs + 1] = req end
   end
-  local RANK = DD().SEVERITY_RANK
-  local KR = { dispel = 1, kick = 2, other = 3 }
-  table.sort(out, function(a, b)
-    local x, y = RANK[a.row.severity] or 9, RANK[b.row.severity] or 9
-    if x ~= y then return x < y end
-    if KR[a.kind] ~= KR[b.kind] then return KR[a.kind] < KR[b.kind] end
-    return tostring(a.row.req.id) < tostring(b.row.req.id)
-  end)
-  return out
+  return AS():ReqRows(reqs)
 end
 
 function UI:RenderBigRow(L, e, hasPlan)

@@ -2516,6 +2516,7 @@ do
   nsB:Fire("BOSS_COMBAT", false); ok(BW.frame:GetAlpha() == 1, "back after combat")
   BW:Step(1); ok(BC.state.index == 3, "arrows turn the page")
   ROSTER.party1 = { guid = "H", name = "Hal", class = "PRIEST", role = "HEALER" }
+  BC:Show(3)   -- the arrow stopped at the trash before it, which posts itself (block 103)
   SENT = {}; BW:Post(); RunTimers(); RunTimers(); RunTimers(); RunTimers(); RunTimers()
   ok(#SENT >= 3 and SENT[1].msg:find("^%[Ensemble%] Zul'jan %- ALL:") and SENT[1].channel == "PARTY", "post sends the card to party chat")
   C_ChatInfo = { InChatMessagingLockdown = function() return true end }
@@ -8659,7 +8660,7 @@ do
   ok(clean(BW.title:GetText()):find("^Adderis and Aspix  1/4") and BW.post:IsShown() and BW.shownPhase == "boss", "opened by hand: the first boss's card, as before")
   BW:Step(-1)
   local function winText() local t = {} for _, it in ipairs(BW.items) do t[#t + 1] = "[" .. clean(it.tag) .. "] " .. clean(it.text) end return table.concat(t, "\n") end
-  ok(clean(BW.title:GetText()) == "On the way to Adderis and Aspix  1/4" and not BW.post:IsShown() and BW.shownPhase == "trash", "the arrows page to the trash before it; Post is hidden there")
+  ok(clean(BW.title:GetText()) == "On the way to Adderis and Aspix  1/4" and BW.post:IsShown() and BW.shownPhase == "trash", "the arrows page to the trash before it, which has a Post of its own (block 103)")
   ok(winText() == "[STOP] HIGH   Arrow Barrage (Sandswept Hunter channel)\n[KICK] HIGH   Lightning Bolt (Storm Adept, Imbued Stormcaller)\n[TANK] Defensive:  Sunder Slam,  Lightning Bite,  Venomous Slash,  Tainted Strike\n[] + 1 more: bleed Serrated Charge\n[] + 1 for other roles (the role button shows them).\n[] Next: Adderis and Aspix \194\183 no Bloodlust planned",
     "alone: what happens in the section, no names:\n" .. winText())
   BW:Step(1); BW:Step(1)
@@ -11794,7 +11795,122 @@ do
   ok(upgrade(false) == 1, "103: a player who turned it off keeps it off")
 end
 
--- (slot 103 trash posts)
+-- Post on a trash page: that section, in the page's own rows.
+do
+  local TOS = "TempleOfSethraliss"
+  local oldChat, oldPrinted = C_ChatInfo, PRINTED
+  KEEP_VIEW = true
+  ROSTER = { player = { guid = "P", name = "Etan", class = "PALADIN", spec = 70, role = "DAMAGER" } }
+  LISTING, APPLICANTS, INSPECT_CACHE, C_ChatInfo = nil, {}, {}, nil
+  OWNED_KEY, OWNED_LEVEL, CURRENT_AFFIXES = nil, nil, {}
+  EnsembleDB = nil
+  local e = boot()
+  local BW, BC, WT, AS, DD, UD = e.BossWindow, e.BossCards, e.Walkthrough, e.Assignments, e.Dungeons, e.UD
+  local function clean(t) return (tostring(t or ""):gsub("|T.-|t", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", "")) end
+  local function page(i) BW.view = { dk = TOS, index = i, phase = "trash" }; BW:Refresh() end
+  local function post() return table.concat(BW:TrashLines(TOS, BW.view.index), "\n") end
+  -- Alone: the casts, nobody named or missing, printed for you.
+  SENT = {}
+  BW:Open(TOS); page(1); RunTimers()
+  ok(BW.post:IsShown() and post() == "[Ensemble] On the way to Adderis and Aspix - KICK Lightning Bolt [Storm Adept]. STOP Arrow Barrage [Sandswept Hunter].",
+    "103: alone, what the section asks for and no names:\n" .. post())
+  PRINTED = ""
+  BW.post:Click(); RunTimers()
+  ok(#SENT == 0 and PRINTED:find("Arrow Barrage", 1, true) and PRINTED:find("not in a group: shown only to you", 1, true), "103: alone it's printed for you")
+  -- In a group: who takes each, in the order the page and Post essentials use.
+  ROSTER.party1 = { guid = "A", name = "Ann", class = "PRIEST", role = "HEALER" }
+  ROSTER.party2 = { guid = "B", name = "Bob", class = "MAGE", role = "DAMAGER" }
+  ROSTER.party3 = { guid = "C", name = "Cal", class = "PALADIN", role = "DAMAGER" }
+  ROSTER.party4 = { guid = "D", name = "Dee", class = "DRUID", role = "DAMAGER" }
+  INSPECT_CACHE = { A = 257, B = 63, C = 70, D = 102 }
+  e.Tracker:Rescan(); RunTimers(); RunTimers()
+  page(3)
+  ok(post() == "[Ensemble] On the way to Galvazzt - DISPEL Imbued Conduction [Imbued Stormcaller] (Magic): Ann (no backup). PURGE Accumulate Charge [Agitated Nimbus]: Bob (backup Ann). KICK Lightning Bolt [Storm Adept]: Etan, Bob (backup Cal).",
+    "103: the full chat style:\n" .. post())
+  ok(BW.post.tooltip:find("Sends to party chat:\n" .. post(), 1, true) ~= nil, "103: hovering Post shows the exact text")
+  -- A full post over the limit goes out short instead of longer (names of 24 bytes could get there).
+  local fullText, max = post(), AS.SECTION_MAX
+  AS.SECTION_MAX = 0
+  ok(#post() < #fullText and not post():find("backup B", 1, true) and post():find("Imbued Conduction (Magic): Ann", 1, true), "103: too long in full: the short form")
+  AS.SECTION_MAX = max
+  e.db.settings.chatStyle = "short"; BW:Refresh()
+  ok(post() == "[Ensemble] On the way to Galvazzt - DISPEL Imbued Conduction (Magic): Ann (no backup). PURGE Accumulate Charge: Bob. KICK Lightning Bolt: Etan, Bob.",
+    "103: the short chat style:\n" .. post())
+  local ess = table.concat(AS:EssentialLines((BC:Plan(TOS)), TOS, nil), "\n")
+  ok(clean(BW.items[1].text):find("Lightning Bolt (Storm Adept, Imbued Stormcaller)  yours with Bob", 1, true), "103: the page names them too")
+  ok(ess:find("Imbued Conduction (Magic): Ann (no backup)", 1, true) and ess:find("Lightning Bolt: Etan, Bob", 1, true) and ess:find("Accumulate Charge: Bob", 1, true), "103: Post essentials names the same people:\n" .. ess)
+  ok(#SENT == 0, "103: nothing is posted until you click")
+  BW.post:Click()
+  ok(#SENT == 1 and SENT[1].msg == post() and SENT[1].channel == "PARTY", "103: one click, one message in party chat")
+  -- Your changes: a hidden row is out, a moved one is in the section you moved it to.
+  WT:HideRow(TOS, "TOS_ACCUMULATE", 3); WT:MoveRow(TOS, "TOS_LIGHTNING_BOLT", 3, 4); page(3)
+  ok(not post():find("Accumulate Charge", 1, true) and not post():find("Lightning Bolt", 1, true) and post():find("Imbued Conduction", 1, true), "103: hidden and moved rows leave the post:\n" .. post())
+  page(4); ok(post():find("KICK Lightning Bolt", 1, true), "103: a row you moved here is in it:\n" .. post())
+  WT:ResetTrash(TOS)
+  -- The boss card's own Post is unchanged.
+  BW.view = { dk = TOS, index = 3 }; BW:Refresh()
+  ok(BW.post.tooltip == "Post this boss card to party chat", "103: a boss card's Post still says so")
+  SENT = {}; BW:Post(); RunTimers()
+  ok(#SENT >= 3 and SENT[1].msg:find("^%[Ensemble%] Galvazzt %- "), "103: and sends the card")
+  -- Chat locked by the game: the copy window, as for every post.
+  C_ChatInfo = { InChatMessagingLockdown = function() return true end }
+  page(3); SENT = {}; BW:Post(); RunTimers()
+  ok(#SENT == 0 and e.Verify.frame:IsShown() and e.Verify.frame.report:find("On the way to Galvazzt - DISPEL", 1, true), "103: blocked chat opens the copy window")
+  e.Verify.frame:Hide(); C_ChatInfo = nil
+  -- Every section, with groups that miss things: at most three chat messages, each one legal,
+  -- with every big row the page shows and who takes it.
+  local realMembers = BC.Members
+  local groups = {
+    { 73, 256, 260, 254, 265 }, { 581, 264, 63, 70, 71 }, { 66, 270, 258, 102, 252 }, { 73, 72 }, { 257, 256 }, { 268, 1468, 1473, 577, 253 },
+  }
+  local worst, bad, sections, none = 0, nil, 0, 0
+  for _, g in ipairs(groups) do
+    BC.Members = function()
+      local out = {}
+      for i, id in ipairs(g) do out[i] = { specID = id, isPlayer = i == 1, label = ("W"):rep(11) .. i .. "-Realm", guid = "G" .. i } end
+      return out
+    end
+    BC:ClearPlanCache()
+    for _, style in ipairs({ "full", "short" }) do
+      e.db.settings.chatStyle = style
+      for _, dk in ipairs(DD.order) do
+        for i = 1, #BC:Bosses(dk) do
+          local lines = BW:TrashLines(dk, i)
+          local text = table.concat(lines, " ")
+          worst = math.max(worst, #lines); sections = sections + 1
+          for _, l in ipairs(lines) do if #l > 250 or l:find("|", 1, true) then bad = l end end
+          local big = 0
+          for _, q in ipairs(WT:TrashStep(dk, i).reqs) do
+            if AS.BIG[q.severity] then
+              big = big + 1
+              if not text:find(AS.CastName(q), 1, true) then bad = dk .. " " .. i .. " leaves out " .. q.id end
+            end
+          end
+          if #lines == 0 then none = none + 1; if big > 0 then bad = dk .. " " .. i .. " has nothing to post" end end
+          local plan = BC:Plan(dk)
+          for _, row in ipairs(BW:TrashRows(dk, i, "DPS", true)) do
+            if clean(row.text):find("nobody here can", 1, true) and not text:find("Nobody c", 1, true) then bad = dk .. " " .. i .. ": the page says nobody can, the post doesn't: " .. text end
+          end
+        end
+      end
+    end
+  end
+  ok(worst <= AS.SECTION_MAX and not bad, "103: " .. sections .. " section posts, at most " .. worst .. " messages each: " .. tostring(bad))
+  -- A section with nothing critical or high has no Post button.
+  local quiet
+  BC.Members = realMembers; BC:ClearPlanCache()
+  for _, dk in ipairs(DD.order) do
+    for i = 1, #BC:Bosses(dk) do if BC:HasTrashPage(dk, i) and #BW:TrashLines(dk, i) == 0 then quiet = { dk = dk, index = i, phase = "trash" } end end
+  end
+  ok(none > 0 and quiet, "103: some sections have nothing big")
+  BW.view = quiet; BW:Refresh()
+  ok(BW.shownPhase == "trash" and not BW.post:IsShown() and clean(BW.items[1].text):find("Nothing critical or high here", 1, true), "103: nothing big in the section: no Post button")
+  -- A planned Bloodlust on the trash is said, as the page's LUST row does.
+  BW.view = { dk = "VoidscarArena", index = 1, phase = "trash" }; BW:Refresh()
+  ok(table.concat(BW:TrashLines("VoidscarArena", 1), " "):find("Lust here (the opening arena champion pull).", 1, true), "103: a Bloodlust planned there is in the post")
+  BW:Hide(true)
+  ROSTER, INSPECT_CACHE, C_ChatInfo, PRINTED, KEEP_VIEW = {}, {}, oldChat, oldPrinted, nil
+end
 
 -- 104. Report: cooldown check
 -- (slot 104 start)

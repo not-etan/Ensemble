@@ -7532,7 +7532,7 @@ function UI:BuildSettings_chat(f)
     "One line per player: what they kick (with the mob and their 1st/2nd turn), dispel and back up. Gaps name the cast that needs them.")
   AddRadio(self, f, 8, -92, "Short: no mob names or backups", "chatStyle", "short",
     "Still one line per player, so nobody's assignments are left out, but without mob names, dispel casts or backups. Gaps without the casts.")
-  Note(f, 8, -124, 520, "Applies to \"Post everything\" and \"Post gaps\" (Plan tab). \"Post essentials\" is always short. Hover a button to preview the exact text.")
+  Note(f, 8, -124, 520, "Applies to \"Post everything\" and \"Post gaps\" (Plan tab) and to Post on the boss window's trash pages. \"Post essentials\" is always short. Hover a button to preview the exact text.")
 end
 
 function UI:BuildSettings_bosses(f)

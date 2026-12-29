@@ -593,16 +593,17 @@ function AS:Priority(plan)
 end
 
 -- What nobody in the group can handle: { kicks = {cast}, dispels = {"Type (cast)"} }.
-function AS:Uncovered(plan)
+-- `only` ({ [requirement id] = true }): just those rows.
+function AS:Uncovered(plan, only)
   -- dispelGroups: the uncovered dispels grouped by the defensives the group has for them
   -- (the same list the sheet's note names), in first-seen order; defs = {} means none.
   local out = { kicks = {}, dispels = {}, defensives = false, dispelGroups = {} }
   for _, row in ipairs(plan.kicks) do
-    if row.severity ~= "low" and #row.kickers == 0 and not row.stoppers then out.kicks[#out.kicks + 1] = row.cast end
+    if row.severity ~= "low" and #row.kickers == 0 and not row.stoppers and (not only or only[row.req.id]) then out.kicks[#out.kicks + 1] = row.cast end
   end
   local byDefs = {}
   for _, row in ipairs(plan.dispels) do
-    if row.severity ~= "low" and not row.primary and not row.stoppers then
+    if row.severity ~= "low" and not row.primary and not row.stoppers and (not only or only[row.req.id]) then
       local what = row.type .. " (" .. row.cast .. ")"
       out.dispels[#out.dispels + 1] = what
       if row.defensives then out.defensives = true end
@@ -692,6 +693,16 @@ end
 local BIG = { critical = true, high = true }
 AS.BIG = BIG
 local KIND_RANK = { dispel = 1, kick = 2, other = 3 }
+local function SortRows(out)
+  for _, e in ipairs(out) do e.big = BIG[e.row.severity] or false end
+  table.sort(out, function(a, b)
+    local x, y = SEV_RANK[a.row.severity] or 9, SEV_RANK[b.row.severity] or 9
+    if x ~= y then return x < y end
+    if KIND_RANK[a.kind] ~= KIND_RANK[b.kind] then return KIND_RANK[a.kind] < KIND_RANK[b.kind] end
+    return tostring(a.row.req.id) < tostring(b.row.req.id)
+  end)
+  return out
+end
 
 -- Every row of the plan with its kind, most dangerous first (dispels, then kicks, then the
 -- rest, each by requirement id). `big` = critical or high.
@@ -701,14 +712,17 @@ function AS:Rows(plan)
   for _, row in ipairs(plan.dispels or {}) do out[#out + 1] = { kind = "dispel", row = row } end
   for _, row in ipairs(plan.kicks or {}) do out[#out + 1] = { kind = "kick", row = row } end
   for _, row in ipairs(plan.others or {}) do out[#out + 1] = { kind = "other", row = row } end
-  for _, e in ipairs(out) do e.big = BIG[e.row.severity] or false end
-  table.sort(out, function(a, b)
-    local x, y = SEV_RANK[a.row.severity] or 9, SEV_RANK[b.row.severity] or 9
-    if x ~= y then return x < y end
-    if KIND_RANK[a.kind] ~= KIND_RANK[b.kind] then return KIND_RANK[a.kind] < KIND_RANK[b.kind] end
-    return tostring(a.row.req.id) < tostring(b.row.req.id)
-  end)
-  return out
+  return SortRows(out)
+end
+
+-- Requirements as rows with nobody on them (no group to plan for), in the same order.
+function AS:ReqRows(reqs)
+  local out = {}
+  for _, q in ipairs(reqs or {}) do
+    out[#out + 1] = { kind = q.need == "interrupt" and "kick" or (DISPEL_KEYS[q.need] and "dispel" or "other"),
+      row = { req = q, cast = AS.CastName(q), severity = q.severity, need = q.need, type = DISPEL_KEYS[q.need], notes = {} } }
+  end
+  return SortRows(out)
 end
 
 -- The big ones (critical and high) and the rest, split.
@@ -780,23 +794,22 @@ function AS:ChatLines(plan, dungeonName, style)
 end
 
 
--- The Essentials post (1.7.0, the default): the critical and high needs with their owners,
--- the Bloodlust plan, and anything nobody can handle. Casts with the same owners share a
--- line. `lust` is the Bloodlust chat line (Walkthrough:LustChat) or nil.
-function AS:EssentialLines(plan, dungeonName, lust)
-  if not plan or plan.empty and #(plan.others or {}) == 0 then return {} end
-  local out = {}
-  local where = dungeonName and (" " .. dungeonName) or ""
-  local big = self:BigRows(plan)
+-- Rows as statements for a post: casts with the same owners share one ("KICK Bolt + Blast: Ann,
+-- Bob"). `full` adds each cast's mob and the backup. Rows nobody answers are left out.
+-- Returns { { verb, text } }.
+local function OwnerLines(rows, full)
   local groups, byKey = {}, {}
-  for _, e in ipairs(big) do
-    local names = self:OwnerNames(e)
+  for _, e in ipairs(rows) do
+    local names = AS:OwnerNames(e)
     if names then
-      local verb = self:RowVerb(e)
-      local key = verb .. "\0" .. names
+      local verb = AS:RowVerb(e)
+      local backup = full and e.row.backup and ShortName(e.row.backup.label) or nil
+      local key = verb .. "\0" .. names .. "\0" .. (backup or "")
       local g = byKey[key]
-      if not g then g = { verb = verb, names = names, casts = {} }; byKey[key] = g; groups[#groups + 1] = g end
+      if not g then g = { verb = verb, names = names, backup = backup, casts = {} }; byKey[key] = g; groups[#groups + 1] = g end
       local cast = e.row.cast
+      local mob = full and AS.MobName(e.row.req)
+      if mob then cast = cast .. " [" .. mob .. "]" end
       if verb == "DISPEL" then cast = cast .. " (" .. e.row.type .. ")"
       elseif verb == "STOP" and e.kind ~= "other" then
         cast = cast .. " (instead of " .. AS.InsteadOf(e.kind, e.kind == "dispel" and e.row.type or nil) .. ")"
@@ -805,24 +818,87 @@ function AS:EssentialLines(plan, dungeonName, lust)
       if e.kind == "dispel" and verb ~= "STOP" and e.row.severity == "critical" and not e.row.backup then g.noBackup = true end
     end
   end
-  out[1] = "[Ensemble]" .. where .. ", the big ones" .. (#groups > 0 and ":" or ": nothing critical or high to assign.")
   for _, g in ipairs(groups) do
-    Add(out, g.verb .. " ", table.concat(g.casts, " + ") .. ": " .. g.names .. (g.noBackup and " (no backup)" or ""), g.verb .. " (cont.): ")
+    g.text = table.concat(g.casts, " + ") .. ": " .. g.names .. (g.backup and (" (backup " .. g.backup .. ")") or "") .. (g.noBackup and " (no backup)" or "")
   end
-  if lust then Add(out, "", lust, "Lust (cont.): ") end
-  local un = self:Uncovered(plan)
+  return groups
+end
+
+-- What nobody covers, as statements for a post: { { first, text } }. `only`: as in Uncovered.
+local function NobodyLines(plan, big, only)
+  local out = {}
+  local un = AS:Uncovered(plan, only)
   for _, g in ipairs(un.dispelGroups) do
     local tail = #g.defs > 0 and (": use defensives (" .. table.concat(g.defs, ", ") .. ").")
       or (", and nobody has a defensive for " .. (#g.what > 1 and "them." or "it."))
-    Add(out, "Nobody can remove ", table.concat(g.what, ", ") .. tail, "Nobody can remove (cont.): ")
+    out[#out + 1] = { first = "Nobody can remove", text = table.concat(g.what, ", ") .. tail }
   end
   if #un.kicks > 0 then
-    Add(out, "Nobody can kick ", table.concat(un.kicks, ", ") .. ": CC or defensives.", "Nobody can kick (cont.): ")
+    out[#out + 1] = { first = "Nobody can kick", text = table.concat(un.kicks, ", ") .. ": CC or defensives." }
   end
   local nobody = {}
   for _, e in ipairs(big) do
-    if e.kind == "other" and not self:OwnerNames(e) then nobody[#nobody + 1] = self:RowVerb(e) .. " " .. e.row.cast end
+    if e.kind == "other" and not AS:OwnerNames(e) then nobody[#nobody + 1] = AS:RowVerb(e) .. " " .. e.row.cast end
   end
-  if #nobody > 0 then Add(out, "Nobody covers ", table.concat(nobody, ", ") .. ": plan defensives.", "Nobody covers (cont.): ") end
+  if #nobody > 0 then out[#out + 1] = { first = "Nobody covers", text = table.concat(nobody, ", ") .. ": plan defensives." } end
+  return out
+end
+
+-- The Essentials post (1.7.0, the default): the critical and high needs with their owners,
+-- the Bloodlust plan, and anything nobody can handle. Casts with the same owners share a
+-- line. `lust` is the Bloodlust chat line (Walkthrough:LustChat) or nil.
+function AS:EssentialLines(plan, dungeonName, lust)
+  if not plan or plan.empty and #(plan.others or {}) == 0 then return {} end
+  local out = {}
+  local where = dungeonName and (" " .. dungeonName) or ""
+  local big = self:BigRows(plan)
+  local groups = OwnerLines(big)
+  out[1] = "[Ensemble]" .. where .. ", the big ones" .. (#groups > 0 and ":" or ": nothing critical or high to assign.")
+  for _, g in ipairs(groups) do Add(out, g.verb .. " ", g.text, g.verb .. " (cont.): ") end
+  if lust then Add(out, "", lust, "Lust (cont.): ") end
+  for _, x in ipairs(NobodyLines(plan, big)) do Add(out, x.first .. " ", x.text, x.first .. " (cont.): ") end
+  return out
+end
+
+-- One trash section as a post (1.8.0, the boss window): its critical and high casts with who
+-- takes each and what nobody covers, by Post essentials' rules for the section's rows
+-- (`reqs`) only, so the two never disagree. `plan` = nil (alone, or no specs read): the casts,
+-- with nobody to name. `lust`: what to say about a Bloodlust planned here, a list. Whole
+-- statements share a message while they fit; a "full" post that would still take more than
+-- SECTION_MAX messages goes out in the short style. {} when there's nothing to say.
+AS.SECTION_MAX = 3
+function AS:SectionLines(plan, reqs, head, style, lust)
+  local full = style ~= "short"
+  local said = {}
+  for _, l in ipairs(lust or {}) do said[#said + 1] = l end
+  local want, planned, big, bare = {}, {}, {}, {}
+  for _, q in ipairs(reqs) do want[q.id] = true end
+  for _, e in ipairs((self:BigRows(plan))) do
+    planned[e.row.req.id] = true
+    if want[e.row.req.id] then big[#big + 1] = e end
+  end
+  for _, g in ipairs(OwnerLines(big, full)) do said[#said + 1] = g.verb .. " " .. g.text .. "." end
+  -- Rows without a plan: one statement per verb.
+  for _, e in ipairs(self:ReqRows(reqs)) do
+    if e.big and not planned[e.row.req.id] then
+      local verb, mob = self:RowVerb(e), full and AS.MobName(e.row.req)
+      if not bare[verb] then bare[verb] = {}; bare[#bare + 1] = verb end
+      table.insert(bare[verb], e.row.cast .. (mob and (" [" .. mob .. "]") or "") .. (verb == "DISPEL" and (" (" .. e.row.type .. ")") or ""))
+    end
+  end
+  for _, verb in ipairs(bare) do said[#said + 1] = verb .. " " .. table.concat(bare[verb], " + ") .. "." end
+  if plan then
+    for _, x in ipairs(NobodyLines(plan, big, want)) do said[#said + 1] = x.first .. " " .. x.text end
+  end
+  if #said == 0 then return {} end
+  local out, cur = {}, head
+  for i, text in ipairs(said) do
+    if i > 1 and #cur + 1 + #text > LINE_MAX then out[#out + 1] = cur; cur = "" end
+    local lines = ns.Util.ChatWrap((i > 1 and cur ~= "") and (cur .. " ") or cur, text, "(cont.): ", LINE_MAX)
+    cur = table.remove(lines)
+    for _, l in ipairs(lines) do out[#out + 1] = l end
+  end
+  out[#out + 1] = cur
+  if full and #out > AS.SECTION_MAX then return self:SectionLines(plan, reqs, head, "short", lust) end
   return out
 end

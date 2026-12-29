@@ -126,6 +126,15 @@ local function ShortNames(owners, me)
   return t
 end
 
+-- The group's plan for a dungeon and your place in it; nil alone or before specs are read:
+-- nothing is "yours" then, and there are no names.
+local function GroupPlan(dk)
+  local plan, r = ns.BossCards:Plan(dk)
+  if not (plan and r and #r.members > 1) then return nil end
+  for idx, m in ipairs(r.members) do if m.isPlayer then return plan, idx end end
+  return nil
+end
+
 function BW:TrashRows(dk, i, role, all)
   local WT, BC, AS = ns.Walkthrough, ns.BossCards, ns.Assignments
   local HEX = Kit().HEX
@@ -135,11 +144,8 @@ function BW:TrashRows(dk, i, role, all)
   for _, x in ipairs(WT:LustAt(dk, st)) do
     rows[#rows + 1] = { kind = "lust", text = "Bloodlust" .. (x.use.note and (": " .. x.use.note) or " here") }
   end
-  -- The group's plan (your party, or just you). Alone, nothing is "yours": no names.
-  local plan, r = BC:Plan(dk)
-  local me
-  for idx, m in ipairs(r and r.members or {}) do if m.isPlayer then me = idx end end
-  local grouped = plan and r and #r.members > 1 and me ~= nil
+  local plan, me = GroupPlan(dk)
+  local grouped = plan ~= nil
   local rowOf = {}
   if grouped then
     for _, e in ipairs(AS:Rows(plan)) do rowOf[e.row.req.id] = e end
@@ -227,6 +233,19 @@ function BW:TrashRows(dk, i, role, all)
   rows[#rows + 1] = { kind = "next", text = HEX.muted .. "Next: |r" .. (boss and boss.name or "?") .. HEX.muted .. " \194\183 "
     .. (lust[1] and (lust[1].text:gsub("^Bloodlust: ", "Bloodlust ")) or "no Bloodlust planned") .. "|r" }
   return rows
+end
+
+-- That section for party chat: its critical and high casts with who takes each and what nobody
+-- covers (every role's, as a boss card's post), in your chat style. The rows are the page's own,
+-- so what you hid or moved is out or in here too. {} when there's nothing big to say.
+function BW:TrashLines(dk, i)
+  local WT = ns.Walkthrough
+  local st = WT and WT:TrashStep(dk, i)
+  local boss = ns.BossCards:Boss(dk, i)
+  if not (st and boss) then return {} end
+  local lust = {}
+  for _, x in ipairs(WT:LustAt(dk, st)) do lust[#lust + 1] = "Lust here" .. (x.use.note and (" (" .. x.use.note .. ")") or "") .. "." end
+  return ns.Assignments:SectionLines((GroupPlan(dk)), st.reqs, "[Ensemble] On the way to " .. boss.name .. " - ", ns.db.settings.chatStyle, lust)
 end
 
 ---------------------------------------------------------------------------
@@ -427,9 +446,13 @@ function BW:Refresh()
   self.roleBtn:SetWidth(s.showAll and 64 or 92)
   self.shownPhase = phase
   local trash = phase == "trash"
-  -- Posting a trash section isn't offered (the Plan tab's posts cover the trash); Edit opens
-  -- the section's editor instead of the card's.
-  self.post:SetShown(not trash)
+  -- On a trash page Post sends that section (its hover text shows the exact lines; no button
+  -- when nothing there is critical or high) and Edit opens the section's editor.
+  local lines = trash and self:TrashLines(dk, i)
+  self.post:SetShown(not trash or #lines > 0)
+  self.post.tooltip = not trash and "Post this boss card to party chat"
+    or ("Post this section's critical and high casts, who takes each and what nobody covers.\n"
+      .. ((IsInGroup and IsInGroup()) and "Sends to party chat:\n" or "Not in a group, so this only prints it for you:\n") .. table.concat(lines, "\n"))
   self.edit.tooltip = trash and "Hide the trash your group skips, or move a row to another boss's section" or "Edit this boss card"
   self.prev.tooltip, self.next.tooltip = "Previous page (the trash before a boss, then the boss)", "Next page (the trash before a boss, then the boss)"
   if trash then
@@ -489,8 +512,9 @@ function BW:ApplyCombatFade()
 end
 
 function BW:Post()
-  local dk, i = self:Current()
-  UI:SendLines(ns.BossCards:ChatLines(dk, i), "Boss card")
+  local dk, i, _, phase = self:Current()
+  if phase == "trash" then UI:SendLines(self:TrashLines(dk, i), "Trash section")
+  else UI:SendLines(ns.BossCards:ChatLines(dk, i), "Boss card") end
 end
 
 function BW:Show()
