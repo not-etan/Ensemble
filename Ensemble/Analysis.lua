@@ -1237,12 +1237,20 @@ function Analysis:LadderParts(r, keyLevel)
   return parts, (r.synergyPoints or 0) / (H.FIT_SYNERGY_DIV or 8)
 end
 
+-- Points added in a fixed order: pairs() order changes from one session to the next, and with
+-- decimals that was enough to round a rating on the edge to 17 one time and 18 the next.
+local function SumPoints(parts)
+  local pts, t = {}, 0
+  for _, p in pairs(parts) do pts[#pts + 1] = p.points end
+  table.sort(pts)
+  for _, v in ipairs(pts) do t = t + v end
+  return t
+end
+
 -- A group's gaps as one ladder number (lower is better; synergy subtracts).
 function Analysis:LadderTotal(r, keyLevel)
   local parts, syn = self:LadderParts(r, keyLevel)
-  local t = 0
-  for _, p in pairs(parts) do t = t + p.points end
-  return t - syn
+  return SumPoints(parts) - syn
 end
 
 -- What changes between two analyses, as scored lines: closed gaps (+), new gaps (-),

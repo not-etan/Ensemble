@@ -3043,8 +3043,11 @@ function UI.Steady:Reset()
   self.pending, self.overAt, self.released, self.deferred = false, nil, nil, nil
 end
 
--- What the player picks that changes every list's order: the dungeon and the key level.
-function UI.Steady.PickKey() return tostring(ns:GetDungeonPick(true)) .. "|" .. tostring(ns.state.keyLevelOverride) end
+-- What the player picks that changes every list's order: the dungeon and a key level set by hand.
+function UI.Steady.PickKey()
+  local hand = ns.state.handLevels[(ns:GetEffectiveDungeon(true)) or "NONE"]
+  return tostring(ns:GetDungeonPick(true)) .. "|" .. tostring(hand and hand.level)
+end
 
 -- The "+ 2 new" button of a list: accent edge and the Fill group glow, so it's noticed with the
 -- mouse parked over the list. waiting: from Arrange. inPlan: applicantID -> true. long: the wide form.
@@ -5716,27 +5719,48 @@ function UI:LoadSavedComp(c)
   self:SetTab("composition")
 end
 
+-- A name no saved comp has yet: "Fortress", then "Fortress (2)"...
+function UI:FreeCompName(base)
+  local name, n, taken = base, 1, true
+  while taken do
+    taken = false
+    for _, c in ipairs(ns.db.savedComps) do if c.name == name then taken = true end end
+    if taken then n = n + 1; name = base .. " (" .. n .. ")" end
+  end
+  return name
+end
+
 -- Import a comp string (from the Saved menu's "Import..." box).
 function UI:ImportString(str)
   local data, err = ns.Share.Decode(str)
   if not data then return false, "Import failed: " .. tostring(err) end
-  local name = data.name
-  local exists = true
-  local n = 1
-  while exists do
-    exists = false
-    for _, c in ipairs(ns.db.savedComps) do if c.name == name then exists = true end end
-    if exists then n = n + 1; name = data.name .. " (" .. n .. ")" end
-  end
+  local name = self:FreeCompName(data.name)
   table.insert(ns.db.savedComps, { name = name, slots = data.slots, dungeon = data.dungeon, created = time and time() or 0 })
   self:QueueRefresh()
   return true, "Imported '" .. name .. "'."
 end
 
+-- One click deletes, so the last one deleted can be brought back from the same menu until you
+-- log out or /reload (1.7.2).
 function UI:DeleteSavedComp(c)
   for i, x in ipairs(ns.db.savedComps) do
-    if x == c then table.remove(ns.db.savedComps, i); ns:Print("Deleted '" .. tostring(c.name) .. "'."); break end
+    if x == c then
+      table.remove(ns.db.savedComps, i)
+      ns.state.deletedComp = c
+      ns:Print("Deleted '" .. tostring(c.name) .. "'. The Saved menu can bring it back until you log out or /reload.")
+      break
+    end
   end
+  self:QueueRefresh()
+end
+
+function UI:RestoreSavedComp()
+  local c = ns.state.deletedComp
+  if not c then return end
+  ns.state.deletedComp = nil
+  c.name = self:FreeCompName(c.name)
+  table.insert(ns.db.savedComps, c)
+  ns:Print("Brought back '" .. c.name .. "'.")
   self:QueueRefresh()
 end
 
@@ -5751,6 +5775,8 @@ function UI:OpenSavedMenu(anchor)
     items[#items + 1] = { text = "Load " .. c.name .. dname, onClick = function() UI:LoadSavedComp(c) end }
   end
   if #list == 0 then items[#items + 1] = { text = HEX.muted .. "No saved comps yet|r" } end
+  local gone = ns.state.deletedComp
+  if gone then items[#items + 1] = { text = HEX.accent .. "Bring back|r " .. tostring(gone.name), onClick = function() UI:RestoreSavedComp() end } end
   items[#items + 1] = { text = "Import a comp string...", onClick = function() UI:ShowImport() end }
   if #list > 0 then
     items[#items + 1] = { text = "Delete a saved comp...", onClick = function()
@@ -6021,7 +6047,7 @@ function UI:ShowImport()
   p.title:SetText("Import a comp string")
   p.value = nil
   p.box:SetText("")
-  p.hint:SetText("Paste a ENS1: string (Ctrl+V), then Import.")
+  p.hint:SetText("Paste an ENS1: string (Ctrl+V), then Import.")
   p.import:Show()
   p:Show()
   p.box:SetFocus()
@@ -7071,7 +7097,7 @@ end
 function UI:BuildSettings_players(f)
   f.reset:Hide()
   SubHead(f, 8, -44, "People you play with")
-  local note = Note(f, 8, -62, 600, "Pick them when you reserve a slot (Fill group) or fill a planner slot (Composition). Kept on this computer for all your characters. Names never appear in /ens report, /ens report, party posts or share strings.")
+  local note = Note(f, 8, -62, 600, "Pick them when you reserve a slot (Fill group) or fill a planner slot (Composition). Kept on this computer for all your characters. Names never appear in /ens report, party posts or share strings.")
   local add = Button(f, "+ Add a player", 124, 22, function() UI:OpenReserveDialog("save") end)
   add:SetPoint("TOPLEFT", note, "BOTTOMLEFT", 0, -10)
   add.tooltip = "A name (Name-Realm) and the spec they play; add more specs afterward"
@@ -7487,7 +7513,7 @@ function UI:BuildSettings_bosses(f)
     if ns.BossWindow.frame then ns.BossWindow:ApplyGeometry() end
   end)
   reset:SetPoint("LEFT", open, "RIGHT", 8, 0)
-  Note(f, 8, y - 36, 540, "Edit a boss's notes from the window's Edit button or the Dungeons tab. Your edits are kept when the addon updates; the card tells you when the built-in version has changed.")
+  Note(f, 8, y - 36, 540, "Edit a boss's notes from the window's Edit button or the Dungeon tab. Your edits are kept when the addon updates; the card tells you when the built-in version has changed.")
 end
 
 function UI:BuildSettings_appearance(f)

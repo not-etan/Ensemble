@@ -618,10 +618,11 @@ function ns:ResetDB()
   -- What's new stays seen (a reset isn't an update); the tour and tips start over.
   if ns.WhatsNew and ns.WhatsNew.Parse(ns.VERSION) then EnsembleDB.lastSeenVersion = ns.VERSION end
   EnsembleDB.tipsBaseline = true   -- History is empty now, so the first-key tip stays for the next key
-  -- Session state that would otherwise outlive the reset: assignments and key levels set by
-  -- hand, and the boss window's progress through the current key.
+  -- Session state that would otherwise outlive the reset: assignments, key levels and the party's
+  -- dungeon set by hand, a deleted comp, and the boss window's progress through the current key.
   if ns.Assignments and ns.Assignments.ClearOverrides then ns.Assignments:ClearOverrides() end
   self:ClearKeyLevels()
+  self.state.liveDungeon, self.state.deletedComp = "AUTO", nil
   -- The key being recorded is gone with the old data, so History will never finish it:
   -- let go of the roster tracker it held (1.7.2; it kept its events and inspects until /reload).
   if ns.Tracker and ns.Tracker.IsHeldBy and ns.Tracker:IsHeldBy("history") then ns.Tracker:Release("history") end

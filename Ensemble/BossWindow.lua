@@ -546,7 +546,7 @@ ns:On("ASSIGNMENTS_CHANGED", function() BW:QueueRefresh() end)
 ns:On("TRASH_CHANGED", function() BW:QueueRefresh() end)
 
 ---------------------------------------------------------------------------
--- Editor (shared by the window and the Dungeons tab)
+-- Editor (shared by the window and the Dungeon tab)
 ---------------------------------------------------------------------------
 function UI:OpenBossEditor(dk, i)
   local BC = ns.BossCards

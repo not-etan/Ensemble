@@ -2538,7 +2538,7 @@ do
   ed.edit:SetText("TANK: my note"); ed.save:Click(); RunTimers()   -- the window redraws next frame (1.5.0, C3)
   ok(BC:IsEdited("RubyLifePools", 1) and BW.title:GetText():find("(edited)", 1, true), "editor saves; the window marks it edited")
   BC:Reset("RubyLifePools", 1)
-  -- Dungeons tab
+  -- Dungeon tab
   nsB.UI:Show("dungeons"); nsB.UI:SetPrimerPick("TempleOfSethraliss"); nsB.UI:RefreshPrimer(); RunTimers()
   local pt = {}
   local L = nsB.UI.pp.asks
@@ -2759,7 +2759,7 @@ do
     "an applicant who closes the last gap says so: " .. tostring(by.Cleanser.headline))
   -- Data date
   UIE:Show("dungeons"); RunTimers()
-  ok(UIE.pp.asks.pool[1]._text:find("checked against Blizzard's hotfixes through", 1, true), "Dungeons tab shows how current the data is")
+  ok(UIE.pp.asks.pool[1]._text:find("checked against Blizzard's hotfixes through", 1, true), "Dungeon tab shows how current the data is")
   ok(nsE.Report:Build():find(nsE.Dungeons.DATA_CHECKED, 1, true), "bug report states the data date")
   nsE.state.keyLevelOverride = nil
   -- Tour: starts on the first plain open, steps through, remembered
@@ -11313,8 +11313,47 @@ do
 end
 
 -- 98. Small fixes
--- (slot 98 start)
--- (slot 98 end)
+do
+  EnsembleDB = nil
+  local e = boot()
+  local UI, A = e.UI, e.Analysis
+  -- A deleted comp can be brought back from the Saved menu; a reset forgets it.
+  local menu
+  local realMenu = UI.ShowMenu
+  UI.ShowMenu = function(_, _, items) menu = items end
+  local function entry(pattern)
+    UI:OpenSavedMenu(nil)
+    for _, it in ipairs(menu) do if it.text:find(pattern) then return it end end
+  end
+  UI:Build()
+  local comp = { name = "Fortress", slots = { 73, 65, 63, 71, 259 }, dungeon = "KingsRest", created = 5 }
+  e.db.savedComps = { comp }
+  ok(not entry("Bring back"), "98: nothing to bring back before a delete")
+  UI:DeleteSavedComp(comp)
+  ok(#e.db.savedComps == 0 and entry("Bring back.*Fortress"), "98: a deleted comp is offered in the Saved menu")
+  e.db.savedComps[1] = { name = "Fortress", slots = { 73 }, created = 6 }
+  entry("Bring back").onClick()
+  ok(#e.db.savedComps == 2 and e.db.savedComps[2] == comp and comp.name == "Fortress (2)" and comp.slots[5] == 259 and comp.dungeon == "KingsRest",
+    "98: it comes back whole, and never under a name in use")
+  ok(not entry("Bring back"), "98: once")
+  UI:DeleteSavedComp(comp)
+  e.state.liveDungeon = "KingsRest"
+  e:ResetDB()
+  ok(not entry("Bring back") and e.state.liveDungeon == "AUTO", "98: a reset forgets the deleted comp and the party's picked dungeon")
+  UI.ShowMenu = realMenu
+
+  -- A rating's total is the same whatever order the gaps are listed in.
+  local realParts = A.LadderParts
+  local function total(...)
+    local parts = {}
+    for i, v in ipairs({ ... }) do parts[i] = { points = v } end
+    A.LadderParts = function() return parts, 0 end
+    return A:LadderTotal({}, 10)
+  end
+  ok(0.1 + 0.2 + 0.3 ~= 0.3 + 0.2 + 0.1 and total(0.1, 0.2, 0.3) == total(0.3, 0.2, 0.1), "98: ladder points add up the same in any order")
+  A.LadderParts = realParts
+  EnsembleDB = nil
+end
 
 -- 99. Key level control and what changes
 -- (slot 99 start)

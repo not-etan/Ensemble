@@ -99,7 +99,7 @@ local _, ns = ...
 local DD = { list = {}, order = {} }
 ns.Dungeons = DD
 
--- How current the game data is: shown in the Dungeons tab, Settings > Data, /ens report and
+-- How current the game data is: shown in the Dungeon tab, Settings > Data, /ens report and
 -- /ens report. Update both with every data pass.
 DD.DATA_PATCH = "12.1.7"
 DD.DATA_CHECKED = "December 21, 2026"   -- newest hotfix post the data was checked against
