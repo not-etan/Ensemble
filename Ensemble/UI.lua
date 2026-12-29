@@ -5268,9 +5268,13 @@ function UI:RenderApplicantDetail(list, ctx, ev, pinned, pinned2, gone)
     list:Add(HEX.muted .. "Pick the dungeon above (or list your group for it) to rate fit for the specific key.|r", { indent = 4, size = 11 })
   end
 
-  if #ev.notes > 0 or ev.idealPick then
+  local partners = ns.ApplicantFit:BestPartners(ctx, ev)
+  if #ev.notes > 0 or ev.idealPick or partners then
     list:Header("Notes")
     for _, n in ipairs(ev.notes) do list:Add(HEX.muted .. n .. "|r", { indent = 4, size = 11, gap = 2 }) end
+    if partners then
+      list:Add(HEX.muted .. "Best way to fill the rest after inviting: " .. table.concat(partners, ", ") .. "|r", { indent = 4, size = 11, gap = 2 })
+    end
     if ev.idealPick then
       list:Add(HEX.muted .. "Ideal pick for this slot: |r" .. ev.idealPick, { indent = 4, size = 11 })
     end

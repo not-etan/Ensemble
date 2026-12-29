@@ -113,6 +113,7 @@ local function JoinNatural(list)
   if #list == 2 then return list[1] .. " and " .. list[2] end
   return table.concat(list, ", ", 1, #list - 1) .. " and " .. list[#list]
 end
+Analysis.JoinNatural = JoinNatural
 
 ---------------------------------------------------------------------------
 -- Generic analysis (Feature 4)

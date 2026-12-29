@@ -48,7 +48,7 @@ ns.ApplicantFit = Fit
 local A, UD, DD -- resolved lazily
 
 local ROLES = { "TANK", "HEALER", "DAMAGER" }
-local LOOKAHEAD_POOL = 5      -- specs per role considered when simulating the remaining slots
+local LOOKAHEAD_POOL = 5      -- classes per role considered when simulating the remaining slots
 local ROLE_NAME = { TANK = "Tank", HEALER = "Healer", DAMAGER = "DPS" }
 local SLOTS_PER_ROLE = { TANK = 1, HEALER = 1, DAMAGER = 3 }
 
@@ -227,15 +227,16 @@ end
 -- Returns { status = "ready"|"thin"|"missing", missing = {labels}, thin = {labels},
 --           slots = open slots left, text = full line, brief = thin count only,
 --           short = compact form for narrow rows }
+-- ready (optional): the Readiness of `r`, when the caller has it already.
 ---------------------------------------------------------------------------
 local function SlotsText(n)
   if not n or n <= 0 then return "" end
   return ", " .. n .. " slot" .. (n == 1 and "" or "s") .. " open"
 end
 
-function Fit:GroupAfter(r, settings, slots)
+function Fit:GroupAfter(r, settings, slots, ready)
   Init()
-  local ready = A:Readiness(r, settings)
+  ready = ready or A:Readiness(r, settings)
   local miss, thin = {}, {}
   for _, row in ipairs(ready.risks or {}) do
     local label = row.label .. (row.unconfirmed and " (unconfirmed)" or "")
@@ -304,6 +305,17 @@ local function Concat(a, b)
   return out
 end
 
+-- The classes these members already fill each role with: { ["DAMAGER:MAGE"] = true }.
+function Fit.ClassesInRoles(members)
+  local out = {}
+  for _, m in ipairs(members) do
+    local p = m.specID and UD:GetSpec(m.specID)
+    local role, cls = A.MemberRole(m), p and p.class or m.classFile
+    if role and cls then out[role .. ":" .. cls] = true end
+  end
+  return out
+end
+
 function Fit:BuildContext(members, dungeonKey, settings, keyLevel)
   Init()
   settings = settings or ns.db.settings
@@ -313,6 +325,7 @@ function Fit:BuildContext(members, dungeonKey, settings, keyLevel)
   ctx.basePenalty = A:Penalty(ctx.base, keyLevel)
   ctx.baseLadder = A:LadderTotal(ctx.base, keyLevel)   -- what pick ratings measure (1.6.5)
   ctx.baseCritical = Fit.CriticalGaps(ctx.base)
+  ctx.baseReady = A:Readiness(ctx.base, settings)   -- the group's needs as it is
   ctx.open = self:OpenRoles(members)
   -- Reserved slots (1.5.0) count as members; an applicant whose role has no open slot because
   -- of one rates Poor, with that as the reason.
@@ -349,14 +362,18 @@ function Fit:BuildContext(members, dungeonKey, settings, keyLevel)
     -- Critical-gap floors (positions 0-1): a full closer rates at least as high as the best
     -- spec of the role that doesn't fully close one; a partial closer at least the partial share.
     ctx.critFloor[role], ctx.critPartialFloor[role] = Fit.CritFloors(lgains, best, worst)
-    -- Candidate pool for "fill the remaining slots" lookahead: the most useful specs only,
-    -- which keeps the greedy search to a few dozen analyses per applicant.
+    -- Candidate pool for "fill the remaining slots" lookahead: the best spec of the most useful
+    -- classes only (never one that fills the role already), which keeps the greedy search to a
+    -- few analyses per slot.
     table.sort(gains, function(x, y) if x.gain ~= y.gain then return x.gain > y.gain end return x.specID < y.specID end)
     ctx.pool = ctx.pool or {}
-    ctx.pool[role] = {}
-    for i = 1, math.min(LOOKAHEAD_POOL, #gains) do ctx.pool[role][i] = gains[i].specID end
+    local pool, taken = {}, Fit.ClassesInRoles(members)
+    ctx.pool[role] = pool
+    for _, x in ipairs(gains) do
+      local key = role .. ":" .. UD:GetSpec(x.specID).class
+      if #pool < LOOKAHEAD_POOL and not taken[key] then taken[key] = true; pool[#pool + 1] = x.specID end
+    end
   end
-  ctx.idealPenalty, ctx.idealFill = self:GreedyFill(ctx, members, ctx.open)
   -- Class -> existing member label, for overlap notes.
   ctx.classes = {}
   for _, m in ipairs(ctx.base.members) do
@@ -368,29 +385,35 @@ end
 -- The scale for a premade (1.6.5): the ladder gain of the best and of the weakest group that
 -- could fill the premade's roles, each found greedily (the best single pick, then its best
 -- partner, and so on; the same for the weakest). Cached with the context per premade shape
--- (its roles), since every premade of that shape shares it. Returns { best, worst, bestNames,
--- worstNames }. Measured November 11, 2026: the greedy best pair was within a quarter ladder
--- point of the true best pair in 10 of 12 groups.
+-- (its roles), since every premade of that shape shares it, and per group tried, since shapes
+-- share their first picks. Returns { best, worst, bestNames, worstNames }. Measured November 11,
+-- 2026: the greedy best pair was within a quarter ladder point of the true best pair in 10 of 12
+-- groups.
 function Fit:PremadeRange(ctx, roles)
   local sorted = {}
   for i, r in ipairs(roles) do sorted[i] = r end
   table.sort(sorted)
   local key = table.concat(sorted, ",")
-  ctx.premadeRange = ctx.premadeRange or {}
+  ctx.premadeRange, ctx.tried = ctx.premadeRange or {}, ctx.tried or {}
   if ctx.premadeRange[key] then return ctx.premadeRange[key] end
   local function Fill(sign)
     local cur = Concat(ctx.members, {})
     local left = {}
     for _, r in ipairs(sorted) do left[r] = (left[r] or 0) + 1 end
-    local names, total = {}, 0
-    for _ = 1, #sorted do
+    local names, total, sofar = {}, 0, ""
+    for step = 1, #sorted do
       local pickGain, pickSpec, pickRole
       for _, role in ipairs(ROLES) do
         if (left[role] or 0) > 0 then
           for _, specID in ipairs(UD:SpecsForRole(role)) do
-            cur[#cur + 1] = { specID = specID }
-            local g = ctx.baseLadder - A:LadderTotal(A:Analyze(cur, ctx.dungeonKey, ctx.settings, ctx.opts), ctx.keyLevel)
-            cur[#cur] = nil
+            -- The first pick alone: what BuildContext worked out for every spec.
+            local try = sofar .. specID
+            local g = step == 1 and ctx.specGain[specID] or ctx.tried[try]
+            if not g then
+              cur[#cur + 1] = { specID = specID }
+              g = ctx.baseLadder - A:LadderTotal(A:Analyze(cur, ctx.dungeonKey, ctx.settings, ctx.opts), ctx.keyLevel)
+              cur[#cur], ctx.tried[try] = nil, g
+            end
             if not pickGain or sign * g > sign * pickGain then pickGain, pickSpec, pickRole = g, specID, role end
           end
         end
@@ -398,6 +421,7 @@ function Fit:PremadeRange(ctx, roles)
       if not pickSpec then break end
       cur[#cur + 1] = { specID = pickSpec }
       left[pickRole] = left[pickRole] - 1
+      sofar = sofar .. pickSpec .. ","
       names[#names + 1] = UD:SpecName(pickSpec) .. " " .. UD:ClassName(UD:GetSpec(pickSpec).class)
       total = pickGain
     end
@@ -411,41 +435,99 @@ function Fit:PremadeRange(ctx, roles)
   return range
 end
 
--- Greedily fill `open` role slots with the spec that lowers the penalty most at each step.
--- Returns the final penalty and the list of picked spec IDs.
+-- Greedily fill `open` role slots with the spec that lowers the penalty most at each step, never
+-- a class twice in a role. Returns the list of picked spec IDs and the analysis of the filled
+-- group (nil when nothing was open).
 function Fit:GreedyFill(ctx, members, open, memoKey)
-  if memoKey and ctx.greedyMemo and ctx.greedyMemo[memoKey] then
-    local m = ctx.greedyMemo[memoKey]
-    return m[1], m[2]
-  end
-  local cur = Concat(members, {})
+  local memo = memoKey and ctx.greedyMemo and ctx.greedyMemo[memoKey]
+  if memo then return memo[1], memo[2] end
+  local cur, taken = Concat(members, {}), Fit.ClassesInRoles(members)
   local left = {}
   for r, n in pairs(open) do left[r] = n end
-  local picks = {}
-  local penalty = A:Penalty(A:Analyze(cur, ctx.dungeonKey, ctx.settings, ctx.opts), ctx.keyLevel)
+  local picks, filled = {}, nil
   while true do
-    local bestP, bestSpec, bestRole
+    local bestP, bestSpec, bestRole, bestR
     for _, role in ipairs(ROLES) do
       if (left[role] or 0) > 0 then
         for _, specID in ipairs(ctx.pool[role] or {}) do
-          cur[#cur + 1] = { specID = specID }
-          local p = A:Penalty(A:Analyze(cur, ctx.dungeonKey, ctx.settings, ctx.opts), ctx.keyLevel)
-          cur[#cur] = nil
-          if not bestP or p < bestP then bestP, bestSpec, bestRole = p, specID, role end
+          if not taken[role .. ":" .. UD:GetSpec(specID).class] then
+            cur[#cur + 1] = { specID = specID }
+            local r = A:Analyze(cur, ctx.dungeonKey, ctx.settings, ctx.opts)
+            local p = A:Penalty(r, ctx.keyLevel)
+            cur[#cur] = nil
+            if not bestP or p < bestP then bestP, bestSpec, bestRole, bestR = p, specID, role, r end
+          end
         end
       end
     end
     if not bestSpec then break end
     cur[#cur + 1] = { specID = bestSpec }
-    picks[#picks + 1] = bestSpec
+    picks[#picks + 1], filled = bestSpec, bestR
+    taken[bestRole .. ":" .. UD:GetSpec(bestSpec).class] = true
     left[bestRole] = left[bestRole] - 1
-    penalty = bestP
   end
   if memoKey then
     ctx.greedyMemo = ctx.greedyMemo or {}
-    ctx.greedyMemo[memoKey] = { penalty, picks }
+    ctx.greedyMemo[memoKey] = { picks, filled }
   end
-  return penalty, picks
+  return picks, filled
+end
+
+-- The best way to fill the slots still open once this application is in: { "Arcane Mage", ... },
+-- nil when nothing is left to fill. Worked out when somebody reads it (their details, or the
+-- headline with one slot left): it takes dozens of analyses and never changes the rating.
+-- Second return: the picked specs and the analysis of the filled group.
+function Fit:BestPartners(ctx, ev)
+  if ev.roleConflict or not ev.openAfter then return nil end
+  -- Memo key: applicants with the same specs (a common case) share the look-ahead.
+  local sig, open = {}, ev.openAfter
+  for _, a in ipairs(ev.adds) do sig[#sig + 1] = tostring(a.specID or a.classFile) end
+  table.sort(sig)
+  local memo = table.concat(sig, ",") .. "|" .. (open.TANK or 0) .. (open.HEALER or 0) .. (open.DAMAGER or 0)
+  local picks, filled = self:GreedyFill(ctx, Concat(ctx.members, ev.adds), open, memo)
+  if not picks[1] then return nil end
+  local names = {}
+  for _, sid in ipairs(picks) do names[#names + 1] = UD:SpecName(sid) .. " " .. UD:ClassName(UD:GetSpec(sid).class) end
+  ev.bestPartners = names
+  return names, picks, filled
+end
+
+-- With one slot left: what it has to bring for the group to have nothing missing, and the best
+-- pick that does ("Battle resurrection and Bloodlust / Heroism (e.g. Feral Druid)"). nil when
+-- nothing is missing, or the best pick for the slot leaves something missing.
+function Fit:LastSlotNeeds(ctx, ev, ready)
+  local slots = 0
+  for _, n in pairs(ev.openAfter or {}) do slots = slots + n end
+  if slots ~= 1 or ev.groupAfter.status ~= "missing" then return nil end
+  -- No pick that could answer every missing need, itself or another way: nothing to look for.
+  local able = false
+  for role, n in pairs(ev.openAfter) do
+    for _, specID in ipairs(n > 0 and ctx.pool[role] or {}) do
+      local p, all = UD:GetSpec(specID), true
+      for _, row in ipairs(ready.risks) do
+        if row.status == "missing" then
+          local any = false
+          for _, k in ipairs(row.coverKeys) do any = any or UD:Sources(p, k, ctx.settings) ~= nil end
+          for _, a in ipairs(row.altKeys or {}) do any = any or UD:Sources(p, a.key, ctx.settings) ~= nil end
+          all = all and any
+        end
+      end
+      able = able or all
+    end
+  end
+  if not able then return nil end
+  local names, picks, filled = self:BestPartners(ctx, ev)
+  if not names or A:Readiness(filled, ctx.settings).counts.missing > 0 then return nil end
+  local p, brings, labels = UD:GetSpec(picks[1]), true, {}
+  for _, row in ipairs(ready.risks) do
+    if row.status == "missing" then
+      labels[#labels + 1] = row.label
+      if not UD:Sources(p, row.cap, ctx.settings) then brings = false end
+    end
+  end
+  -- They answer it another way: with one need the need alone is still right, without an example.
+  if not brings and #labels > 1 then return nil end
+  return A.JoinNatural(labels) .. (brings and (" (e.g. " .. names[1] .. ")") or "")
 end
 
 ---------------------------------------------------------------------------
@@ -616,37 +698,13 @@ function Fit:Evaluate(ctx, group)
   -- Utility pick after the critical-gap floor (no experience): drives the headline and coaching.
   ev.immediate = math.max(ev.rawImmediate, ev.critFloor or 0)
 
-  -- Look-ahead (not part of the score): with other slots still open, the best way to fill
-  -- them after inviting, and what the rest of the group would still have to bring.
-  local anyRemaining, slotsLeft = false, 0
-  for _, n in pairs(open) do if n > 0 then anyRemaining = true; slotsLeft = slotsLeft + n end end
-  if anyRemaining and not ev.roleConflict then
-    -- Memo key: applicants with the same specs (a common case) share the lookahead.
-    local sig = {}
-    for _, a in ipairs(adds) do sig[#sig + 1] = tostring(a.specID or a.classFile) end
-    table.sort(sig)
-    local memo = table.concat(sig, ",") .. "|" .. (open.TANK or 0) .. (open.HEALER or 0) .. (open.DAMAGER or 0)
-    local _, fill = self:GreedyFill(ctx, Concat(ctx.members, adds), open, memo)
-    if fill[1] then
-      local names = {}
-      for _, sid in ipairs(fill) do names[#names + 1] = UD:SpecName(sid) .. " " .. UD:ClassName(UD:GetSpec(sid).class) end
-      ev.bestPartners = names
-    end
-    local need
-    if after.dungeon and after.dungeon.gaps then
-      for _, it in ipairs(after.dungeon.gaps) do
-        if it.status == "missing" and not it.unconfirmed then need = UD:CapLabel(it.req.need); break end
-      end
-    end
-    if not need then
-      for _, f in ipairs(after.findings) do
-        if f.severity == "critical" or f.severity == "high" then need = f.short; break end
-      end
-    end
-    ev.dependsOn = need
-  end
-  -- "Group after:" - plain status of the group once they join.
-  ev.groupAfter = self:GroupAfter(after, ctx.settings, ev.roleConflict and 0 or slotsLeft)
+  -- The slots still open once they're in: for the look-ahead (Fit:BestPartners; not part of the
+  -- score) and "Group after:", the plain status of the group once they join.
+  local slotsLeft = 0
+  for _, n in pairs(open) do slotsLeft = slotsLeft + math.max(0, n) end
+  if slotsLeft > 0 and not ev.roleConflict then ev.openAfter, ev.adds = open, adds end
+  local readyAfter = A:Readiness(after, ctx.settings)
+  ev.groupAfter = self:GroupAfter(after, ctx.settings, ev.roleConflict and 0 or slotsLeft, readyAfter)
 
   local score = ev.rawImmediate
   ev.fitScore = score   -- utility fit alone (the pick score, before the critical-gap rule)
@@ -822,10 +880,8 @@ function Fit:Evaluate(ctx, group)
   if ctx.keyLevel and H.HIGH_KEY_LEVEL and ctx.keyLevel >= H.HIGH_KEY_LEVEL then
     ev.notes[#ev.notes + 1] = string.format("+%d key: thin coverage weighs more than at lower keys.", ctx.keyLevel)
   end
-  if ev.bestPartners then
-    ev.notes[#ev.notes + 1] = "Best way to fill the rest after inviting: " .. table.concat(ev.bestPartners, ", ")
-  end
-  if ctx.bestSpec[roles[1]] and score < H.FIT_GREAT and not ev.roleConflict and not ev.flat then
+  if ctx.bestSpec[roles[1]] and score < H.FIT_GREAT and not ev.roleConflict and not ev.flat
+     and ctx.bestSpec[roles[1]] ~= group.members[1].specID then
     local bs = ctx.bestSpec[roles[1]]
     ev.idealPick = UD:SpecName(bs) .. " " .. UD:ClassName(UD:GetSpec(bs).class)
   end
@@ -876,8 +932,9 @@ function Fit:Evaluate(ctx, group)
       -- set above (fills the last gap)
     elseif strongFix then
       ev.headline = strongFix.text
-    elseif ev.dependsOn and (ev.immediate or 0) < DD.HEURISTICS.FIT_GOOD and ev.bestPartners then
-      ev.headline = "OK if the last slot brings " .. ev.dependsOn .. " (e.g. " .. ev.bestPartners[1] .. ")"
+    elseif (ev.immediate or 0) < DD.HEURISTICS.FIT_GOOD then
+      local need = self:LastSlotNeeds(ctx, ev, readyAfter)
+      if need then ev.headline = "OK if the last slot brings " .. need end
     end
   end
   if not ev.headline then
