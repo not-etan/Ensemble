@@ -191,7 +191,8 @@ do
   for _, c in ipairs(UD:GetSpec(73).cc) do if c.name == "Shockwave" then sw = sw + 1 end end
   ok(sw == 1 and hasCC(73, "Disrupting Shout"), "Prot Warrior: one Shockwave, plus Disrupting Shout")
   local mmI = hasCC(254, "Intimidation")
-  ok(mmI and not mmI.pet and UD:GetSpec(254).caps.external_defensive == nil, "Marksmanship: petless Intimidation, no pet external")
+  local ros = UD:GetSpec(254).caps.external_defensive[1]
+  ok(mmI and not mmI.pet and ros.name == "Roar of Sacrifice" and ros.talent and not ros.pet, "Marksmanship: petless Intimidation and Roar of Sacrifice")
   ok(UD:GetSpec(253).caps.freedom[1].conditional == "Cunning pet out", "BM Master's Call needs a Cunning pet")
   ok(UD:GetSpec(66).caps.battle_rez and UD:GetSpec(70).caps.battle_rez, "Intercession on every Paladin spec")
   ok(names(UD:GetSpec(66).caps.interrupt):find("Avenger's Shield", 1, true), "Prot Paladin: Avenger's Shield interrupt")
@@ -13085,7 +13086,7 @@ do
   ok(ev.groupAfter.text:find("2 missing (Battle resurrection, Disease dispel),", 1, true) and ev.groupAfter.text:find("1 slot open", 1, true), "AN-1: the same two needs as Group after: " .. ev.groupAfter.text)
   ev = judge(G("Windwalker MONK", "Protection WARRIOR", "Elemental SHAMAN"), "VoidscarArena", 3, G("Mistweaver MONK"))
   ok(ev.headline == "OK if the last slot brings Battle resurrection (e.g. Feral Druid)", "AN-1: not \"brings no battle rez\": " .. ev.headline)
-  ev = judge(G("Vengeance DEMONHUNTER", "Marksmanship HUNTER", "Subtlety ROGUE"), "RubyLifePools", 10, G("Elemental SHAMAN"))
+  ev = judge(G("Vengeance DEMONHUNTER", "Fire MAGE", "Subtlety ROGUE"), "RubyLifePools", 10, G("Elemental SHAMAN"))
   ok(ev.headline:find("Battle resurrection, Magic dispel and External defensive (e.g.", 1, true), "AN-1: three needs read as a list: " .. ev.headline)
   local lastSlot, wrong = 0, nil
   for _, dk in ipairs(DD.order) do
@@ -13152,7 +13153,7 @@ do
   ok(line(reasons("KingsRest", "DAMAGER", "SHAMAN", "Holy PRIEST", "Protection WARRIOR", "Arms WARRIOR"), "brings your kick count up to what Kings' Rest wants"), "AN-4: suggestions: the third completes it")
 
   -- AN-5: nobody is credited with a need they can't do.
-  ev = judge(G("Restoration SHAMAN", "Marksmanship HUNTER"), "MurderRow", 12, G("Protection WARRIOR"))
+  ev = judge(G("Restoration SHAMAN", "Fire MAGE"), "MurderRow", 12, G("Protection WARRIOR"))
   ok(line(ev.dungeonFixes, "Heartstop Poison with an external defensive") and not line(ev.dungeonFixes, "Poison dispel"), "AN-5: a Warrior has no Poison dispel: " .. plain(ev.headline))
   ok(line(ev.breakdown, "Heartstop Poison with an external defensive") and not line(ev.breakdown, "Poison dispel"), "AN-5: nor in the points")
   why = reasons("RubyLifePools", "TANK", "MONK", "Fire MAGE")
@@ -13286,7 +13287,7 @@ do
   local off2 = {}
   for k, v in pairs(defs) do off2[k] = v end
   off2.countTalentSources = false
-  local two, three = G("Vengeance DEMONHUNTER", "Feral DRUID"), G("Vengeance DEMONHUNTER", "Feral DRUID", "Subtlety ROGUE")
+  local two, three = G("Blood DEATHKNIGHT", "Feral DRUID"), G("Blood DEATHKNIGHT", "Feral DRUID", "Subtlety ROGUE")
   local q2, q3 = A:Readiness(A:Analyze(two, "RubyLifePools", off2), off2), A:Readiness(A:Analyze(three, "RubyLifePools", off2), off2)
   ok(q2.rows.aoe_stop.status == "missing" and q3.rows.aoe_stop.status == "missing", "AN-19 j: a stopper doesn't turn AoE stop into a gap: " .. q2.rows.aoe_stop.status)
   -- UI-11
@@ -14575,7 +14576,49 @@ do
 end
 
 -- 110. Data check: classes
---- (slot 110)
+do
+  EnsembleDB = nil
+  local ns = boot()
+  local UD, A, LF = ns.UD, ns.Analysis, ns.ListingFit
+  local set = ns.db.settings
+  local off = setmetatable({ countTalentSources = false }, { __index = set })
+  local function src(id, cap, name) for _, e in ipairs(UD:GetSpec(id).caps[cap] or {}) do if e.name == name then return e end end end
+  local function finding(ids, key, s)
+    local g = {}
+    for i, id in ipairs(ids) do g[i] = { specID = id, role = UD:GetSpec(id).role, classFile = UD:GetSpec(id).class, label = "P" .. i } end
+    for _, f in ipairs(A:Analyze(g, nil, s or set).findings) do if f.text:find(key, 1, true) then return f end end
+  end
+
+  -- An AoE stop a second talent makes: Blind with Airborne Irritant, Intimidation with Guttural Roar.
+  for _, id in ipairs({ 259, 260, 261 }) do
+    local e, one = src(id, "aoe_stop", "Blind (Airborne Irritant)"), src(id, "stop", "Blind")
+    ok(e and e.talent and not e.pet and one and one.talent, "classes: Rogue " .. id .. ": Blind stops one, with Airborne Irritant several")
+  end
+  for id, pet in pairs({ [253] = true, [254] = false, [255] = true }) do
+    local e = src(id, "aoe_stop", "Intimidation (Guttural Roar)")
+    ok(e and e.talent and (e.pet or false) == pet and src(id, "stop", "Intimidation"), "classes: Hunter " .. id .. ": Intimidation with Guttural Roar is an AoE stop")
+  end
+  ok(not finding({ 259, 260, 261 }, "No AoE stop") and not finding({ 254 }, "No AoE stop"), "classes: a Rogue or a Hunter can bring the group's AoE stop")
+  ok(finding({ 259, 254 }, "No AoE stop", off), "classes: not when optional talents don't count")
+  ok(UD:SpellID("Blind (Airborne Irritant)") == 2094 and UD:SpellID("Intimidation (Guttural Roar)") == 19577, "classes: with the ability's own icon")
+  -- Knowing Blind doesn't prove the second talent.
+  local known0 = IsPlayerSpell
+  IsPlayerSpell = function() return true end
+  local mine = LF:PlayerProfile(259)
+  IsPlayerSpell = known0
+  ok(mine.caps.stop[2].name == "Blind" and not mine.caps.stop[2].talent, "classes: your Blind is certain once you know it")
+  ok(mine.caps.aoe_stop[1].name == "Blind (Airborne Irritant)" and mine.caps.aoe_stop[1].talent, "classes: its AoE stop stays a maybe")
+
+  -- Vengeance: Sigil of Chains is no talent since 12.1, so it counts with optional talents off.
+  ok(not UD:IsSoft(src(581, "aoe_stop", "Sigil of Chains")) and not UD:IsSoft(src(581, "knockback", "Sigil of Chains")), "classes: Sigil of Chains is certain")
+  ok(not finding({ 581 }, "No AoE stop", off) and not finding({ 581 }, "No stop-capable CC", off), "classes: and answers a stop without counting talents")
+
+  -- Evoker: Zephyr speeds up the group as well.
+  for _, id in ipairs({ 1467, 1468, 1473 }) do
+    ok(src(id, "movement", "Zephyr") and src(id, "group_defensive", "Zephyr"), "classes: Evoker " .. id .. ": Zephyr is speed and a group defensive")
+  end
+  ok(not finding({ 1467 }, "No group movement-speed cooldown"), "classes: so an Evoker's group has a speed cooldown")
+end
 
 -- 111. Data check: Altar of Fangs, Murder Row, Voidscar Arena, The Blinding Vale
 -- (December 29, 2026: Method.gg, Icy Veins, Raider.IO's boss guides and every hotfix post since 12.1.)

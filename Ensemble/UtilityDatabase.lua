@@ -324,7 +324,9 @@ local function A(name, opts)
   t.name = name
   return t
 end
--- CC: type, aoe, stop (can end a channel)
+-- CC: type, aoe, stop (can end a channel). `aoe` can also be the name of an optional talent that
+-- makes a single-target ability hit nearby enemies: the AoE stop is then listed with that talent
+-- behind it, "Blind (Airborne Irritant)", like the soothes that need one.
 local function CC(name, ccType, opts)
   local t = A(name, opts)
   t.type = ccType
@@ -406,7 +408,10 @@ local CLASSES = {
       dispel_bleed = { A("Cauterizing Flame", TAL) },
       -- Oppressing Roar removes Enrage only with the Overawe talent.
       soothe = { A("Oppressing Roar (Overawe)", TAL) },
+      -- Zephyr: 20% less AoE damage taken, and it "increases the movement speed of you and your 4
+      -- nearest allies for a short duration" (Wowhead's 12.1.0 Devastation guide).
       group_defensive = { A("Zephyr", TAL) },
+      movement = { A("Zephyr", TAL) },
     },
     cc = {
       CC("Wing Buffet / Tail Swipe", "knockback", { aoe = true, stop = true }),
@@ -426,7 +431,10 @@ local CLASSES = {
       external_defensive = { A("Roar of Sacrifice (pet)", { pet = true, talent = true }) },
     },
     cc = {
-      CC("Intimidation", "stun", { stop = true, pet = true, talent = true }),
+      -- Guttural Roar (choice with Territorial Instincts): "Intimidation now additionally stuns
+      -- nearby enemies for 1 second" (Wowhead's 12.1.7 Beast Mastery and Marksmanship guides);
+      -- "with a Talent, it can also be an AoE stop" (Icy Veins' 12.1.7 Mythic+ pages, every spec).
+      CC("Intimidation", "stun", { aoe = "Guttural Roar", stop = true, pet = true, talent = true }),
       CC("Freezing Trap", "incapacitate", { stop = true }),
       CC("Binding Shot", "root", { aoe = true, talent = true }),
     },
@@ -511,7 +519,9 @@ local CLASSES = {
     },
     cc = {
       CC("Kidney Shot", "stun", { stop = true }),
-      CC("Blind", "disorient", { stop = true, talent = true }),
+      -- Airborne Irritant (choice with Gouge) makes Blind hit all enemies near the target: "an AoE
+      -- interrupt" on Icy Veins' 12.1.7 Mythic+ pages of all three specs (since Blizzard's 12.0.5 notes).
+      CC("Blind", "disorient", { aoe = "Airborne Irritant", stop = true, talent = true }),
       CC("Gouge", "incapacitate", { stop = true, talent = true }),
       CC("Sap", "incapacitate", {}),
     },
@@ -579,8 +589,10 @@ local SPECS = {
   -- Demon Hunter. Devourer is new in Midnight.
   [577] = { class = "DEMONHUNTER", name = "Havoc",     role = "DAMAGER", range = "melee" },
   [581] = { class = "DEMONHUNTER", name = "Vengeance", role = "TANK",    range = "melee",
+            -- 12.1 (Blizzard's notes): "Sigil of Chains is now learned at level 35 and is no longer a
+            -- talent"; Sigil of Silence replaces Sigil of Misery when it's taken.
             addCC = { CC("Sigil of Silence", "silence", { aoe = true, stop = true, talent = true }),
-                      CC("Sigil of Chains", "knockback", { aoe = true, stop = true, talent = true }) } },
+                      CC("Sigil of Chains", "knockback", { aoe = true, stop = true }) } },
   -- Devourer (spec 1480, confirmed by /ens verify): Void Nova replaces Chaos Nova. Range and
   -- primary stat aren't stated in the guide; ranged Intellect is assumed.
   [1480] = { class = "DEMONHUNTER", name = "Devourer", role = "DAMAGER", range = "ranged",
@@ -618,14 +630,16 @@ local SPECS = {
   -- Hunter
   [253] = { class = "HUNTER", name = "Beast Mastery", role = "DAMAGER", range = "ranged" },
   -- Marksmanship has no pet by default in 12.1 but its own baseline Bloodlust, Harrier's Cry;
-  -- Master's Call through the Cunning talent; Intimidation via its Spotting Eagle (no pet).
+  -- Master's Call through the Cunning talent; Intimidation via its Spotting Eagle (no pet);
+  -- Roar of Sacrifice too: a class talent whose pet limits don't apply "if you are not using a pet
+  -- as Marksmanship" (Icy Veins' 12.1.7 spell list; also in Wowhead's 12.1.7 guide).
   -- Bursting Shot was removed in Midnight (12.0); Scatter Shot is PvP-only in 12.1.
   [254] = { class = "HUNTER", name = "Marksmanship",  role = "DAMAGER", range = "ranged",
             set = { bloodlust = { A("Harrier's Cry") },
-                    freedom = { A("Master's Call", TAL) } },
-            remove = { "external_defensive" },
+                    freedom = { A("Master's Call", TAL) },
+                    external_defensive = { A("Roar of Sacrifice", TAL) } },
             removeCC = { "Intimidation" },
-            addCC = { CC("Intimidation", "stun", { stop = true, talent = true }) } },
+            addCC = { CC("Intimidation", "stun", { aoe = "Guttural Roar", stop = true, talent = true }) } },
   [255] = { class = "HUNTER", name = "Survival",      role = "DAMAGER", range = "melee",
             set = { interrupt = { A("Muzzle", CORE) } } },
   -- Mage
@@ -730,7 +744,9 @@ local function DeriveCCCaps(profile)
       table.insert(profile.caps.stop, A(c.name, flags))
       if c.aoe then
         profile.caps.aoe_stop = profile.caps.aoe_stop or {}
-        table.insert(profile.caps.aoe_stop, A(c.name, flags))
+        local e = A(c.name, flags)
+        if type(c.aoe) == "string" then e.name, e.talent = c.name .. " (" .. c.aoe .. ")", true end
+        table.insert(profile.caps.aoe_stop, e)
       end
     end
     if c.type == "knockback" then
