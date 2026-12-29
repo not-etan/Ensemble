@@ -7480,7 +7480,7 @@ do
     end
   end
   ok(same, "Highlights.lua matches CHANGELOG.md's Highlights blocks (run tools/make_highlights.py)")
-  ok(fromLog[1] and fromLog[1].version == "1.7.0" and fromLog[#fromLog].version == "1.6.0", "newest first: 1.7.0's highlights, down to 1.6.0's (the first)")
+  ok(fromLog[1] and fromLog[1].version == "1.8.0" and fromLog[#fromLog].version == "1.6.0", "newest first: 1.8.0's highlights, down to 1.6.0's (the first)")
   local showOK = true
   for _, g in ipairs(n0.HIGHLIGHTS) do
     for _, it in ipairs(g.items) do if it.show and not WN.SHOW_ME[it.show] then showOK = false end end

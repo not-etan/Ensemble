@@ -1,13 +1,58 @@
 # Changelog
 
-## Unreleased
-- **Fixed, Best for the open slot:** in Essentials, a class's reason line now names a new raid buff only when it closes no gaps, as intended; the buff is still listed on hover.
-- **Dungeon data, checked again:** checked against Blizzard's hotfixes through December 21; nothing in them changes the data.
-- **Dungeon data:** Murder Row's Chaos Bolt (Lithiel Cinderfury) and Den of Nalorakk's Lightning Bolt from Loa Speaker Nanea now have their own rows, high like the other casts the guides ask you to keep a kick rotation on, so they show in Essentials and get owners on the Plan. Chaos Bolt is on Lithiel's boss card and is one of Fill group's default musts. Altar of Fangs asks for a healing cooldown or group defensive for Blood Sacrifice and Rattle. Kings' Rest's Minion of Zul purge row now names Shadow of Zul's Dark Revelation, which spawns them. Voidscar Arena's Shell Guard and the Blinding Vale's Potad-Toss no longer say to stop them with CC.
-- **Fixed, Invite button:** the Invite button on an applicant now counts invites still waiting for an answer, so it can no longer invite past five players (Fill group already did).
-- **Fixed, pasted comp strings:** a comp name from a pasted string can no longer carry text codes (such as a picture big enough to cover the screen) and is kept to 40 letters. A comp imported that way before is cleaned when you log in.
-- **Fixed, reset during a key:** /ens reset in the middle of a key no longer leaves group tracking running until you /reload.
-- **Faster:** Group Finder search results redraw without re-reading each listing on every scroll, the key's boss objectives are read once per update instead of twice, the open tab no longer redraws on every loading screen while the Mythic+ dungeon list differs from the addon's data, and friend and guild updates are only followed while the friends picker is open.
+## 1.8.0
+### Highlights
+- **Key level next to the dungeon:** set it on Composition, Applicants, Dungeon and Plan. One line tells you what changes at that level and what the next step brings.
+- **Gaps open where they are:** click a gap on Composition to see who covers it, every cast that asks for it and which classes bring it, without leaving Essentials.
+- **Applicants hold still:** while your mouse is over the list nobody moves, so an Invite button can't slide under your click. New applicants wait behind "+ 2 new".
+- **Last time here:** Your brief opens with your last key in that dungeon: the result, where the time went and which boss wiped you.
+- **Simple settings for Fill group:** the settings most hosts need are on one short page, and Advanced has the rest.
+
+### New
+- **Key level:** a control beside the dungeon picker replaces the box that only Applicants had. It's the running key's level while you're in one, else the level you set, else your own keystone's, and the line under it says which. A level you set by hand belongs to that dungeon and goes when you list another one or a key starts. The picker says "auto" when the dungeon was found for you.
+- **What changes at this key level:** one line under the affixes on the Dungeon tab: an affix that starts, thin needs counting for more, Fill group asking for more, and the next level that brings something. Hover it for every step this week.
+- **Composition, Essentials:** clicking a gap opens it in place; "See all needs" under it goes to Everything. The title counts what's missing and what's thin apart.
+- **Boss window:** it fades to 80% in combat instead of 35%, with a slider in Settings > Boss cards. A trash page can be posted now: its critical and high casts with who takes each, a Bloodlust planned there and what nobody covers, in three messages at most.
+- **First open:** one question before the tour, Learning or Expert. Closing it keeps Learning.
+- **Fill group settings:** Simple and Advanced. If you had already changed an advanced setting, the page opens on Advanced; Simple says how many you've changed.
+- **Applicants tab while you're not hosting:** one line on what the tab is for and what to do next, with What we need, Reserve a slot and the settings under it.
+- **The dungeon stays when your group fills:** the listing ends at that moment, and the plan and its posts used to go with it, right before the key. The dungeon and level now stay until you leave the group, list something else or enter another dungeon.
+- **`/ens report`:** compares your own kick, dispel, purge and soothe cooldowns with the game's.
+
+### Fixed
+- **History:** a key that ended after a wipe but before its first boss kill no longer stops the list from drawing.
+- **Stepping out of a key:** going back in continues the same run instead of recording a second one. It's marked NOT FINISHED while you're out, and saved as abandoned when you leave the group, start another key, the group votes to abandon or an hour passes. Runs are kept per character.
+- **Dispels a dungeon never needs:** a dispel type that nothing in the dungeon or this week's affixes asks for is no longer a gap, in the verdict, What we need, suggestions, ratings, Best key, Fill group, posts and History. Neither is one whose casts your group all answers another way, such as Hex with kicks. With no dungeon picked, all four types still count.
+- **Cooldowns:** Restoration Shaman's Wind Shear is 30 seconds, Mass Dispel 2 minutes, Counterspell 25 seconds and Silence 30. Kick orders, ratings and Fill group follow. A cast is never left to a long-cooldown kick alone while someone has a short one.
+- **Class data, checked again:** Rogues (Blind with Airborne Irritant) and Hunters (Intimidation with Guttural Roar) count as AoE stops, Marksmanship brings Roar of Sacrifice, Vengeance's Sigil of Chains always counts, and Zephyr counts as group speed. Demonology's only interrupt is Axe Toss; it dispels Magic with its Imp Lord and purges with Fel Ravager. Mistweaver's Tiger's Lust is a talent. Repentance is gone, as in the game.
+- **Battle rez:** any Paladin's Intercession counts as a thin battle rez, and beside a Death Knight, Druid or Warlock you're no longer told you have only one.
+- **Dungeon data, checked again against the current guides and Blizzard's hotfixes through December 21:**
+  - Murder Row: Curse of Doom, Health Funnel, Fel Rage, Blade Dance and the imps now show before Xathuux, Back to Work! before Zaen, and Corroding Spittle also before Kystia. Chaos Bolt has its own row, on Lithiel's card and in Fill group's default musts. Xathuux's card tells the tank to save a defensive for Legion Strike.
+  - Altar of Fangs: Toxic Atrophy asks for three kicks, one for each of its back-to-back casts. Blood Sacrifice and Rattle ask for a healing cooldown or group defensive.
+  - The Blinding Vale: Kezkitt's Light Bolt has its own row. Grievous Thrash and Thornspike are listed as bleeds, and Disorienting Screech and Hunting Leap also show before Ruia. Potad-Toss no longer says to stop it with CC.
+  - Voidscar Arena: Hulking Claw is a Poison dispel, the notes say what each path asks for, and Shell Guard no longer says to stop it with CC.
+  - Den of Nalorakk: Loa Speaker Nanea's Lightning Bolt has its own row and tooltip.
+  - Kings' Rest: the kick rows say what happens when a cast lands, and Minion of Zul's purge row names Dark Revelation.
+  - Temple of Sethraliss and Ruby Life Pools: Vile Charge is a line for whoever it targets, not the tank; there's a line for whoever gets Chillstorm; tank busters show on Kokia's, Merektha's and the Avatar's cards, and not in trash that has none.
+  - Lindormi's Guidance lasts through +5.
+- **Key level set by hand:** it only counts for the dungeon you set it for, and the running key always wins.
+- **Assignments:** a change you make follows the player when the group changes; your party and the planner each keep their own, and Copy party takes them along. The boss window and Your brief no longer name a player who left.
+- **Fill group:** it finds full groups it used to miss at +12 and up, says when two healers, two tanks or four DPS stand in the way, never plans the friend you're holding a slot for, and follows your listing's own minimum rating and item level when you change them.
+- **Reserved slots:** a slot without a name ends when somebody takes its role, and a friend's slot shows "slot taken" when somebody else has it.
+- **Ratings and suggestions:** they name the gravest gap first, never the same one twice, and tell "covers" from "partly covers". "Why N?" adds up to N. An applicant who applies with a premade too big for your group says so.
+- **Applicants:** Invite can't be clicked for someone who just left, and counts invites still waiting for an answer. "Back to comparison" returns to the two you pinned, and pins stay. A line over the cards says how many applicants there are and how many are hidden.
+- **Posts:** they name the mob when two share a cast's name, name every cast of a need, and say "Nobody can soothe" or "purge" where that's what's missing. Post everything includes the critical and high stops anyone can take. If the group ends in the middle of a post, the rest isn't sent.
+- **Listings:** joining a listed group no longer opens the window or turns on Auto-fill. A `/reload` while you're listed doesn't open it either.
+- **Boss window:** it closes when you leave the dungeon, opens at the top on the pull, keeps its fade after a `/reload` in combat, and shows long names in full.
+- **Boss notes:** text you typed and didn't save is kept until you save or cancel.
+- **Planner:** an unnamed save never replaces another comp, a deleted comp can be brought back from the Saved menu, loading a comp no longer locks the planner, and posting the planner's group while you're in a real one asks for a second click. Copy party names anyone whose spec isn't known yet.
+- **Specs that don't load:** the addon asks again, outside combat, until they do.
+- **Pasted comp strings:** a comp name can no longer carry text codes, such as a picture big enough to cover the screen, and is kept to 40 letters.
+- **Larger text and small windows:** menus, applicant cards, settings rows and the docked panel fit at 125% text; a row that's cut reads in full on hover. Only one pop-up opens at a time.
+- **Saved data:** a damaged value is dropped on its own and never keeps the window from opening. "Clear all keys" says what it does, and every reset shows at once.
+- **`/ens reset` during a key** no longer leaves group tracking running, and `/ens report` never includes another player's text.
+- **Clearer words** in about a hundred places, and one name for the number on an applicant's card: the fit score.
+- **Faster:** changing a setting or having someone join while you host takes about half the time with many applicants, and search results, boss objectives and friend updates are read less often.
 
 ## 1.7.1
 - **Fixed, raid and other listings:** a Group Finder listing for a raid, a quest, PvP or a custom group no longer counts as hosting a key. The Applicant fit panel no longer opens beside the Group Finder for it, its applicants aren't rated (on the Applicants tab, under Composition's slots or in Blizzard's tooltips), and Fill group, Auto-fill and reserved slots stay off; the Applicants tab says why. A Mythic+ key for a dungeon outside Ensemble's data still counts when the game marks it as a dungeon.
