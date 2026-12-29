@@ -1529,7 +1529,7 @@ do
   ok(rt:find("Temple of Sethraliss", 1, true) and rt:find("TIMED", 1, true) and rt:find("Affixes: Fortified", 1, true), "run list rendered")
   ok(dump(nsH.UI.hp.insights):find("1 key recorded", 1, true), "insights rendered")
   nsH.UI.hp.filter = "KingsRest"; nsH.UI:Refresh(); RunTimers()
-  ok(dump(nsH.UI.hp.runs):find("No keys recorded yet", 1, true), "dungeon filter")
+  ok(dump(nsH.UI.hp.runs):find("No Kings' Rest keys recorded yet.", 1, true), "dungeon filter")
   nsH.UI.hp.clear:Click(); nsH.UI.hp.clear:Click(); RunTimers()
   ok(#nsH.db.history == 0, "clear history (two clicks)")
   nsH.UI:Show("history"); RunTimers()
@@ -12693,6 +12693,131 @@ do
   ok(not T.enabled, "UI-23: a raid listing holds nothing")
   LISTING, LISTING_INFO = nil, nil
   UI:Hide(); RunTimers()
+
+  -- UI-5: another subject opens at the top; the same one stays where it was.
+  local function deep(L)   -- scrolled down, in a view too small for the list
+    L.sf.GetHeight = function() return 100 end
+    L.sf:SetVerticalScroll(150)
+  end
+  fresh()
+  UI:Show("dungeons"); RunTimers()
+  UI:SetPrimerPick("AltarOfFangs"); RunTimers()
+  local asks, brief = UI.pp.asks, UI.pp.brief
+  deep(asks); deep(brief)
+  UI:Refresh(); RunTimers()
+  ok(asks.sf:GetVerticalScroll() == 150, "UI-5: a redraw of the same dungeon keeps your place")
+  UI:SetPrimerPick("KingsRest"); RunTimers()
+  ok(asks.sf:GetVerticalScroll() == 0 and brief.sf:GetVerticalScroll() == 0, "UI-5: another dungeon opens at the top: " .. asks.sf:GetVerticalScroll() .. "/" .. brief.sf:GetVerticalScroll())
+  LISTING = "Temple of Sethraliss (Mythic Keystone)"
+  for i, x in ipairs({ { "WARRIOR", "TANK", 73 }, { "SHAMAN", "HEALER", 264 }, { "MAGE", "DAMAGER", 63 } }) do
+    APPLICANTS[i] = { { name = "App" .. i .. "-Realm", class = x[1], role = x[2], spec = x[3], score = 2900 + i * 20, ilvl = 330 } }
+  end
+  UI:SetTab("applicants"); RunTimers()
+  local D = UI.ap.detail
+  deep(D)
+  UI:SelectApplicant(UI.ap.selected); RunTimers()
+  ok(D.sf:GetVerticalScroll() == 150, "UI-5: the same applicant again: your place is kept")
+  UI:SelectApplicant(UI.ap.selected == 3 and 1 or 3); RunTimers()
+  ok(D.sf:GetVerticalScroll() == 0, "UI-5: another applicant opens at the top")
+  deep(D); UI.ap.band:Click(); RunTimers()
+  ok(UI.ap.showPlan == true and D.sf:GetVerticalScroll() == 0, "UI-5: so does the Fill plan")
+  deep(D); UI:SelectApplicant(1); RunTimers(); deep(D)
+  UI:TogglePin(1); UI:TogglePin(2); RunTimers()
+  ok(UI.ap.comparing and D.sf:GetVerticalScroll() == 0, "UI-5: and a comparison")
+  UI:Hide(); RunTimers()
+
+  -- UI-6: History on a dungeon without keys, and what the clear button clears.
+  fresh()
+  ns8.db.history = { { key = "TempleOfSethraliss", level = 10, result = "timed", time = 1500, timeLimit = 1800, started = 1, comp = {}, gaps = {}, splits = {}, deaths = 0 } }
+  UI:Show("history"); RunTimers()
+  UI.hp.filter = "AltarOfFangs"; UI:Refresh(); RunTimers()
+  local function lines(L) local t = {} for i = 1, L.used do t[#t + 1] = L.pool[i]:GetText() end return table.concat(t, "\n") end
+  local runs = lines(UI.hp.runs)
+  ok(runs:find("No Altar of Fangs keys recorded yet.", 1, true) and runs:find("Show all dungeons|r|cff9499a8  (1 key)", 1, true) and not runs:find("No keys recorded", 1, true),
+    "UI-6: no keys here isn't no keys: " .. runs)
+  local all = UI.hp.runs.bpool[UI.hp.runs.bused]
+  if all then all:Click(); RunTimers() end
+  ok(UI.hp.filter == nil and lines(UI.hp.runs):find("Temple of Sethraliss", 1, true), "UI-6: one click shows the others")
+  ok(UI.hp.clear.text:GetText() == "Clear all keys" and tostring(UI.hp.clear.tooltip):find("in every dungeon", 1, true), "UI-6: the button says it clears them all")
+
+  -- UI-8: Reset section and the full reset show at once.
+  fresh()
+  local pve = PVEFrame
+  PVEFrame = CreateFrame("Frame"); PVEFrame:Show()
+  local s = ns8.db.settings
+  local BW = ns8.BossWindow
+  local function at(f) local p = rawget(f, "_point"); return p[4], p[5] end
+  UI:Show("settings"); RunTimers()
+  local hx, hy = at(UI.minimapButton)
+  for _, full in ipairs({ false, true }) do
+    local how = full and " (full reset)" or " (Reset section)"
+    local function reset(section) if full then ns8:ResetDB() else UI:ResetSettingsSection(section) end RunTimers(); s = ns8.db.settings end
+    s.minimap.angle = 90; UI:UpdateMinimapPosition()
+    reset("general")
+    local x, y = at(UI.minimapButton)
+    ok(x == hx and y == hy, "UI-8: the minimap button is back in place" .. how)
+    BW:Show()
+    local b = s.bossWindow
+    b.width, b.height, b.point, b.relPoint, b.x, b.y = 700, 600, "CENTER", "CENTER", 5, 5
+    BW:ApplyGeometry()
+    reset("bosses")
+    ok(BW.frame:GetWidth() == 320 and BW.frame:GetHeight() == 210 and rawget(BW.frame, "_point")[1] == "RIGHT", "UI-8: so is the boss window" .. how)
+    s.window.locked = true; UI:UpdateLockState()
+    reset("appearance")
+    ok(not s.window.locked and UI.lockBtn.text:GetText() == "Unlocked", "UI-8: the window is unlocked" .. how)
+    s.applicantPanel, s.finderTooltip = false, false; UI:UpdateFinderPanel()
+    ok(not T:IsHeldBy("finder") and not T:IsHeldBy("tooltip"), "UI-8: the applicant panel and its tooltip lines are off")
+    reset("finder")
+    ok(T:IsHeldBy("finder") and T:IsHeldBy("tooltip"), "UI-8: and back on" .. how)
+  end
+  -- The mode, when Composition is the open tab.
+  ROSTER.party1 = TANKY
+  UI:SetTab("composition"); UI:SetCompMode("planner"); RunTimers()
+  ns8:ResetDB(); RunTimers()
+  ok(ns8.state.mode == "live", "UI-8: a full reset in a party shows the party again")
+  UI:Hide(); BW:Hide(); PVEFrame = pve; RunTimers()
+
+  -- UI-13: nobody picked the dungeon the tab starts on.
+  fresh()
+  UI:Show("dungeons"); RunTimers()
+  ok(UI.pp.dungeonBtn.tooltip:find("Nothing detected, so pick one.", 1, true) and not UI.pp.dungeonBtn.tooltip:find("you picked", 1, true), "UI-13: " .. UI.pp.dungeonBtn.tooltip)
+  UI:SetPrimerPick("KingsRest"); RunTimers()
+  ok(UI.pp.dungeonBtn.tooltip:find("The dungeon you picked.", 1, true) ~= nil, "UI-13: a pick is one")
+  UI:Hide()
+
+  -- UI-15: joining a listed group opens nothing; listing one as its leader does.
+  for _, case in ipairs({ { "alone", true }, { "leader", true }, { "member", false } }) do
+    local who, opens = case[1], case[2]
+    fresh()
+    ns8.db.settings.fill.autoArm = true
+    fire("PLAYER_ENTERING_WORLD"); RunTimers()
+    if who ~= "alone" then ROSTER.party1 = TANKY end
+    UnitIsGroupLeader = function(u) return who == "leader" and u == "player" end
+    LISTING = "Temple of Sethraliss (Mythic Keystone)"
+    fire("LFG_LIST_ACTIVE_ENTRY_UPDATE"); RunTimers()
+    local open = UI.frame and UI.frame:IsShown() and UI.currentTab == "applicants" or false
+    ok(open == opens and ns8.FillGroup.armed == opens, "UI-15: " .. who .. ": window " .. tostring(open) .. ", Auto-fill " .. tostring(ns8.FillGroup.armed))
+    if who == "member" then
+      -- Handed the lead later: nothing opens by itself, and the next listing is theirs.
+      UnitIsGroupLeader = function(u) return u == "player" end
+      fire("PARTY_LEADER_CHANGED"); fire("LFG_LIST_ACTIVE_ENTRY_UPDATE"); RunTimers()
+      ok(not (UI.frame and UI.frame:IsShown()) and not ns8.FillGroup.armed, "UI-15: the lead alone doesn't open it either")
+      LISTING = nil; fire("LFG_LIST_ACTIVE_ENTRY_UPDATE")
+      LISTING = "Murder Row (Mythic Keystone)"; fire("LFG_LIST_ACTIVE_ENTRY_UPDATE"); RunTimers()
+      ok(UI.frame:IsShown() and ns8.FillGroup.armed, "UI-15: their own listing does")
+    end
+    if UI.frame then UI:Hide() end
+    ns8.FillGroup:SetArmed(false); RunTimers()
+  end
+  UnitIsGroupLeader = lead0
+
+  -- UI-21: Settings > Boss cards opens the dungeon you're checking, not the last one looked at.
+  fresh()
+  ns8.BossWindow:Open("MurderRow"); ns8.BossWindow:Hide(true)
+  ns8:SetManualDungeon("KingsRest"); UI:OpenSettings("bosses"); RunTimers()
+  for _, b in ipairs(ALLFRAMES) do if rawget(b, "tooltip") == "Outside a dungeon it shows the dungeon you're checking." then b:Click() end end
+  ok((ns8.BossWindow:Current()) == "KingsRest", "UI-21: it opened " .. tostring((ns8.BossWindow:Current())))
+  ns8.BossWindow:Hide(true); UI:Hide(); RunTimers()
 
   UnitIsGroupLeader = lead0
   ROSTER, LISTING, LISTING_INFO, APPLICANTS, INSPECT_CACHE, OWNED_KEY, OWNED_LEVEL, KEEP_VIEW = ROSTER0, LISTING0, INFO0, APPLICANTS0, INSPECT0, KEY0, LEVEL0, KEEP0

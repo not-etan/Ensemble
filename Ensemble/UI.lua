@@ -519,6 +519,14 @@ local function LineList(parent, width, height)
 
   function L:Space(px) self.y = self.y + (px or 6) end
 
+  -- What the list is about (an applicant, a dungeon...): another subject starts at the top, a
+  -- redraw of the same one stays where you scrolled to (1.8.0). Call it before drawing.
+  function L:About(what)
+    if self.about == what then return end
+    self.about = what
+    sf:SetVerticalScroll(0)
+  end
+
   -- Scroll so a position (from L.y at the time) is at the top.
   function L:ScrollTo(y)
     local max = math.max(0, (content:GetHeight() or 0) - (sf:GetHeight() or 0))
@@ -4927,6 +4935,7 @@ function UI:RefreshApplicants()
   if ap.sf:GetVerticalScroll() > maxScroll then ap.sf:SetVerticalScroll(maxScroll) end
   self:EnsureWaitTicker()
   ap.detailTitle:SetText(ap.showPlan and "Fill plan" or "Applicant fit")
+  ap.detail:About(ap.showPlan and "plan" or ap.comparing and (ap.compare[1] .. "/" .. ap.compare[2]) or selected and selected.id)
   if ap.showPlan then
     self:RenderFillPlan(ap.detail, plan, ctx)
   elseif ap.comparing then
@@ -4940,7 +4949,6 @@ end
 -- is up); from there "Back to comparison" leads back.
 function UI:SelectApplicant(id)
   local ap = self.ap
-  if ap.comparing then ap.detail:ScrollTo(0) end   -- so that line is in view
   ap.selected, ap.showPlan, ap.aside = id, false, true
   self:QueueRefresh()
 end
@@ -5320,11 +5328,14 @@ function UI:OnListingUpdate(event)
     end
   end
   -- Auto-fill is armed per listing (Settings > Fill group decides whether a new one arms it).
-  if ns.db and ns.FillGroup and hosting ~= (wasHosting == true) then ns.FillGroup:OnListingChanged(hosting, wasHosting == true) end
+  -- Everyone in a listed group sees the listing as their own: only the one who runs it gets the window
+  -- opened and Auto-fill armed, not a player who just joined, nor one who is handed the lead later (1.8.0).
+  local runs = ns.Tracker:LeadsListing()
+  if ns.db and ns.FillGroup and hosting ~= (wasHosting == true) then ns.FillGroup:OnListingChanged(hosting, wasHosting == true, runs) end
   -- Reserved slots end with the listing they were made for (1.5.0).
   if ns.db and ns.Players then ns.Players:OnListing(hosting, wasHosting == true, wasHosting == nil) end
   if event == "PLAYER_ENTERING_WORLD" or was == nil then return end   -- baseline only
-  if not has or was then return end
+  if not has or was or not runs then return end
   if not ns.db or ns.db.settings.autoOpenOnListing == false then return end
   if InCombatLockdown and InCombatLockdown() then return end
   if not (ns.Tracker.DetectListingDungeon and ns.Tracker:DetectListingDungeon()) then return end  -- not a Season M+ listing
@@ -6632,7 +6643,8 @@ function UI:RefreshPrimer()
   local pp = self.pp
   local key, autoWhy = self:PrimerResolve()
   self:SetDungeonPicker(pp.dungeonBtn, key, autoWhy ~= nil,
-    (autoWhy and ("Auto: " .. autoWhy .. ".") or "The dungeon you picked.") .. " In the guides' order. No group needed.")
+    (autoWhy and ("Auto: " .. autoWhy .. ".") or self.primerPick and "The dungeon you picked." or "Nothing detected, so pick one.")
+    .. " In the guides' order. No group needed.")
   self:SyncKeyLevel(pp.key, key)
   local explainOn = ns.db.settings.explain ~= false
   local ess = self:IsEssentials("dungeons")
@@ -6646,6 +6658,7 @@ function UI:RefreshPrimer()
     .. " in the order you meet it|r")
 
   local L = pp.asks
+  L:About(key); pp.brief:About(key)
   L:Clear()
   L:Add(HEX.muted .. DD:FreshnessText() .. "|r  " .. HEX.accent .. "Sources|r", { size = 10, gap = 4,
     onClick = function() UI:ShowSources() end, tooltip = "The guides this data comes from" })
@@ -6694,6 +6707,7 @@ function UI:RenderBestClasses()
   local prof = Analysis:DungeonProfile(key, ns.db.settings, level)
   p.title:SetText("Best classes: " .. (DD.list[key] and DD.list[key].name or "?"))
   local V = p.list
+  V:About(key)
   V:Clear()
   V:Add(HEX.muted .. "How much of this dungeon each class answers on its own (best spec shown). In a real group, overlap matters: check Composition.|r",
     { size = 10, gap = 4 })
@@ -6766,14 +6780,15 @@ function UI:BuildHistoryPage()
     function(v) ns.db.settings.history = v end)
   hp.record:SetSize(140, 20)
   hp.record:SetPoint("LEFT", hp.filterBtn, "RIGHT", 16, 0)
-  hp.clear = Button(bar, "Clear history", 120, 24)
+  hp.clear = Button(bar, "Clear all keys", 120, 24)
+  hp.clear.tooltip = "Deletes every recorded key, in every dungeon, whichever one is shown"
   hp.clear:SetPoint("RIGHT", 0, 0)
   hp.clear:SetScript("OnClick", function(btn)
     if btn.armed then
-      btn.armed = nil; btn.text:SetText("Clear history"); ns.History:Clear()
+      btn.armed = nil; btn.text:SetText("Clear all keys"); ns.History:Clear()
     else
       btn.armed = true; btn.text:SetText("Click again")
-      C_Timer.After(4, function() if btn.armed then btn.armed = nil; btn.text:SetText("Clear history") end end)
+      C_Timer.After(4, function() if btn.armed then btn.armed = nil; btn.text:SetText("Clear all keys") end end)
     end
   end)
 
@@ -6812,9 +6827,15 @@ function UI:RefreshHistory()
     for _, run in ipairs(runs) do list[#list + 1] = run end
   end
   if #list == 0 then
+    local others = hp.filter and #ns.History:Runs() or 0   -- keys the dungeon picked above leaves out
     L:Add(HEX.muted .. (ns.db.settings.history == false and "Recording is off. Tick \"Record my keys\" to start."
+      or others > 0 and ("No " .. DD.list[hp.filter].name .. " keys recorded yet.")
       or "No keys recorded yet. Every Mythic+ key you start is saved here when it ends (timed, over time or abandoned).") .. "|r",
       { size = 12 })
+    if others > 0 then
+      L:Add(HEX.accent .. "> Show all dungeons|r" .. HEX.muted .. "  (" .. others .. " key" .. (others == 1 and "" or "s") .. ")|r",
+        { size = 12, gap = 2, onClick = function() hp.filter = nil; hp.shown = UI.HISTORY_PAGE; UI:QueueRefresh() end })
+    end
   end
   -- Lessons look for the same gap in your other over-time keys there: one count for all of them.
   local repeatIndex = ns.History:RepeatIndex(ns.db.history)
@@ -7030,7 +7051,10 @@ function UI:ResetSettingsSection(key)
     local v = d[k]
     s[k] = (type(v) == "table") and Util.DeepCopy(v) or v
   end
-  if key == "appearance" then self:ApplyTheme(); self:SetTextSize(s.textSize or 100) end
+  if key == "appearance" then
+    s.window.locked = d.window.locked   -- drawn in this section; the window's place and size have their own button
+    self:ApplyTheme(); self:SetTextSize(s.textSize or 100)
+  end
   ns:Fire("SETTINGS_CHANGED")
   self:RefreshSettings()
 end
@@ -7865,7 +7889,10 @@ function UI:BuildSettings_bosses(f)
   local plus = Button(f, "+", 26, 22, function() ns.BossWindow:SetFontSize((bw().fontSize or 12) + 1); UI:RefreshSettings() end)
   plus:SetPoint("LEFT", minus, "RIGHT", 4, 0)
   y = y - 34
-  local open = Button(f, "Open the boss window", 180, 24, function() ns.BossWindow:Show() end)
+  local open = Button(f, "Open the boss window", 180, 24, function()
+    ns.BossWindow.view = {}   -- not the last one it was opened on
+    ns.BossWindow:Open((ns:GetEffectiveDungeon()))
+  end)
   open:SetPoint("TOPLEFT", 8, y)
   open.tooltip = "Outside a dungeon it shows the dungeon you're checking."
   local reset = Button(f, "Reset its position and size", 200, 24, function()
@@ -8282,8 +8309,11 @@ ns:On("SETTINGS_CHANGED", function()
     -- Re-fonting every text object is only needed when the size actually changed.
     if UI.appliedTextSize ~= ns.db.settings.textSize then UI:ApplyTextSize() end
   end
-  if UI.minimapButton then UI.minimapButton:SetShown(not ns.db.settings.minimap.hide) end
+  if UI.minimapButton then UI.minimapButton:SetShown(not ns.db.settings.minimap.hide); UI:UpdateMinimapPosition() end
   if ns.Tracker.enabled then ns.Tracker:RequestUpdate(0) end
+  -- A reset while Composition or Plan is open can change whose group they show.
+  local tab = UI.currentTab
+  if UI.frame and UI.frame:IsShown() and (tab == "composition" or tab == "plan") and UI:CompMode() ~= ns.state.mode then UI:SetTab(tab) end
   UI:QueueRefresh()
-  UI:QueueFinderRefresh()
+  UI:UpdateFinderPanel()   -- shown or not, and the tooltip lines, by their settings now
 end)

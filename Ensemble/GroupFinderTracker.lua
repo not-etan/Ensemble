@@ -329,6 +329,13 @@ function Tracker:ListingKind() return ListingKind() end
 -- A listing the host features work on (see ListingKind).
 function Tracker:HostingDungeon() return ListingKind() == "dungeon" end
 
+-- Whether an active listing is yours to run: you're alone, or you lead the group. (Only the leader
+-- lists a group; assistants exist in raids only.)
+function Tracker:LeadsListing()
+  if not (IsInGroup and IsInGroup()) or not UnitIsGroupLeader then return true end
+  return Readable(UnitIsGroupLeader("player")) == true
+end
+
 -- Confirmed working in 12.1.0 (build 69933), specID is the 16th return (a 17th boolean follows): C_LFGList.GetApplicants,
 -- C_LFGList.GetApplicantInfo(id) -> table{numMembers, applicationStatus,...},
 -- C_LFGList.GetApplicantMemberInfo(id, i) -> name, class, localizedClass, level, itemLevel,

@@ -1364,10 +1364,10 @@ function FG:SetArmed(v)
   ns:Fire("FILL_ARMED", v)
 end
 
--- Listing created: arm when the setting says so. Listing gone: disarm.
-function FG:OnListingChanged(listed, wasListed)
+-- Listing created: arm when the setting says so and you run it (`runs`). Listing gone: disarm.
+function FG:OnListingChanged(listed, wasListed, runs)
   if listed and not wasListed then
-    self:SetArmed(FillSettings().autoArm == true)
+    self:SetArmed(FillSettings().autoArm == true and runs ~= false)
   elseif not listed then
     self:SetArmed(false)
   end
