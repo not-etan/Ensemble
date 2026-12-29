@@ -1005,7 +1005,7 @@ do
   k = nsD:GetEffectiveDungeon()
   ok(k == "MurderRow" and nsD.state.autoSource == "listing", "live: listing beats zone")
   -- Active key beats instance name
-  LISTING = nil; ACTIVE_CHALLENGE = 588
+  LISTING = nil; ACTIVE_CHALLENGE, INSTANCE[3] = 588, 8
   nsD.Tracker:RequestUpdate(); RunTimers()
   ok(nsD:GetEffectiveDungeon() == "AltarOfFangs", "active keystone run detected")
   ACTIVE_CHALLENGE = nil
@@ -1481,14 +1481,16 @@ do
   ok(nsH.db.activeRun == nil and not nsH.Tracker:IsHeldBy("history"), "tracker released after the key")
   runKey(249, 10, false)
   ok(h[1].result == "overtime", "over-time run recorded")
-  -- Abandon via leaving the instance
+  -- Leaving the instance keeps the run (1.7.2: you can go back in); a vote to abandon ends it
   ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL = 588, 9
   fire("CHALLENGE_MODE_START")
   fire("PLAYER_ENTERING_WORLD")     -- /reload inside the key: kept
   ok(nsH.db.activeRun ~= nil, "reload inside a key keeps the run")
   ACTIVE_CHALLENGE = nil
   fire("PLAYER_ENTERING_WORLD")
-  ok(h[1].result == "abandoned" and nsH.db.activeRun == nil, "leaving without finishing = abandoned")
+  ok(#h == 2 and nsH.db.activeRun == nil and nsH.History:Away() ~= nil, "leaving without finishing: not abandoned yet")
+  hf._scripts.OnEvent(hf, "INSTANCE_ABANDON_VOTE_FINISHED", true); RunTimers()
+  ok(#h == 3 and h[1].result == "abandoned" and nsH.History:Away() == nil, "voted to abandon = abandoned")
   -- Practice runs are not recorded
   local before = #h
   ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL = 250, 2
@@ -1593,7 +1595,9 @@ do
   ok(nsR.db.activeRun ~= nil, "still in the keystone instance: run kept")
   GetInstanceInfo = oldGII
   nsR.History:OnEnteringWorld()
-  ok(nsR.db.activeRun == nil and nsR.db.history[1].result == "abandoned", "outside: abandoned")
+  ok(nsR.db.activeRun == nil and nsR.History:Away() and #nsR.db.history == 0, "outside: not finished, not abandoned yet")
+  hf._scripts.OnEvent(hf, "INSTANCE_ABANDON_VOTE_FINISHED", true); RunTimers()
+  ok(nsR.History:Away() == nil and nsR.db.history[1].result == "abandoned", "outside, and the group votes to abandon: abandoned")
   -- Recorded gaps used the run's affixes (Ascendant), not this week's (none)
   local hadAscendant = false
   local r4 = nsR.Analysis:Analyze({ { specID = 73 } }, "TempleOfSethraliss", nsR.db.settings, { keyLevel = 9, affixIDs = { 148 } })
@@ -2836,7 +2840,7 @@ do
   ok(not vt:find("Mythic Dungeon Tools", 1, true) and not vt:find("== Route", 1, true) and not vt:find("enemy forces", 1, true),
     "verify: no Route section")
   -- 21 since 1.5.0: SCENARIO_CRITERIA_UPDATE is back, for History's boss splits (not the route).
-  ok(vt:find("all 22 game events the addon uses accepted", 1, true), "verify: 22 events (boss splits, listing updates since 1.7.2; the route is still gone)")
+  ok(vt:find("all 24 game events the addon uses accepted", 1, true), "verify: 24 events (boss splits, listing updates and leaving a key since 1.7.2; the route is still gone)")
   -- Dungeon names with or without the apostrophe still find Kings' Rest (the aliases were MDT's).
   ok(nsR.Dungeons:FindKey("King's Rest") == "KingsRest" and nsR.Dungeons:FindKey("Kings Rest") == "KingsRest"
     and nsR.Dungeons:FindKey("Kings' Rest (Mythic Keystone)") == "KingsRest", "Kings' Rest found by any spelling")
@@ -5979,6 +5983,7 @@ do
   ELAPSED = 1750; fire("CHALLENGE_MODE_COMPLETED"); ACTIVE_CHALLENGE = nil
   -- Splits survive the run and an abandoned key with no kills stores none.
   ACTIVE_CHALLENGE = 250; setCrit(0); fire("CHALLENGE_MODE_START"); ACTIVE_CHALLENGE = nil; fire("PLAYER_ENTERING_WORLD")
+  fire("INSTANCE_ABANDON_VOTE_FINISHED", true)
   ok(nsS.db.history[1].result == "abandoned" and nsS.db.history[1].splits == nil, "F1: no kills, no splits")
 
   -- Comparison with your best timed run; over-time lesson names the stretch that lost the most.
@@ -9327,7 +9332,7 @@ do
   fire("CHALLENGE_MODE_START")
   fire("ENCOUNTER_END", 2124, "Adderis and Aspix", 8, 5, 0, { { creatureID = 1, creatureName = "A", remainingHealthPercent = 34 } })
   ACTIVE_CHALLENGE = nil
-  fire("CHALLENGE_MODE_RESET")
+  fire("INSTANCE_ABANDON_VOTE_FINISHED", true)
   local run = e.db.history[1]
   ok(run.result == "abandoned" and run.wipes and #run.wipes == 1 and not run.splits, "93a: an early wipe, then the key ends: wipes and no splits")
   local okDraw, err = pcall(function() UI:Show("history"); RunTimers(); UI:RefreshHistory() end)
@@ -9365,6 +9370,437 @@ do
   ok(#bad == 0, "93a: every saved run draws with any one field missing: " .. table.concat(bad, " | "))
   UI:Hide()
   ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL, DEATHS, EnsembleDB = nil, nil, 0, nil
+end
+
+-- 93b. Stepping out of a key and coming back (1.7.2). A small model of the game: a clock with real
+-- timer delays, a key with its own timer, deaths and objectives, and switches for everything the
+-- game's documentation leaves open (does the active key stay set while you're outside, does the
+-- reset event fire when you leave, does the start event fire again when you're back).
+do
+  local real = { time = time, after = C_Timer.After, newTimer = C_Timer.NewTimer, secret = issecretvalue }
+  local realElapsed, realCS, realSI = rawget(_G, "GetWorldElapsedTime"), rawget(_G, "C_Scenario"), rawget(_G, "C_ScenarioInfo")
+  local TEMPLE, KINGS = { map = 250, inst = 1877, name = "Temple of Sethraliss" }, { map = 249, inst = 1762, name = "Kings' Rest" }
+  local ENC = { [250] = { { 2124, "Adderis and Aspix" }, { 2125, "Merektha" }, { 2126, "Galvazzt" }, { 2127, "Avatar of Sethraliss" } },
+    [249] = { { 2139, "The Golden Serpent" }, { 2142, "Mchimba the Embalmer" }, { 2140, "The Council of Tribes" }, { 2143, "Dazar, The First King" } },
+    [9990] = { { 1, "A" }, { 2, "B" }, { 3, "C" }, { 4, "D" } } }
+  local LIMIT = 1800   -- the stub's time limit
+  local W
+
+  local function sync()   -- what the client shows for the world's state
+    local k, inside = W.key, W.inside
+    local shows = k and (inside == "key" or W.keepsMap)
+    ACTIVE_CHALLENGE = shows and k.d.map or nil
+    ACTIVE_KEY_LEVEL, ACTIVE_KEY_AFFIXES = shows and k.level or 0, {}
+    DEATHS = k and inside == "key" and k.deaths or 0
+    if inside == "key" then INSTANCE = { k.d.name, "party", W.difficulty or 8, k.d.inst }
+    elseif type(inside) == "table" then INSTANCE = { inside.name, "party", 23, inside.inst }
+    else INSTANCE = { "Dornogal", "none" } end
+  end
+  local function fire(ev, ...)
+    sync()
+    for _, fr in ipairs(ALLFRAMES) do if fr._events[ev] and fr._scripts.OnEvent then fr._scripts.OnEvent(fr, ev, ...) end end
+  end
+  local function advance(sec)
+    local to = W.now + sec
+    while true do
+      local pick
+      for i, t in ipairs(W.queue) do if t.at <= to and (not pick or t.at < W.queue[pick].at) then pick = i end end
+      if not pick then break end
+      local t = table.remove(W.queue, pick)
+      W.now = math.max(W.now, t.at); sync()
+      if not t.canceled then t.fn() end
+    end
+    W.now = to; sync(); RunTimers()
+  end
+  -- A group of n; who: another character of yours ("P2").
+  local function group(n, who)
+    ROSTER = { player = { guid = who or "P", name = who and "Alt" or "Me", class = who and "SHAMAN" or "WARRIOR", spec = who and 264 or 73, role = who and "HEALER" or "TANK" } }
+    local C = { { "PRIEST", "HEALER" }, { "MAGE", "DAMAGER" }, { "ROGUE", "DAMAGER" }, { "DRUID", "DAMAGER" } }
+    for i = 1, (n or 5) - 1 do ROSTER["party" .. i] = { guid = "G" .. i, name = (who and "Other" or "Mate") .. i, class = C[i][1], role = C[i][2] } end
+  end
+  local function world(opts)
+    W = { now = 1000000, queue = {}, inside = false }
+    for k, v in pairs(opts or {}) do W[k] = v end
+    TIMERS = {}
+    group(); INSPECT_CACHE, COMPLETION = { G1 = 257, G2 = 63, G3 = 259, G4 = 102 }, nil
+    time = function() return W.now end
+    C_Timer.NewTimer = function(d, fn)
+      local t = { at = W.now + (d or 0), fn = fn, Cancel = function(self) self.canceled = true end }
+      W.queue[#W.queue + 1] = t
+      return t
+    end
+    C_Timer.After = function(d, fn) C_Timer.NewTimer(d, fn) end
+    GetWorldElapsedTime = function()
+      local k = W.key
+      if W.noTimer or not k or W.inside ~= "key" or W.now < k.start + 10 then return 1, 0, true end
+      return 1, W.now - k.start - 10 + k.deaths * 5, true
+    end
+    C_Scenario = { GetStepInfo = function() return "", "", W.key and W.inside == "key" and 4 or 0 end }
+    C_ScenarioInfo = { GetCriteriaInfo = function(i)
+      if W.delve then return { criteriaType = 165, assetID = 9000 + i, description = "Delve boss", completed = true } end
+      if not (W.key and W.inside == "key") then return nil end
+      local e = ENC[W.key.d.map][i]
+      return e and { criteriaType = 165, assetID = e[1], description = e[2], completed = (W.key.down[i] and true) or false } or nil
+    end }
+    EnsembleDB = nil
+    W.ns = boot()
+    advance(5)
+    return W.ns
+  end
+  local function start(d, level)
+    W.inside = "key"
+    W.key = { d = d, level = level, start = W.now, deaths = 0, down = {} }
+    fire("CHALLENGE_MODE_START", d.map)
+  end
+  local function kill(i) W.key.down[i] = true; fire("SCENARIO_CRITERIA_UPDATE") end
+  local function wipe_(i) fire("ENCOUNTER_END", ENC[W.key.d.map][i][1], ENC[W.key.d.map][i][2], 8, 5, 0, { { remainingHealthPercent = 40 } }) end
+  local function die(n) W.key.deaths = W.key.deaths + n; fire("CHALLENGE_MODE_DEATH_COUNT_UPDATED") end
+  local function leave(place)   -- a loading screen out of the instance
+    W.inside = place or false
+    if W.resetOnLeave and W.key then fire("CHALLENGE_MODE_RESET", W.key.d.map) end
+    fire("PLAYER_ENTERING_WORLD", false, false); fire("ZONE_CHANGED_NEW_AREA")
+  end
+  local function back()
+    W.inside = "key"
+    fire("PLAYER_ENTERING_WORLD", false, false)
+    if W.startAgain then fire("CHALLENGE_MODE_START", W.key.d.map) end
+    advance(30)
+  end
+  local function relog(place, wait)   -- a /reload or a login (saved data written and read back)
+    W.inside = place; W.queue = {}
+    EnsembleDB = W.ns.Util.DeepCopy(EnsembleDB)
+    sync(); W.ns = boot()
+    fire("PLAYER_ENTERING_WORLD", false, true)
+    if W.startAgain and place == "key" then fire("CHALLENGE_MODE_START", W.key.d.map) end
+    advance(wait or 30)
+    return W.ns
+  end
+  local function complete(timed)
+    local k = W.key
+    for i = 1, 4 do if not k.down[i] then kill(i) end end
+    COMPLETION = { mapChallengeModeID = k.d.map, level = k.level, time = (W.now - k.start - 10 + k.deaths * 5) * 1000, onTime = timed, keystoneUpgradeLevels = timed and 1 or 0 }
+    fire("CHALLENGE_MODE_COMPLETED")
+    advance(5)
+  end
+  -- One line per saved run, newest first: "Temple +12 timed s4 w1 d3" (splits, wipes, deaths).
+  local function runs()
+    local t = {}
+    for _, r in ipairs(W.ns.db.history or {}) do
+      local w = 0
+      for _, x in ipairs(r.wipes or {}) do w = w + x.n end
+      t[#t + 1] = string.format("%s +%s %s s%d w%d d%d", tostring(r.key):match("^%u%l+") or "?", tostring(r.level), tostring(r.result), #(r.splits or {}), w, r.deaths or 0)
+    end
+    return table.concat(t, " | ")
+  end
+  local function open()
+    return (W.ns.db.activeRun and "in" or W.ns.History:Away() and "away" or "none") .. (W.ns.Tracker:IsHeldBy("history") and "+tracker" or "")
+  end
+  -- The run you're in and the newest saved one; an empty one when there's none, so a check fails
+  -- instead of the whole block.
+  local function live() return W.ns.db.activeRun or { comp = {}, splits = {} } end
+  local function newest() return W.ns.db.history[1] or { comp = {} } end
+  local function group_of(r) local t = {} for _, m in ipairs(r.comp) do t[#t + 1] = m.name end return table.concat(t, ",") end
+  local where
+  local function is(got, want, msg) ok(got == want, "93b [" .. where .. "] " .. msg .. ": got \"" .. tostring(got) .. "\", want \"" .. want .. "\"") end
+
+  -- Every combination of what the game may do while you're outside and when you're back.
+  local worlds = {}
+  for _, keepsMap in ipairs({ false, true }) do for _, startAgain in ipairs({ false, true }) do for _, resetOnLeave in ipairs({ false, true }) do
+    worlds[#worlds + 1] = { keepsMap = keepsMap, startAgain = startAgain, resetOnLeave = resetOnLeave }
+  end end end
+  for _, opts in ipairs(worlds) do
+    where = (opts.keepsMap and "key stays set outside" or "no key outside") .. (opts.startAgain and ", start fires again" or "")
+      .. (opts.resetOnLeave and ", reset fires on leaving" or "")
+
+    -- Out and back twice (a release, then a hearth) and a timed finish: one record with everything.
+    local n = world(opts)
+    start(TEMPLE, 12); advance(300); wipe_(1); die(2); kill(1); advance(60)
+    leave(); advance(10)
+    is(open() .. runs(), "away", "outside: the run waits, nothing is saved as abandoned")
+    advance(60); W.key.deaths = 3; W.key.down[2] = true   -- the group goes on without you
+    back()
+    is(open() .. runs(), "in+tracker", "back: the same run is live again")
+    local r = live()
+    ok(#r.splits == 2 and r.left == nil and r.restart == nil and r.splits[1].t == 300 and not r.splits[1].approx and r.splits[2].approx and r.deaths == 3 and r.started == 1000005,
+      "93b [" .. where .. "] back: its first split, the boss that died meanwhile (approximate), the deaths and the start")
+    advance(200); kill(3); leave(); advance(5); back(); die(1); advance(100); complete(true)
+    is(runs(), "Temple +12 timed s4 w1 d4", "a timed finish after coming back is recorded once")
+    is(open(), "none", "and nothing stays open")
+    r = newest()
+    ok(r.left == nil and r.restart == nil and r.who == nil and r.ended == W.now - 5 and r.time == W.now - 5 - 1000005 - 10 + 20, "93b [" .. where .. "] the saved run has the game's time and no leftover fields")
+    fire("CHALLENGE_MODE_COMPLETED"); advance(5); leave(); advance(4000); fire("CHALLENGE_MODE_RESET"); advance(5)
+    is(runs(), "Temple +12 timed s4 w1 d4", "a second completion, leaving and the reset afterward add nothing")
+
+    -- The time limit passes while you're outside; you come back to a depleted key and finish it.
+    n = world(opts); start(TEMPLE, 12); advance(400); kill(1); leave(); advance(LIMIT)
+    is(open() .. runs(), "away", "over time while you're outside: still waiting")
+    back(); advance(60); complete(false)
+    is(runs(), "Temple +12 overtime s4 w0 d0", "a depleted key you return to is recorded once, over time")
+
+    -- /reload in the first seconds, a /reload and a login later on.
+    n = world(opts); start(TEMPLE, 12); advance(2); relog("key", 60); advance(400); wipe_(1); kill(1); relog("key"); advance(50); relog("key"); advance(100)
+    is(open() .. runs(), "in+tracker", "a /reload at the start and later, and a login inside the key: the run goes on")
+    ok(live().started == 1000005, "93b [" .. where .. "] with its own start")
+    complete(true)
+    is(runs(), "Temple +12 timed s4 w1 d0", "and is recorded once")
+    -- A disconnect that puts you outside, still in the group; then back in.
+    n = world(opts); start(TEMPLE, 12); advance(400); kill(1); advance(30); relog(false)
+    is(open() .. runs(), "away", "logged in outside, still in the group: not finished yet")
+    relog(false)
+    is(open() .. runs(), "away", "a /reload outside keeps it waiting")
+    back(); complete(true)
+    is(runs(), "Temple +12 timed s4 w0 d0", "logged in outside and ran back: the same run, timed")
+
+    -- Really abandoned: each way out, once each, with its own splits and deaths.
+    local function abandon(what, fn)
+      n = world(opts); start(TEMPLE, 12); advance(300); die(3); kill(1); advance(20); leave(); advance(10)
+      fn()
+      is(runs(), "Temple +12 abandoned s1 w0 d3", what .. ": abandoned, once")
+      is(open(), "none", what .. ": closed")
+      ok(#newest().comp == 5 and newest().gaps and newest().ended == 1000005 + 323, "93b [" .. where .. "] " .. what .. ": with its group and gaps, ended when you left")
+      advance(9000); fire("PLAYER_ENTERING_WORLD", false, false); advance(30)
+      is(runs(), "Temple +12 abandoned s1 w0 d3", what .. ": no duplicate later")
+    end
+    abandon("you leave the group", function() group(1); fire("GROUP_LEFT"); advance(5) end)
+    abandon("the group votes to abandon", function() fire("INSTANCE_ABANDON_VOTE_FINISHED", true); advance(1) end)
+    abandon("an hour outside", function() advance(3600) end)
+    abandon("an hour outside with a /reload on the way", function() advance(3000); relog(false); is(open(), "away", "50 minutes"); advance(600) end)
+    abandon("next login, no longer in a group", function() group(1); W.key = nil; relog(false) end)
+    abandon("its dungeon was reset", function() W.key = nil; leave(TEMPLE); advance(30) end)
+    abandon("another key", function() W.key = nil; leave(KINGS); advance(30); is(open(), "away", "another dungeon isn't another key"); start(KINGS, 10)
+      is(open(), "in+tracker", "the new key is on record"); W.ns.db.activeRun = nil; W.ns.Tracker:Release("history") end)
+    -- Voted while you're in it: the final state is read, but a key that's over may count no deaths.
+    n = world(opts); start(TEMPLE, 12); advance(300); kill(1); W.key.deaths = 2; fire("INSTANCE_ABANDON_VOTE_FINISHED", true); leave(); advance(30)
+    is(runs() .. open(), "Temple +12 abandoned s1 w0 d2none", "a vote inside the key")
+    n = world(opts); start(TEMPLE, 12); advance(300); kill(1); die(3); W.key.deaths = 0; fire("INSTANCE_ABANDON_VOTE_FINISHED", true)
+    is(runs() .. open(), "Temple +12 abandoned s1 w0 d3none", "deaths read before the key was over are kept")
+    -- The group falls apart while you're inside.
+    n = world(opts); start(TEMPLE, 12); advance(300); kill(1); group(1); fire("GROUP_LEFT"); advance(5)
+    is(open() .. runs(), "in+tracker", "out of the group but still in the key: not over yet")
+    leave(); advance(5)
+    is(runs() .. open(), "Temple +12 abandoned s1 w0 d0none", "then moved out of it: abandoned")
+
+    -- Another dungeon on the way (not a key), and back.
+    n = world(opts); start(TEMPLE, 12); advance(300); kill(1)
+    for _, place in ipairs({ KINGS, { name = "Some Old Dungeon", inst = 1 } }) do
+      leave(place); advance(60)
+      is(open() .. runs(), "away", "in another dungeon (" .. place.name .. "): the run waits")
+      ok(n:CurrentInstanceDungeon() ~= "TempleOfSethraliss", "93b [" .. where .. "] " .. place.name .. " isn't the key's dungeon")
+      back()
+    end
+    complete(true)
+    is(runs(), "Temple +12 timed s4 w0 d0", "and goes on when you're back in its key")
+
+    -- Two keys of the same dungeon and level in a row; the first one abandoned.
+    n = world(opts); start(TEMPLE, 12); advance(300); die(3); wipe_(1); kill(1); leave(); advance(60)
+    group(5); ROSTER.party1 = { guid = "N1", name = "Newbie", class = "SHAMAN", role = "HEALER" }
+    leave(TEMPLE); W.key = nil; advance(2); start(TEMPLE, 12); advance(40)
+    is(runs(), "Temple +12 abandoned s1 w1 d3", "same dungeon and level again: the first key is abandoned with its own numbers")
+    is(group_of(newest()):gsub("Me,", ""):gsub(",Me", ""), "Mate1,Mate2,Mate3,Mate4", "the first key keeps its own group")
+    r = live()
+    ok(#r.splits == 0 and not r.wipes and (r.deaths or 0) == 0 and r.started == W.now - 40, "93b [" .. where .. "] the second key starts clean, from its own start")
+    die(1); advance(500); kill(1); leave(); advance(30); back(); advance(60); complete(true)
+    is(runs(), "Temple +12 timed s4 w0 d1 | Temple +12 abandoned s1 w1 d3", "two keys of the same dungeon in a row: two records")
+    -- A third, right after a finished one, with a /reload in its first seconds.
+    leave(); advance(100); W.key = nil; start(TEMPLE, 12); advance(4); relog("key"); advance(30); kill(1); advance(5); leave(); advance(5); back(); advance(1900); complete(false)
+    is(runs(), "Temple +12 overtime s4 w0 d0 | Temple +12 timed s4 w0 d1 | Temple +12 abandoned s1 w1 d3", "and a third after a finished one")
+    -- The same again, with a /reload before the second key's timer has told them apart.
+    n = world(opts); start(TEMPLE, 12); advance(300); kill(1); leave(); advance(60); W.key = nil; start(TEMPLE, 12); advance(5); relog("key"); advance(300); complete(true)
+    is(runs(), "Temple +12 timed s4 w0 d0 | Temple +12 abandoned s1 w0 d0", "a /reload in the first seconds of the second key: still two records")
+    -- A different level, and a different dungeon, with no loading screen noticed in between.
+    n = world(opts); start(TEMPLE, 12); advance(300); kill(1); W.key = nil; start(TEMPLE, 11); advance(1)
+    is(runs(), "Temple +12 abandoned s1 w0 d0", "the same dungeon a level lower: another key at once")
+    advance(300); W.key = nil; start(KINGS, 11); advance(1)
+    is(runs(), "Temple +11 abandoned s0 w0 d0 | Temple +12 abandoned s1 w0 d0", "another dungeon at the same level: another key at once")
+    advance(29); kill(1); advance(5); complete(true)
+    is(runs(), "Kings +11 timed s4 w0 d0 | Temple +11 abandoned s0 w0 d0 | Temple +12 abandoned s1 w0 d0", "another dungeon: another key")
+    -- The group started another key of the same dungeon and level while you were outside.
+    n = world(opts); start(TEMPLE, 12); advance(300); kill(1); leave(); advance(600); W.key = { d = TEMPLE, level = 12, start = W.now - 60, deaths = 0, down = {} }; W.inside = "key"
+    fire("PLAYER_ENTERING_WORLD", false, false); advance(30)
+    is(runs(), "Temple +12 abandoned s1 w0 d0", "a key that started after yours isn't yours, even without its start event")
+
+    -- The group finishes it while you're outside.
+    n = world(opts); start(TEMPLE, 12); advance(300); die(2); kill(1); leave(); advance(300)
+    COMPLETION = { mapChallengeModeID = 249, level = 12, time = 600000, onTime = true, keystoneUpgradeLevels = 2 }
+    fire("CHALLENGE_MODE_COMPLETED"); advance(5)
+    is(open() .. runs(), "away", "someone's other key completing isn't yours")
+    COMPLETION.mapChallengeModeID, COMPLETION.level = 250, 11
+    fire("CHALLENGE_MODE_COMPLETED"); advance(5)
+    is(open() .. runs(), "away", "nor one at another level")
+    COMPLETION.level = 12
+    fire("CHALLENGE_MODE_COMPLETED"); advance(5)
+    is(runs() .. open(), "Temple +12 timed s1 w0 d2none", "finished without you, and the game says so: timed, with what was recorded")
+    ok(newest().time == 600 and newest().ended == W.now - 5, "93b [" .. where .. "] with the game's time, ended now")
+
+    -- Nothing from outside reaches the key you left.
+    n = world(opts); start(TEMPLE, 12); advance(300); die(2); kill(1); leave(); advance(10)
+    W.delve = true; fire("SCENARIO_CRITERIA_UPDATE"); fire("ENCOUNTER_END", 9001, "Delve boss", 8, 5, 0, {}); fire("ENCOUNTER_END", 9001, "Delve boss", 8, 5, 1)
+    fire("CHALLENGE_MODE_DEATH_COUNT_UPDATED"); W.delve = nil
+    ROSTER.party2 = { guid = "N2", name = "Stranger", class = "PALADIN", role = "DAMAGER" }; n.History:Snapshot()
+    local a = n.History:Away()
+    ok(a and #a.splits == 1 and not a.wipes and a.deaths == 2 and group_of(a):find("Mate2", 1, true) and not group_of(a):find("Stranger", 1, true),
+      "93b [" .. where .. "] fights, deaths and roster changes outside don't touch the run")
+    ROSTER.party2 = { guid = "G2", name = "Mate2", class = "MAGE", role = "DAMAGER" }
+
+    -- What the rest of the addon sees while you're outside: no key, whatever the game answers. A
+    -- group you build out there follows your own keystone and your listing.
+    ok(n:CurrentInstanceDungeon() == nil and n.BossCards.state.dk == nil and n:ActiveKey() == nil and not n:InKey(),
+      "93b [" .. where .. "] outside: not in a dungeon or a key, the boss window lets go")
+    ok(n.ApplicantFit:GetKeyLevel("TempleOfSethraliss") == nil, "93b [" .. where .. "] outside: the key's level isn't used for a new group")
+    OWNED_KEY, OWNED_LEVEL = 250, 10
+    local lvl, src = n.ApplicantFit:GetKeyLevel("TempleOfSethraliss")
+    ok(lvl == 10 and src == "your keystone", "93b [" .. where .. "] outside: your own keystone's level counts: " .. tostring(lvl) .. " " .. tostring(src))
+    OWNED_KEY, OWNED_LEVEL = nil, nil
+    n.Tracker:Acquire("test"); n.Tracker:Rescan()
+    ok(n.state.autoDungeon == nil, "93b [" .. where .. "] outside: no dungeon picked for you")
+    LISTING = "Kings' Rest (Mythic Keystone)"; n.Tracker:Rescan()
+    ok(n.state.autoDungeon == "KingsRest" and n.state.autoSource == "listing", "93b [" .. where .. "] outside: a new listing picks the dungeon")
+    LISTING = nil; n.Tracker:Rescan(); n.Tracker:Release("test")
+    local text = n.Verify:Build()
+    ok(text:find("you stepped out of Temple of Sethraliss +12 (not finished); out here the game " .. (opts.keepsMap and "still shows" or "doesn't show"), 1, true)
+      and text:find("boss splits: not inside a key", 1, true), "93b [" .. where .. "] outside: the report says what the game answers")
+    back()
+    ok(n.BossCards.state.dk == "TempleOfSethraliss" and n.BossCards.state.killed[1] and not n.BossCards.state.killed[2]
+      and n.BossCards.state.index == n.BossCards:Order("TempleOfSethraliss")[2], "93b [" .. where .. "] back: the boss window is where it was")
+    local ak, al = n:ActiveKey()
+    ok(ak == "TempleOfSethraliss" and al == 12 and n:InKey() and n.ApplicantFit:GetKeyLevel("TempleOfSethraliss") == 12, "93b [" .. where .. "] back: the key and its level too")
+    ok(not n.Verify:Build():find("stepped out", 1, true), "93b [" .. where .. "] back: the report says you're in it")
+
+    -- Another character: neither closes, resumes nor changes the first one's key, and has its own.
+    n = world(opts); start(TEMPLE, 12); advance(300); die(1); kill(1); advance(20)
+    group(5, "P2"); local first = W.key; W.key = nil
+    n = relog(false)
+    is(open() .. runs(), "none", "another character logs in mid-key: no key of its own, nothing saved")
+    ok(n.db.awayRuns.P and group_of(n.db.awayRuns.P):find("Mate1", 1, true) and not group_of(n.db.awayRuns.P):find("Other1", 1, true),
+      "93b [" .. where .. "] the first character's run waits with its own group")
+    group(1, "P2"); fire("GROUP_LEFT"); advance(5); group(5, "P2")
+    start(TEMPLE, 12); advance(100)
+    is(open() .. runs(), "in+tracker", "its own key, same dungeon and level, is a new record")
+    ok(#live().splits == 0 and group_of(live()):find("Alt", 1, true), "93b [" .. where .. "] with its own group and no kills")
+    leave(); advance(5)
+    ok(n.db.awayRuns.P and n.db.awayRuns.P2 and n.History:Away() == n.db.awayRuns.P2, "93b [" .. where .. "] both can be outside a key at once")
+    back(); advance(60); fire("INSTANCE_ABANDON_VOTE_FINISHED", true); leave(); advance(5)
+    is(runs(), "Temple +12 abandoned s0 w0 d0", "a vote in the second character's key only ends that one")
+    local second = first; W.key = second; group(5)
+    n = relog("key")
+    is(open(), "in+tracker", "the first character logs back in inside its key: the same run goes on")
+    ok(live().started == 1000005 and live().deaths == 1 and next(n.db.awayRuns or {}) == nil, "93b [" .. where .. "] with its own start and deaths")
+    complete(true)
+    is(runs(), "Temple +12 abandoned s0 w0 d0 | Temple +12 timed s4 w0 d1", "newest first, by when each key started")
+    -- Another character that logs in inside a key like it. Its start wasn't recorded, so it only
+    -- gets a record of its own where the game announces the start again.
+    n = world(opts); start(TEMPLE, 12); advance(300); kill(1); group(5, "P2"); n = relog("key", 5); kill(2); advance(60)
+    is(open() .. runs(), opts.startAgain and "in+tracker" or "none", "another character inside the same dungeon and level doesn't take the run over")
+    ok(n.db.awayRuns and n.db.awayRuns.P and #n.db.awayRuns.P.splits == 1, "93b [" .. where .. "] the first one's run still waits, unchanged")
+    -- The first character never comes back: its run is saved an hour later, whoever is playing.
+    n = world(opts); start(TEMPLE, 12); advance(300); kill(1); group(5, "P2"); W.key = nil; relog(false); start(KINGS, 9); advance(1000); complete(true); leave(); advance(2700)
+    is(runs(), "Kings +9 timed s4 w0 d0 | Temple +12 abandoned s1 w0 d0", "never came back: abandoned, below the key that started after it")
+  end
+
+  -- The game hides or doesn't give the key's timer: the dungeon and level decide.
+  where = "no timer"
+  local n = world({ noTimer = true }); start(TEMPLE, 12); advance(300); kill(1); leave(); advance(60); back(); complete(true)
+  is(runs(), "Temple +12 timed s4 w0 d0", "without a timer the same dungeon and level pick the run up")
+  n = world({ noTimer = true }); start(TEMPLE, 12); advance(300); kill(1); leave(); advance(60); W.key = nil; start(TEMPLE, 12); advance(60); complete(true)
+  is(runs(), "Temple +12 timed s4 w0 d0 | Temple +12 abandoned s1 w0 d0", "without a timer a start is a new key")
+  where = "hidden values"
+  n = world(); start(TEMPLE, 12); advance(300); kill(1)
+  issecretvalue = function(v) return v == 250 or v == 12 or v == "party" end
+  leave(); advance(5); local okBack = pcall(back)
+  issecretvalue = real.secret
+  ok(okBack and (n.db.activeRun or n.History:Away()) and #n.db.history == 0, "93b [hidden values] a hidden map, level and instance type: no error, nothing closed")
+  n = world(); start(TEMPLE, 12); advance(300); kill(1)
+  issecretvalue = function(v) return v == "party" end
+  relog("key"); issecretvalue = real.secret
+  is(open() .. runs(), "in+tracker", "only the instance type hidden: the active key says you're in it")
+  n = world(); start(TEMPLE, 12); advance(300); kill(1); leave(); advance(60); W.key = nil
+  issecretvalue = function(v) return v == 249 end
+  start(KINGS, 10); advance(60); issecretvalue = real.secret; complete(true)
+  is(runs(), "Kings +10 timed s4 w0 d0 | Temple +12 abandoned s1 w0 d0", "a start whose dungeon is hidden is a new key, named when it's done")
+  where = "difficulty not 8"
+  n = world({ difficulty = 23 }); start(TEMPLE, 12); advance(300); kill(1); relog("key"); leave(); advance(10); back()
+  is(open() .. runs(), "in+tracker", "in its dungeon with a key running: in it, whatever the difficulty says")
+  -- A dungeon the addon's data doesn't have.
+  where = "unknown dungeon"
+  n = world({ keepsMap = true }); start({ map = 9990, inst = 7, name = "New Dungeon" }, 12); advance(300); kill(1); leave(); advance(10)
+  is(open() .. runs(), "away", "stepped out: waits")
+  back(); complete(true)
+  is(runs(), "? +12 timed s4 w0 d0", "and goes on")
+  where = "key not reported yet"
+  n = world(); start(TEMPLE, 12); advance(300); kill(1); leave(); advance(10)
+  local key = W.key; W.key = nil; W.inside = "key"; sync = (function(old) return function() if W.key then return old() end ACTIVE_CHALLENGE = nil; INSTANCE = { TEMPLE.name, "party", 8, TEMPLE.inst } end end)(sync)
+  fire("PLAYER_ENTERING_WORLD", false, false); advance(9)
+  is(open() .. runs(), "away", "back inside, the key not reported yet: nothing decided")
+  W.key = key; advance(10)
+  is(open() .. runs(), "in+tracker", "reported a few seconds late: the run goes on")
+  W.key = nil; relog("key", 9)
+  is(open() .. runs(), "in+tracker", "after a /reload the group is followed while the key loads")
+  W.key = key; advance(10)
+  is(open() .. runs(), "in+tracker", "and the run goes on")
+  W.key = nil; relog("key", 300)
+  is(open() .. runs(), "in+tracker", "never reported: a run in a keystone dungeon isn't closed")
+
+  -- A solo key: no group to leave, so only the other reasons close it.
+  where = "solo"
+  n = world(); group(1); start(TEMPLE, 12); advance(300); kill(1); leave(); fire("GROUP_LEFT"); advance(60)
+  is(open() .. runs(), "away", "a solo key waits too")
+  back(); complete(true)
+  is(runs(), "Temple +12 timed s4 w0 d0", "and is picked up again")
+  n = world(); group(1); start(TEMPLE, 12); advance(300); kill(1); leave(); advance(3700)
+  is(runs() .. open(), "Temple +12 abandoned s1 w0 d0none", "a solo key you don't go back to is abandoned after an hour")
+
+  where = "other"
+  n = world(); start(TEMPLE, 12); advance(60); fire("INSTANCE_ABANDON_VOTE_FINISHED", false); advance(5)
+  is(open() .. runs(), "in+tracker", "a failed vote keeps the run")
+  -- 1.7.1's saved data: a key in progress during the update (it didn't save whose key it was).
+  if n.db.activeRun then n.db.activeRun.who = nil end
+  kill(1); relog("key"); leave(); advance(5); back(); complete(true)
+  is(runs(), "Temple +12 timed s4 w0 d0", "a key in progress during the update goes on")
+  n = world(); start(TEMPLE, 12); advance(60); n.db.activeRun.who = nil; relog("key"); group(5, "P2"); relog(false)
+  ok(W.ns.db.awayRuns and W.ns.db.awayRuns.P and not W.ns.db.awayRuns.P2, "93b: and stays with the character who had it when another one logs in")
+  n = world(); start(TEMPLE, 12); advance(60); n.db.activeRun.who = nil; relog(false)
+  is(open(), "away", "the same, logged in outside")
+  ok(W.ns.db.awayRuns.P ~= nil, "93b: it belongs to the character who logs in")
+  n = world(); n.db.settings.history = false; start(TEMPLE, 12); advance(60); leave(); advance(5); back()
+  is(open() .. runs(), "none", "recording off: nothing starts")
+  -- Damaged saved data is dropped, a good run is kept.
+  local keep = EnsembleDB
+  EnsembleDB = { awayRuns = "broken", tourSeen = true }
+  ok(boot().History:Away() == nil, "93b: a damaged list of unfinished keys is dropped on load")
+  EnsembleDB = { awayRuns = { P = "broken", P2 = { started = 1 }, P3 = { left = W.now, splits = 5 } }, tourSeen = true }
+  n = boot()
+  ok(n.db.awayRuns.P == nil and n.db.awayRuns.P2 == nil and n.db.awayRuns.P3 and n.db.awayRuns.P3.splits == nil, "93b: damaged unfinished keys are dropped or cleaned on load")
+  EnsembleDB = keep
+
+  -- History while you're outside: the key is listed as not finished, and isn't in the totals.
+  n = world()
+  n.db.history = { { key = "KingsRest", mapID = 249, level = 11, result = "timed", started = 1, time = 1500, gaps = {} } }
+  start(TEMPLE, 12); advance(300); wipe_(2); die(2); kill(1); n.UI:Show("history"); advance(1)
+  local function text(L) local t = {} for i = 1, (L.used or 0) do t[#t + 1] = L.pool[i]:GetText() or "" end return table.concat(t, "\n") end
+  ok(not text(n.UI.hp.runs):find("Sethraliss", 1, true), "93b: a key you're in isn't listed")
+  leave(); advance(5)
+  local shown = text(n.UI.hp.runs)
+  ok(shown:find("Temple of Sethraliss", 1, true) and shown:find("NOT FINISHED", 1, true) and shown:find("2 deaths", 1, true) and shown:find("wiped 1x, best 40%", 1, true)
+    and shown:find("You stepped out of this key: go back in and it carries on.", 1, true) and shown:find("aren't back by " .. date("%H:%M", 1000005 + 304 + 3600) .. ".", 1, true),
+    "93b: outside, the open tab lists it as not finished, with its bosses and until when")
+  ok(not shown:find("ABANDONED", 1, true) and shown:find("Kings' Rest", 1, true) and select(2, shown:gsub("Lesson:", "")) == 1 and select(2, shown:gsub("No gaps", "")) == 1,
+    "93b: no gaps or lesson for it yet, the saved runs follow")
+  ok(text(n.UI.hp.insights):find("1 key recorded: 1 timed, 0 over time, 0 abandoned", 1, true), "93b: the totals leave it out")
+  back()
+  ok(not text(n.UI.hp.runs):find("Sethraliss", 1, true), "93b: back in the key, the open tab doesn't list it anymore")
+  leave(); advance(5)
+  n.UI.hp.filter = "KingsRest"; n.UI:RefreshHistory()
+  ok(not text(n.UI.hp.runs):find("NOT FINISHED", 1, true), "93b: the dungeon filter applies to it")
+  n.UI.hp.filter = nil; n.db.history = {}; n.UI:RefreshHistory()
+  ok(not text(n.UI.hp.runs):find("No keys recorded yet", 1, true), "93b: the empty note doesn't show above an unfinished key")
+  advance(5000)
+  ok(text(n.UI.hp.runs):find("ABANDONED", 1, true) and not text(n.UI.hp.runs):find("NOT FINISHED", 1, true), "93b: when the wait is over the open tab says abandoned")
+  n.UI:Hide()
+
+  time, C_Timer.After, C_Timer.NewTimer, issecretvalue = real.time, real.after, real.newTimer, real.secret
+  GetWorldElapsedTime, C_Scenario, C_ScenarioInfo = realElapsed, realCS, realSI
+  ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL, ACTIVE_KEY_AFFIXES, INSTANCE, COMPLETION, DEATHS = nil, nil, {}, nil, nil, 0
+  ROSTER, INSPECT_CACHE, TIMERS, EnsembleDB = {}, {}, {}, nil
 end
 
 -- 94. Class data: cooldowns per spec

@@ -568,6 +568,11 @@ local function SanitizeDB(db)
     if type(db.history[i]) ~= "table" then table.remove(db.history, i) else CleanRun(db.history[i]) end
   end
   if type(db.activeRun) == "table" then CleanRun(db.activeRun) elseif db.activeRun ~= nil then db.activeRun = nil end
+  -- Keys a character stepped out of before they ended, by GUID (1.7.2).
+  if type(db.awayRuns) ~= "table" then db.awayRuns = nil end
+  for who, run in pairs(db.awayRuns or {}) do
+    if type(run) ~= "table" or type(run.left) ~= "number" then db.awayRuns[who] = nil else CleanRun(run) end
+  end
   -- Tour, tips and What's new (1.6.0): tips seen (id -> true), the last version whose
   -- highlights were shown.
   if type(db.tipsSeen) ~= "table" then db.tipsSeen = {} end
@@ -678,27 +683,43 @@ function ns:OwnKeystoneDungeon()
   return key, level
 end
 
--- The Season dungeon you're standing in (an active key first, then the instance name).
+-- The instance you're standing in (1.7.2): whether it's a dungeon (nil when the game won't say),
+-- whether it's a Mythic Keystone one (difficulty 8), and its Season dungeon by the instance's map
+-- and by its name. A key keeps running after you step out of it, and what the game answers for the
+-- active key out there isn't documented: ask this first.
+function ns:InstanceHere()
+  if not GetInstanceInfo then return nil, false end
+  local ok, name, instanceType, difficultyID, _, _, _, _, instanceMapID = pcall(GetInstanceInfo)  -- 8th return = instanceID
+  if not ok or type(instanceType) ~= "string" then return nil, false end
+  if issecretvalue then
+    local okS, secret = pcall(issecretvalue, instanceType)
+    if not okS or secret then return nil, false end
+  end
+  if instanceType ~= "party" then return false, false end
+  return true, difficultyID == 8, ns.Dungeons:KeyForInstanceMap(instanceMapID), name and ns.Dungeons:FindKey(name) or nil
+end
+
+-- The Season dungeon you're standing in: the active key in a keystone instance, else the
+-- instance's map or name. nil outside a dungeon, whatever the game still says about a key you
+-- stepped out of.
 function ns:CurrentInstanceDungeon()
-  if C_ChallengeMode and C_ChallengeMode.GetActiveChallengeMapID then
+  local inside, keystone, byMap, byName = self:InstanceHere()
+  if (keystone or inside == nil) and C_ChallengeMode and C_ChallengeMode.GetActiveChallengeMapID then
     local ok, mapID = pcall(C_ChallengeMode.GetActiveChallengeMapID)
     local key = ok and self:DungeonFromMapID(mapID)
     if key then return key end
   end
-  if GetInstanceInfo then
-    local ok, name, instanceType, _, _, _, _, _, instanceMapID = pcall(GetInstanceInfo)  -- 8th return = instanceID
-    if ok and instanceType == "party" then
-      return ns.Dungeons:KeyForInstanceMap(instanceMapID) or (name and ns.Dungeons:FindKey(name))
-    end
-  end
-  return nil
+  return byMap or byName
 end
 
 -- The key that is running right now: dungeon key, level, affix IDs (1.6.5, B1). Inside
 -- another player's key the keystone in your bags says nothing about this run, so the level
 -- comes from the game's own "active keystone". nil outside a key, when the map isn't a Season
 -- dungeon, or when the game hides the values (secret values inside an instance).
+-- Outside a dungeon there's none, whatever the game still says about one you stepped out of: a new
+-- group you build out there isn't for that key.
 function ns:ActiveKey()
+  if (self:InstanceHere()) == false then return nil end
   local CM = C_ChallengeMode
   if not (CM and CM.GetActiveChallengeMapID and CM.GetActiveKeystoneInfo) then return nil end
   local function plain(v)

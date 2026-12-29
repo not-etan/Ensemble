@@ -186,10 +186,11 @@ local function CheckAPIs()
                    "LFG_LIST_ACTIVE_ENTRY_UPDATE", "LFG_LIST_APPLICANT_LIST_UPDATED",
                    "LFG_LIST_APPLICANT_UPDATED", "LFG_LIST_SEARCH_RESULTS_RECEIVED", "PLAYER_ENTERING_WORLD",
                    "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "ZONE_CHANGED_NEW_AREA",
-                   "CHALLENGE_MODE_START", "CHALLENGE_MODE_COMPLETED", "CHALLENGE_MODE_RESET",
+                   "CHALLENGE_MODE_START", "CHALLENGE_MODE_COMPLETED",
                    "CHALLENGE_MODE_MAPS_UPDATE", "BAG_UPDATE_DELAYED", "MYTHIC_PLUS_CURRENT_AFFIX_UPDATE",
                    "TRAIT_CONFIG_UPDATED", "ENCOUNTER_START", "ENCOUNTER_END", "SCENARIO_CRITERIA_UPDATE",
-                   "LFG_LIST_SEARCH_RESULT_UPDATED" }
+                   "LFG_LIST_SEARCH_RESULT_UPDATED", "CHALLENGE_MODE_DEATH_COUNT_UPDATED",
+                   "INSTANCE_ABANDON_VOTE_FINISHED", "GROUP_LEFT" }
   for _, ev in ipairs(EVENTS) do
     if not pcall(probe.RegisterEvent, probe, ev) then bad[#bad + 1] = ev end
   end
@@ -387,7 +388,14 @@ local function CheckDungeons()
     Add("WARN", "C_ChallengeMode.GetActiveKeystoneInfo missing: inside another player's key the level isn't known (set it on Applicants)")
   else
     local okK, rk, rl, ra = pcall(ns.ActiveKey, ns)
-    if okK and rk then
+    local away = ns.History:Away()
+    if away then
+      -- What the game says about a key you're outside of isn't documented: this line settles it.
+      local okA, id = pcall(C_ChallengeMode.GetActiveChallengeMapID)
+      Add("INFO", string.format("running key: you stepped out of %s %s (not finished); out here the game %s an active key",
+        away.key and DD.list[away.key] and DD.list[away.key].name or "an unknown dungeon", "+" .. tostring(away.level or "?"),
+        (okA and id) and "still shows" or "doesn't show"))
+    elseif okK and rk then
       Add(rl and "OK" or "WARN", string.format("running key: %s %s, affix IDs %s", DD.list[rk].name,
         rl and ("+" .. rl) or "level not readable (hidden by the game?)", (ra and #ra > 0) and table.concat(ra, ", ") or "none read"))
     elseif not okK then
@@ -484,12 +492,7 @@ local function CheckHistory()
   local hasClock = type(rawget(_G, "GetWorldElapsedTime")) == "function"
   Add(hasClock and "OK" or "WARN", "GetWorldElapsedTime " .. (hasClock and "present (the key's timer for splits)"
     or "missing: no split times"))
-  local inKey = false
-  if C_ChallengeMode and C_ChallengeMode.GetActiveChallengeMapID then
-    local ok, id = pcall(C_ChallengeMode.GetActiveChallengeMapID)
-    inKey = ok and id and true or false
-  end
-  if not inKey then
+  if not ns:InKey() then
     Add("SKIP", "boss splits: not inside a key, not checked")
   else
     local before = H.secretReads or 0
@@ -885,7 +888,7 @@ local function CheckGroup()
   Add(pending == 0 and "OK" or "WARN", string.format("party specs read: %d known, %d pending%s", known, pending,
     pending > 0 and " (inspects finish over a few seconds)" or ""))
   -- In-key checks: roster reads the game hid (secret values) and roster scans that errored.
-  local inKey = C_ChallengeMode and C_ChallengeMode.GetActiveChallengeMapID and select(2, pcall(C_ChallengeMode.GetActiveChallengeMapID))
+  local inKey = ns:InKey()
   local hidden, errs = T.secretReads or 0, T.rescanErrors or 0
   if hidden > 0 then
     Add("WARN", string.format("party reads hidden by the game (secret values): %d since login; those members show as spec pending", hidden))

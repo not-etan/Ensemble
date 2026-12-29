@@ -24,6 +24,7 @@ local function cp() return UI.cp end
 -- Inside a key: the game's active challenge map (guarded), or a run History is still recording
 -- (covers the moment after a loading screen before the key's state arrives).
 function ns:InKey()
+  if (self:InstanceHere()) == false then return false end   -- stepped out of it (1.7.2)
   if C_ChallengeMode and C_ChallengeMode.GetActiveChallengeMapID then
     local ok, id = pcall(C_ChallengeMode.GetActiveChallengeMapID)
     if ok and type(id) == "number" and id > 0 then return true end

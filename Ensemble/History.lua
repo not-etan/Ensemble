@@ -19,6 +19,9 @@
 --   ENCOUNTER_END (encounterID, name, difficulty, size, success) is the second path; a failed
 --     pull (success 0) is a wipe, with the bosses' remaining health from its sixth argument
 --     (encounterUnitStatus, 12.0.7+) (1.5.1).
+-- Stepping out of a key (1.7.2), see "The key you're in, and stepping out of it" below:
+--   CHALLENGE_MODE_DEATH_COUNT_UPDATED; INSTANCE_ABANDON_VOTE_FINISHED(votePassed) (11.2.0+);
+--   GROUP_LEFT.
 local _, ns = ...
 
 local H = {}
@@ -36,12 +39,6 @@ function H.Clock(sec)
   local neg = sec < 0
   sec = math.abs(sec)
   return (neg and "-" or "") .. string.format("%d:%02d", math.floor(sec / 60), sec % 60)
-end
-
-local function ActiveMap()
-  if not (C_ChallengeMode and C_ChallengeMode.GetActiveChallengeMapID) then return nil end
-  local ok, id = pcall(C_ChallengeMode.GetActiveChallengeMapID)
-  return ok and id or nil
 end
 
 local function Enabled() return ns.db and ns.db.settings.history ~= false end
@@ -115,6 +112,22 @@ local function Plain(v)
   return nil
 end
 H.Plain = Plain
+
+-- The game's active key: its challenge map, then its level and affix IDs. Each nil when hidden.
+local function ActiveMap()
+  if not (C_ChallengeMode and C_ChallengeMode.GetActiveChallengeMapID) then return nil end
+  local ok, id = pcall(C_ChallengeMode.GetActiveChallengeMapID)
+  id = ok and Plain(id) or nil
+  return type(id) == "number" and id > 0 and id or nil
+end
+
+local function ActiveKeystone()
+  if not (C_ChallengeMode and C_ChallengeMode.GetActiveKeystoneInfo) then return nil, nil end
+  local ok, level, affixes = pcall(C_ChallengeMode.GetActiveKeystoneInfo)
+  if not ok then return nil, nil end
+  level, affixes = Plain(level), Plain(affixes)
+  return type(level) == "number" and level > 0 and level or nil, type(affixes) == "table" and affixes or nil
+end
 
 -- Seconds on the key's timer, or nil.
 function H:KeyElapsed()
@@ -367,27 +380,6 @@ function H:WorstStretch(run, index)
   return worst
 end
 
-function H:OnStart()
-  if not Enabled() then return end
-  local mapID = ActiveMap()
-  local key = mapID and ns.Dungeons:KeyForChallengeMap(mapID)
-  local level, affixes
-  if C_ChallengeMode.GetActiveKeystoneInfo then
-    local ok, l, a = pcall(C_ChallengeMode.GetActiveKeystoneInfo)
-    if ok then level, affixes = l, a end
-  end
-  ns.db.activeRun = {
-    mapID = mapID, key = key, level = level, affixes = type(affixes) == "table" and affixes or {},
-    started = Now(), comp = {}, splits = {},
-  }
-  if ns.Activity then ns.Activity:Log("key", "started: " .. tostring(key or mapID) .. (type(level) == "number" and (" +" .. level) or "")) end
-  ns.Tracker:Acquire("history")
-  self:Snapshot()
-  -- Specs come in through inspect over the first seconds of the countdown.
-  C_Timer.After(5, function() H:Snapshot() end)
-  C_Timer.After(15, function() H:Snapshot() end)
-end
-
 -- Gaps the group had for this key, judged by the addon's current rules at record time.
 local function Gaps(run)
   local members = {}
@@ -407,37 +399,173 @@ local function Gaps(run)
   return out
 end
 
-function H:Finish(result, info)
-  local run = ns.db and ns.db.activeRun
-  if not run then return end
-  self:Snapshot()
-  -- The last boss's objective can complete in the same moment as the key.
-  if result ~= "abandoned" then pcall(self.CheckSplits, self) end
-  if run.splits and #run.splits == 0 then run.splits = nil end
-  if run.wipes and #run.wipes == 0 then run.wipes = nil end
-  ns.db.activeRun = nil
-  ns.Tracker:Release("history")
+---------------------------------------------------------------------------
+-- The key you're in, and stepping out of it (1.7.2)
+---------------------------------------------------------------------------
+-- db.activeRun is the key you're in: splits, wipes, deaths and the roster are only ever read into
+-- it. db.awayRuns[GUID] is a key that character stepped out of (released and ran back, hearthed,
+-- logged off) and can go back to. One per character, so another character's keys never touch it.
+--   Back in the same key: the same record goes on.
+--   It's saved as abandoned when the character starts another key, leaves the group or finds the
+--   dungeon reset, when the group votes to abandon, or AWAY_MAX after stepping out.
+-- What the game reports while you're outside isn't documented (the active key may stay set or not,
+-- CHALLENGE_MODE_START may fire again when you're back, CHALLENGE_MODE_RESET may fire when you
+-- leave), so:
+--   "Are you in the key" comes from the instance you're standing in, not from the active key.
+--   "Is it the same key" comes from the dungeon, the level and the key's timer (H:SameKey).
+--   CHALLENGE_MODE_RESET isn't used: a run waiting too long is harmless, one closed early is lost.
+H.AWAY_MAX = 3600            -- seconds
+H.CLOCK_SLACK = 120          -- seconds the key's timer may trail the time since the run was recorded
+H.START_CHECK = 20           -- a new key's timer runs after a 10-second countdown: compare it after that
+H.LOOKS, H.LOOK_GAP = 4, 5   -- the key's state can arrive late after a loading screen
+
+local function Me() return UnitGUID and Plain(UnitGUID("player")) or "?" end
+
+-- The key this character stepped out of, or nil; and when it stops waiting.
+function H:Away() return ns.db and ns.db.awayRuns and ns.db.awayRuns[Me()] or nil end
+function H:AwayUntil(run) return (run.left or 0) + H.AWAY_MAX end
+
+-- This character's key that hasn't ended, in it or outside.
+local function OnRecord() return ns.db.activeRun or H:Away() end
+
+-- Deaths only go up within a key; once it's over the game may answer 0.
+local function ReadDeaths(run)
+  local n = H:DeathCount()
+  if n and n >= (run.deaths or 0) then run.deaths = n end
+end
+
+-- Is the key the game is running the one on record? A key that started later has a timer that is
+-- too low for it. true, false, or nil when that can't be told (no active key, or its timer isn't
+-- readable or hasn't started).
+function H:SameKey(run)
+  local mapID = ActiveMap()
+  if not mapID then return nil end
+  if run.mapID and run.mapID ~= mapID then return false end
+  local level = ActiveKeystone()
+  if level and type(run.level) == "number" and level ~= run.level then return false end
+  local t = self:KeyElapsed()
+  if not t or t <= 0 or type(run.started) ~= "number" then return nil end
+  return t + H.CLOCK_SLACK >= Now() - run.started
+end
+
+local function Begin(at)
+  local mapID = ActiveMap()
+  local key = mapID and ns.Dungeons:KeyForChallengeMap(mapID)
+  local level, affixes = ActiveKeystone()
+  ns.db.activeRun = {
+    mapID = mapID, key = key, level = level, affixes = affixes or {},
+    started = at or Now(), comp = {}, splits = {}, who = Me(),
+  }
+  if ns.Activity then ns.Activity:Log("key", "started: " .. tostring(key or mapID) .. (level and (" +" .. level) or "")) end
+  ns.Tracker:Acquire("history")
+  H:Snapshot()
+  -- Specs come in through inspect over the first seconds of the countdown.
+  C_Timer.After(5, function() H:Snapshot() end)
+  C_Timer.After(15, function() H:Snapshot() end)
+end
+
+-- Save a run as ended. Nothing about the group or the key is read here: a run closed after the
+-- fact keeps what it had.
+local function Record(run, result, info)
+  if ns.db.activeRun == run then
+    ns.db.activeRun = nil
+    ns.Tracker:Release("history")
+  end
+  for who, r in pairs(ns.db.awayRuns or {}) do if r == run then ns.db.awayRuns[who] = nil end end
   if ns.Activity then ns.Activity:Log("key", "ended: " .. tostring(result) .. ((info and info.practiceRun) and " (practice)" or "")) end
   if info and info.practiceRun then return end
+  if run.splits and #run.splits == 0 then run.splits = nil end
+  if run.wipes and #run.wipes == 0 then run.wipes = nil end
   run.result = result
-  run.ended = Now()
+  run.ended = result == "abandoned" and run.left or Now()
+  run.left, run.restart, run.who = nil, nil, nil
   if info then
     run.level = info.level or run.level
     run.time = info.time and math.floor(info.time / 1000 + 0.5) or nil
     run.upgrade = info.keystoneUpgradeLevels
     if info.mapID and not run.key then run.mapID = info.mapID; run.key = ns.Dungeons:KeyForChallengeMap(info.mapID) end
   end
-  run.deaths = self:DeathCount() or run.deaths
   if run.mapID and C_ChallengeMode.GetMapUIInfo then
     local ok, _, _, limit = pcall(C_ChallengeMode.GetMapUIInfo, run.mapID)
     if ok and type(limit) == "number" then run.timeLimit = limit end
   end
   local okG, gaps = pcall(Gaps, run)
   run.gaps = okG and gaps or {}
-  ns.db.history = ns.db.history or {}
-  table.insert(ns.db.history, 1, run)
-  while #ns.db.history > H.MAX_RUNS do table.remove(ns.db.history) end
+  -- Newest first, by when the key started: one closed after the fact goes below the keys (another
+  -- character's) that started after it.
+  local list = ns.db.history or {}
+  ns.db.history = list
+  local at = 1
+  while list[at] and (tonumber(list[at].started) or 0) > (tonumber(run.started) or 0) do at = at + 1 end
+  table.insert(list, at, run)
+  while #list > H.MAX_RUNS do table.remove(list) end
   ns:Fire("HISTORY_CHANGED")
+end
+
+function H:OnStart()
+  local run = OnRecord()
+  if run and ActiveMap() and self:SameKey(run) ~= false then
+    -- The dungeon and level of the key on record: a second key there, or the game announcing the
+    -- one you came back to. Its timer tells once it's running.
+    run.restart = Now()
+    if ns.Activity then ns.Activity:Log("key", "start announced for the key on record: checking its timer") end
+    C_Timer.After(H.START_CHECK, function() H:OnEnteringWorld() end)
+    return
+  end
+  if run then Record(run, "abandoned") end
+  if Enabled() then Begin() end
+end
+
+-- The key on record is over: completed, or the group voted to abandon it.
+function H:Finish(result, info)
+  local run = ns.db and ns.db.activeRun
+  if run then
+    self:Snapshot()
+    -- The last boss's objective can complete in the same moment as the key.
+    if result ~= "abandoned" then pcall(self.CheckSplits, self) end
+    ReadDeaths(run)
+  else
+    run = self:Away()
+  end
+  if run then Record(run, result, info) end
+end
+
+-- Look again when a key's time to come back is up.
+local function Wait(run)
+  C_Timer.After(math.max(H:AwayUntil(run) - Now(), 0) + 1, function() H:OnEnteringWorld() end)
+end
+
+-- activeRun isn't the key you're in anymore (you left the dungeon, or it's another character's).
+function H:StepOut()
+  local run = ns.db.activeRun
+  run.left = Now()
+  ns.db.awayRuns = ns.db.awayRuns or {}
+  ns.db.awayRuns[run.who or Me()] = run
+  ns.db.activeRun = nil
+  Wait(run)
+  ns.Tracker:Release("history")
+  if ns.Activity then ns.Activity:Log("key", "stepped out, not finished (the game " .. (ActiveMap() and "still shows" or "doesn't show") .. " an active key)") end
+  ns:Fire("HISTORY_CHANGED")
+end
+
+-- You're in the key on record: after a /reload or a loading screen, or back from outside.
+function H:Resume(run)
+  local back = run ~= ns.db.activeRun
+  if back then ns.db.activeRun, ns.db.awayRuns[Me()] = run, nil end
+  run.left, run.restart = nil, nil
+  ns.Tracker:Acquire("history")
+  ReadDeaths(run)
+  -- Bosses that died while you were away or loading: their time is now, not the kill. The boss
+  -- window starts over when a key's start is announced, so it hears about them too.
+  local BC = ns.BossCards
+  local okL, list = pcall(self.BossCriteria, self)
+  list = (okL and list) or false
+  pcall(self.CheckSplits, self, true, list)
+  if BC and BC.SyncObjectives then pcall(BC.SyncObjectives, BC, list) end
+  if back then
+    if ns.Activity then ns.Activity:Log("key", "back in the key: the same run goes on") end
+    ns:Fire("HISTORY_CHANGED")
+  end
 end
 
 local function CompletionInfo()
@@ -458,42 +586,82 @@ local function CompletionInfo()
 end
 
 function H:OnCompleted()
-  if not (ns.db and ns.db.activeRun) then return end
+  if not ns.db then return end
   local info = CompletionInfo()
-  local timed = info and info.onTime
-  self:Finish(timed and "timed" or "overtime", info)
+  if not ns.db.activeRun then
+    -- Your group finished it while you were outside (if the game tells you at all).
+    local run = self:Away()
+    if not (run and info and info.mapID == run.mapID and (not info.level or not run.level or info.level == run.level)) then return end
+  end
+  self:Finish((info and info.onTime) and "timed" or "overtime", info)
 end
 
--- /reload inside a key keeps the run; leaving the dungeon without finishing abandons it.
--- Still inside a Mythic Keystone instance (difficulty 8), even if the key's state hasn't
--- arrived yet after a loading screen.
-local function InKeystoneInstance()
-  if not GetInstanceInfo then return false end
-  local ok, _, instanceType, difficultyID = pcall(GetInstanceInfo)
-  return ok and instanceType == "party" and difficultyID == 8
+-- Where you are, for the key on record:
+--   "key"      in a dungeon where a key is running (which one: H:SameKey)
+--   "loading"  in a keystone dungeon that hasn't reported its key yet
+--   "reset"    in its dungeon, but no key is running there
+--   "outside"  anywhere else
+local function Where(run)
+  local inside, keystone, byMap, byName = ns:InstanceHere()
+  if inside == false then return "outside" end
+  local its = inside == nil or (byMap or byName) == run.key   -- nil: the game wouldn't say
+  if ActiveMap() and (keystone or its) then return "key" end
+  if keystone then return "loading" end
+  return (inside and its) and "reset" or "outside"
 end
 
+-- Close the keys nobody is coming back to: away too long, or you left the group (a solo key has
+-- no group to leave).
+local function CloseOld()
+  local alone = type(IsInGroup) == "function" and not IsInGroup()
+  local over = {}
+  for who, run in pairs(ns.db.awayRuns or {}) do
+    if Now() >= H:AwayUntil(run) or (who == Me() and alone and #(run.comp or {}) > 1) then over[#over + 1] = run end
+  end
+  for _, run in ipairs(over) do Record(run, "abandoned") end
+end
+
+-- Look where you are and what that means for the key on record: after every loading screen, after
+-- leaving a group, and when something needs a second look.
 function H:OnEnteringWorld(attempt)
-  local run = ns.db and ns.db.activeRun
-  if not run then return end
-  if ActiveMap() then
-    ns.Tracker:Acquire("history")
-    -- Bosses that died while the screen was loading: their time is now, not the kill.
-    pcall(self.CheckSplits, self, true)
-    return
+  if not ns.db then return end
+  attempt = attempt or 1
+  local run = OnRecord()
+  local place = run and Where(run)
+  local function Again(wait) C_Timer.After(wait, function() H:OnEnteringWorld(attempt + 1) end) end
+  if place == "outside" then
+    if run == ns.db.activeRun then self:StepOut() end
+  elseif place == "key" then
+    local wait = run.restart and H.START_CHECK - (Now() - run.restart) or 0
+    local same = self:SameKey(run)
+    if wait > 0 then Again(wait + 1)
+    elseif run.restart and not same then
+      -- It was a new key: record it from its start.
+      local at = run.restart
+      Record(run, "abandoned")
+      if Enabled() then Begin(at) end
+    elseif same == false then Record(run, "abandoned")   -- another key, started without us seeing it
+    else self:Resume(run) end
+  elseif place then
+    -- Not reported yet: look again shortly rather than closing a live run.
+    if run == ns.db.activeRun then ns.Tracker:Acquire("history") end
+    if attempt < H.LOOKS then Again(H.LOOK_GAP)
+    elseif place == "reset" then Record(run, "abandoned") end
   end
-  if InKeystoneInstance() then
-    -- Key state not loaded yet: look again shortly rather than abandoning a live run.
-    if (attempt or 1) < 4 then C_Timer.After(5, function() H:OnEnteringWorld((attempt or 1) + 1) end) end
-    ns.Tracker:Acquire("history")
-    return
-  end
-  self:Finish("abandoned")
+  CloseOld()
 end
+
+ns:On("LOGIN", function()
+  for _, run in pairs(ns.db.awayRuns or {}) do Wait(run) end
+  local run = ns.db.activeRun
+  if not run then return end
+  run.who = run.who or Me()   -- 1.7.1 didn't save whose key it was
+  if run.who ~= Me() then H:StepOut() end
+end)
 
 local f = CreateFrame("Frame")
-for _, ev in ipairs({ "CHALLENGE_MODE_START", "CHALLENGE_MODE_COMPLETED", "CHALLENGE_MODE_RESET", "PLAYER_ENTERING_WORLD",
-  "SCENARIO_CRITERIA_UPDATE", "ENCOUNTER_END" }) do
+for _, ev in ipairs({ "CHALLENGE_MODE_START", "CHALLENGE_MODE_COMPLETED", "PLAYER_ENTERING_WORLD",
+  "SCENARIO_CRITERIA_UPDATE", "ENCOUNTER_END", "CHALLENGE_MODE_DEATH_COUNT_UPDATED", "INSTANCE_ABANDON_VOTE_FINISHED", "GROUP_LEFT" }) do
   pcall(f.RegisterEvent, f, ev)
 end
 f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5, a6)
@@ -512,9 +680,14 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5, a6)
     if ns.db.activeRun then pcall(H.OnEncounterEnd, H, Plain(a1), Plain(a2), Plain(a5), a6) end
   elseif event == "CHALLENGE_MODE_START" then H:OnStart()
   elseif event == "CHALLENGE_MODE_COMPLETED" then H:OnCompleted()
-  elseif event == "CHALLENGE_MODE_RESET" then H:Finish("abandoned")
+  elseif event == "CHALLENGE_MODE_DEATH_COUNT_UPDATED" then
+    if ns.db.activeRun then ReadDeaths(ns.db.activeRun) end
+  elseif event == "INSTANCE_ABANDON_VOTE_FINISHED" then
+    if Plain(a1) == true then H:Finish("abandoned") end
+  elseif event == "GROUP_LEFT" then
+    C_Timer.After(2, function() H:OnEnteringWorld() end)
   elseif event == "PLAYER_ENTERING_WORLD" then
-    -- Give the client a moment after a loading screen before deciding the key is over.
+    -- Give the client a moment after a loading screen before deciding anything.
     C_Timer.After(3, function() H:OnEnteringWorld() end)
   end
 end)

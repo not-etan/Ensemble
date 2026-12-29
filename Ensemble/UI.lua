@@ -6517,6 +6517,7 @@ local RESULT_TAG = {
   timed     = TEX_OK .. " " .. HEX.good .. "TIMED|r",
   overtime  = TEX_NO .. " " .. HEX.bad .. "OVER TIME|r",
   abandoned = TEX_WAIT .. " " .. HEX.muted .. "ABANDONED|r",
+  away      = TEX_WAIT .. " " .. HEX.warn .. "NOT FINISHED|r",   -- you stepped out of it (1.7.2)
 }
 
 local function Clock(sec)
@@ -6583,7 +6584,14 @@ function UI:RefreshHistory()
   local runs = ns.History:Runs(hp.filter)
   local L = hp.runs
   L:Clear()
-  if #runs == 0 then
+  -- A key you stepped out of comes first, marked as not finished: it's saved (and counted) when it
+  -- ends, but the key you just left shouldn't look lost.
+  local away, list = ns.History:Away(), runs
+  if away and (not hp.filter or away.key == hp.filter) then
+    list = { away }
+    for _, run in ipairs(runs) do list[#list + 1] = run end
+  end
+  if #list == 0 then
     L:Add(HEX.muted .. (ns.db.settings.history == false and "Recording is off. Tick \"Record my keys\" to start."
       or "No keys recorded yet. Every Mythic+ key you start is saved here when it ends (timed, over time or abandoned).") .. "|r",
       { size = 12 })
@@ -6591,13 +6599,13 @@ function UI:RefreshHistory()
   -- Lessons look for the same gap in your other over-time keys there: one count for all of them.
   local repeatIndex = ns.History:RepeatIndex(ns.db.history)
   local bestIndex = ns.History:BestIndex(ns.db.history)
-  local shown = math.min(#runs, hp.shown or UI.HISTORY_PAGE)
+  local shown = math.min(#list, hp.shown or UI.HISTORY_PAGE)
   for ri = 1, shown do
-    local run = runs[ri]
+    local run = list[ri]
     local d = run.key and DD.list[run.key]
     local name = d and self:DungeonLabel(run.key, 16) or ("Unknown dungeon (map " .. tostring(run.mapID) .. ")")
     local upgrade = (run.result == "timed" and run.upgrade and run.upgrade > 0) and (" " .. HEX.good .. "+" .. run.upgrade .. "|r") or ""
-    L:Add(name .. "  " .. HEX.text .. "+" .. tostring(run.level or "?") .. "|r   " .. RESULT_TAG[run.result or "abandoned"] .. upgrade,
+    L:Add(name .. "  " .. HEX.text .. "+" .. tostring(run.level or "?") .. "|r   " .. (RESULT_TAG[run == away and "away" or run.result] or RESULT_TAG.abandoned) .. upgrade,
       { size = 12, gap = 1 })
     local bits = {}
     if run.time then bits[#bits + 1] = Clock(run.time) .. (run.timeLimit and (" / " .. Clock(run.timeLimit)) or "") end
@@ -6656,20 +6664,27 @@ function UI:RefreshHistory()
       end
       L:Add(HEX.muted .. "Affixes: " .. table.concat(names, ", ") .. "|r", { indent = 22, size = 10, gap = 1 })
     end
-    local gaps = {}
-    for _, g in ipairs(ns.History:RunGaps(run)) do gaps[#gaps + 1] = (g.status == "missing" and HEX.bad or HEX.warn) .. g.title .. "|r" end
-    L:Add((#gaps > 0 and (HEX.muted .. "Gaps: |r" .. table.concat(gaps, HEX.muted .. ", |r")) or (HEX.muted .. "No gaps.|r")),
-      { indent = 22, size = 11, gap = 2 })
-    local lesson, tone = ns.History:Lesson(run, ns.db.history, repeatIndex, bestIndex)
+    local lesson, tone
+    if run == away then
+      -- Its gaps and lesson are worked out when it ends.
+      L:Add(HEX.warn .. "You stepped out of this key: go back in and it carries on. It's saved as abandoned if you leave the group, start another key"
+        .. (date and (" or aren't back by " .. date("%H:%M", ns.History:AwayUntil(run))) or "") .. ".|r", { indent = 22, size = 11, gap = 2 })
+    else
+      local gaps = {}
+      for _, g in ipairs(ns.History:RunGaps(run)) do gaps[#gaps + 1] = (g.status == "missing" and HEX.bad or HEX.warn) .. g.title .. "|r" end
+      L:Add((#gaps > 0 and (HEX.muted .. "Gaps: |r" .. table.concat(gaps, HEX.muted .. ", |r")) or (HEX.muted .. "No gaps.|r")),
+        { indent = 22, size = 11, gap = 2 })
+      lesson, tone = ns.History:Lesson(run, ns.db.history, repeatIndex, bestIndex)
+    end
     if lesson then
       local col = tone == "good" and HEX.good or tone == "warn" and HEX.warn or HEX.muted
       L:Add(col .. "Lesson: " .. lesson .. "|r", { indent = 22, size = 11, gap = 2 })
     end
     L:Space(6)
   end
-  if #runs > shown then
-    local more = math.min(UI.HISTORY_PAGE, #runs - shown)
-    L:Add(HEX.accent .. "> Show " .. more .. " more|r" .. HEX.muted .. "  (" .. (#runs - shown) .. " older not shown)|r",
+  if #list > shown then
+    local more = math.min(UI.HISTORY_PAGE, #list - shown)
+    L:Add(HEX.accent .. "> Show " .. more .. " more|r" .. HEX.muted .. "  (" .. (#list - shown) .. " older not shown)|r",
       { size = 12, gap = 2, onClick = function() hp.shown = shown + UI.HISTORY_PAGE; UI:QueueRefresh() end })
   end
   L:Finish()
