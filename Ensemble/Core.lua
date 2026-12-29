@@ -305,6 +305,8 @@ ns.DEFAULTS = {
       failedWith = "off",      -- players you've failed with: "off", "lower" (priority) or "skip"
       oneClassPerRole = true,  -- 1.5.1: never plan two players of one class in the same role
     },
+    -- `fillView` ("simple" / "advanced", 1.8.0) has no default on purpose: UI:FillView() decides
+    -- it the first time it's read, by whether an advanced setting was changed already.
     -- Past keys together (1.5.0): what counts as a failed key with someone, and whether pick
     -- ratings show it. failed: "overtime", "abandoned" (over time and abandoned) or "abandonedHigh"
     -- (over time, and abandoned keys from the Strict threshold, +12, up).

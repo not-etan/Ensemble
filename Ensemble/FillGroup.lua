@@ -354,6 +354,19 @@ function FG:ResetMusts(dk)
   ns:Fire("FILL_SETTINGS_CHANGED")
 end
 
+-- How many of a dungeon's musts differ from its defaults (1.8.0). A saved row can equal the
+-- default (unticked, then ticked again), so each one is compared.
+function FG:MustsChanged(dk)
+  local m = self:Musts(dk)
+  if not m.custom then return 0 end
+  local default, n = {}, m.lust and 0 or 1
+  for _, e in ipairs(self:BossNeeds(dk)) do default[e.req.id] = e.default end
+  for _, row in ipairs(m.rows) do
+    if not row.boss or row.on ~= default[row.req.id] then n = n + 1 end
+  end
+  return n
+end
+
 -- "Poison dispel - Toxic Spores, The Hoardmonger" (min 2: "Interrupts (2)").
 function FG:MustLabel(row)
   Init()

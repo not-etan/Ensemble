@@ -5303,7 +5303,8 @@ do
   local function pt(fr, i) return (rawget(fr, "_points") or {})[i or 1] or {} end
   local function find(text) for _, fr in ipairs(ALLFRAMES) do if rawget(fr, "_text") == text then return fr end end end
 
-  -- Settings > Fill group: each level hangs below the description above it.
+  -- Settings > Fill group (Advanced since 1.8.0): each level hangs below the description above it.
+  ns72.db.settings.fillView = "advanced"
   UI72:OpenSettings("fill"); RunTimers()
   local relaxed, strictNote = find("Relaxed"), find("Nothing medium+ missing; critical and high not thin")
   local autoNote = find("Relaxed to +6, Standard +7 to +11, Strict from +12")
@@ -11816,8 +11817,170 @@ do
 end
 
 -- 102. Fill group settings: Simple and Advanced
--- (slot 102 start)
--- (slot 102 end)
+do
+  local ROSTER0, LISTING0, APPLICANTS0 = ROSTER, LISTING, APPLICANTS
+  KEEP_VIEW = true
+  local function fresh(saved)
+    ROSTER = { player = { guid = "P-1", name = "Me", class = "MAGE", spec = 63, role = "DAMAGER" } }
+    LISTING, LISTING_INFO, APPLICANTS, ACTIVE_CHALLENGE, INSTANCE = nil, nil, {}, nil, nil
+    OWNED_KEY, OWNED_LEVEL = 249, 10   -- Kings' Rest
+    TIMERS = {}
+    EnsembleDB = saved
+    local n = boot()
+    n.UI:OpenSettings("fill"); RunTimers()
+    return n, n.UI, n.FillGroup
+  end
+  local function check(U, label) for _, c in ipairs(U.checks) do if c.label:GetText() == label then return c end end end
+  local function line(U) return (U.fillPage.lineText:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+  local SIMPLE = { "Match the key level", "Relaxed", "Standard", "Strict", "Minimum M+ rating", "Minimum item level",
+    "Turn Auto-fill on when I list a group", "Play a sound when a full group is ready" }
+  local ADVANCED = { "Skip players with the leaver flag", "Skip players the game sends no data for", "One player per class in each role",
+    "Prefer players I've timed with", "Show a pop-up when the window is closed" }
+  local function shownAll(U, list) for _, l in ipairs(list) do local c = check(U, l); if not (c and c:IsShown()) then return false, l end end return true end
+  local function shownNone(U, list) for _, l in ipairs(list) do local c = check(U, l); if not c or c:IsShown() then return false, l end end return true end
+  local function advancedPieces(U)
+    return { U.fillMustsPick, U.fillMustsNote, U.fillMustsBox, U.fillMustsAdd, U.fillMustsReset, U.fillFailedBtn, U.fillSoundBtn, U.fillSoundPlay, U.fillWaitText }
+  end
+
+  -- A new player: Simple, with what a normal host needs and nothing else.
+  local n1, U1, FG1 = fresh(nil)
+  local f1 = n1.db.settings.fill
+  ok(U1:FillView() == "simple" and U1.fillPage.switch.btns.simple.active and not U1.fillPage.switch.btns.advanced.active, "a new player starts in Simple")
+  ok(shownAll(U1, SIMPLE) and U1.fillReserveBtn:IsShown() and U1.fillFilterRows.rating.src:IsShown() and U1.fillFilterRows.ilvl.val:IsShown(),
+    "Simple: the level, the two minimums, Auto-fill, its sound and reserved slots")
+  ok(shownNone(U1, ADVANCED), "Simple: no advanced tick box")
+  local hidden = true
+  for _, w in ipairs(advancedPieces(U1)) do hidden = hidden and not w:IsShown() end
+  ok(hidden, "Simple: no musts editor, past keys, sound menu or wait")
+  ok(U1.fillPage.line:IsShown() and line(U1) == "The settings most hosts need. The rest is under Advanced, all on the defaults.", "nothing changed: the line says so")
+  ok(U1.fillPage.levelNote:GetText():find("Bloodlust and what the bosses need", 1, true), "Simple says what the musts are, since their list isn't there")
+  -- Every setting is either on the Simple page or counted by it, so none can hide without a word.
+  local simpleKeys, counted = { level = true, rating = true, ilvl = true, autoArm = true, sound = true }, {}
+  for _, a in ipairs(U1.FILL_ADVANCED) do counted[a[1]] = true end
+  local missed
+  for k in pairs(n1.DEFAULTS.settings.fill) do if simpleKeys[k] == counted[k] then missed = k end end
+  ok(missed == nil, "every Fill group setting is on Simple or counted there: " .. tostring(missed))
+
+  -- The count: one for each advanced setting off its default, whichever way it's changed.
+  local other = { skipLeavers = false, skipNoData = false, oneClassPerRole = false, preferTimed = true, failedWith = "lower", soundChoice = "readycheck", popup = false, wait = 0 }
+  local each = true
+  for k, v in pairs(other) do
+    local d = f1[k]
+    f1[k] = v; U1:RefreshSettings()
+    each = each and line(U1) == "The settings most hosts need. 1 advanced setting changed.  > Show it" and #U1:FillChanged() == 1
+    f1[k] = d
+  end
+  ok(each, "each advanced setting counts when it's changed")
+  f1.level, f1.rating.source, f1.rating.value, f1.ilvl.on, f1.sound, f1.autoArm = "strict", "custom", 3000, false, false, true
+  U1:RefreshSettings()
+  ok(#U1:FillChanged() == 0, "the settings Simple shows aren't counted")
+  f1.wait, f1.failedWith = 30, "skip"
+  FG1:SetMust("KingsRest", "lust", false)
+  U1:RefreshSettings()
+  ok(line(U1) == "The settings most hosts need. 3 advanced settings changed.  > Show them", "3 advanced settings changed: " .. line(U1))
+  local tip = U1.fillPage.line.tip
+  ok(tip:find("Wait before telling me: 30 seconds", 1, true) and tip:find("Players I've failed with: Skip", 1, true)
+    and tip:find("Always require in Kings' Rest: 1 changed", 1, true), "the hover names each one")
+  -- A must put back by hand is on its default again, though it stays saved.
+  FG1:SetMust("KingsRest", "lust", true)
+  ok(FG1:Musts("KingsRest").custom and FG1:MustsChanged("KingsRest") == 0 and #U1:FillChanged() == 2, "a must ticked again doesn't count")
+  local low, trash
+  for _, e in ipairs(FG1:BossNeeds("KingsRest")) do if not e.default then low = e.req.id end end
+  trash = FG1:OtherNeeds("KingsRest")[1].id
+  if low then FG1:SetMust("KingsRest", low, true) end
+  FG1:SetMust("KingsRest", trash, true)
+  ok(FG1:MustsChanged("KingsRest") == (low and 2 or 1), "one you add counts, and a low one you tick")
+  FG1:SetMust("KingsRest", trash, false)
+  if low then FG1:SetMust("KingsRest", low, false) end
+  ok(FG1:MustsChanged("KingsRest") == 0, "taken off again: nothing changed")
+
+  -- The line leads to them: Advanced, everything there, each changed one marked.
+  FG1:SetMust("MurderRow", "lust", false); RunTimers()
+  U1.fillPage.line:Click(); RunTimers()
+  ok(U1:FillView() == "advanced" and n1.db.settings.fillView == "advanced" and not U1.fillPage.line:IsShown(), "a click leads to Advanced")
+  ok(shownAll(U1, SIMPLE) and shownAll(U1, ADVANCED), "Advanced: every tick box")
+  local there = true
+  for _, w in ipairs(advancedPieces(U1)) do there = there and w:IsShown() end
+  ok(there and U1.fillReserveBtn:IsShown(), "Advanced: the musts editor, past keys, the sound menu, the wait and reserved slots")
+  local marks = U1.fillPage.marks
+  ok(marks.wait:IsShown() and marks.failedWith:IsShown() and not marks.skipLeavers:IsShown() and not marks.popup:IsShown(), "the changed ones say so")
+  ok(not marks.musts:IsShown(), "the dungeon shown has its default musts")
+  local items
+  local showMenu = U1.ShowMenu
+  U1.ShowMenu = function(_, _, list) items = list end
+  U1.fillMustsPick:Click()
+  local tagged = {}
+  for _, it in ipairs(items) do if it.text:find("changed", 1, true) then tagged[#tagged + 1] = it end end
+  ok(#tagged == 1 and tagged[1].text:find("Murder Row", 1, true), "the dungeon menu says where the musts were changed")
+  tagged[1].onClick(); RunTimers()
+  ok(U1.fillMustsPick.text:GetText():find("Murder Row", 1, true) and marks.musts:IsShown(), "and that dungeon's list is marked")
+  -- What worked there still does: a must, the past-key menu, Reset needs, a tick box.
+  local lust = U1.fillMustRows[1].check
+  lust:Click(); RunTimers()
+  ok(FG1:Musts("MurderRow").lust and not marks.musts:IsShown(), "ticking the must again takes the mark away")
+  lust:Click(); RunTimers()
+  U1.fillMustsReset:Click(); RunTimers()
+  ok(n1.db.fillMusts.MurderRow == nil and FG1:Musts("MurderRow").lust, "Reset needs still resets the dungeon")
+  U1.fillFailedBtn:Click()
+  ok(items[1].text == "No change" and items[2].text == "Lower priority" and items[3].text == "Skip" and items[3].selected, "the past-key menu")
+  items[1].onClick(); RunTimers()
+  ok(f1.failedWith == "off" and U1.fillFailedBtn.text:GetText() == "No change" and not marks.failedWith:IsShown(), "back to its default: no mark")
+  check(U1, "Prefer players I've timed with"):Click(); RunTimers()
+  ok(f1.preferTimed == true and marks.preferTimed:IsShown(), "a tick box saves and is marked")
+  U1.ShowMenu = showMenu
+
+  -- The view changes nothing Fill group does.
+  f1.rating = { on = true, source = "custom", value = 2700 }
+  local function sum() local x = FG1:Filters(nil, 10); return tostring(x.rating.value) .. tostring(x.ilvl.on) .. tostring(x.leaver) .. FG1:Level(nil, 10) end
+  local before = sum()
+  U1.fillPage.switch.btns.simple:Click(); RunTimers()
+  ok(U1:FillView() == "simple" and sum() == before and f1.wait == 30, "back to Simple: the settings stay as they were")
+  ok(shownNone(U1, ADVANCED) and U1.fillPage.line:IsShown() and not U1.fillMustsBox:IsShown(), "and the advanced ones are out of the way")
+  -- Reserve a slot from Simple.
+  U1.fillReserveBtn:Click()
+  ok(U1.reserveDialog and U1.reserveDialog:IsShown(), "Reserve a slot works from Simple")
+  U1.reserveDialog:Hide()
+
+  -- Reset section covers both views, leaves the musts to Reset needs, and never switches the view.
+  FG1:SetMust("KingsRest", "lust", false)
+  U1:ResetSettingsSection("fill"); RunTimers()
+  ok(f1 ~= n1.db.settings.fill and n1.db.settings.fill.wait == 15 and n1.db.settings.fill.preferTimed == false and n1.db.settings.fill.level == "auto", "Reset section: Simple's settings and the ones under Advanced")
+  ok(U1:FillView() == "simple" and line(U1):find("1 advanced setting changed", 1, true) and U1.fillPage.line.tip:find("Kings' Rest", 1, true),
+    "the musts keep your changes, and the line still says so")
+  ok(U1.settingsFrames.fill.reset.tooltip:find("Reset needs", 1, true), "the button's tooltip says where to reset those")
+  U1:SetFillView("advanced"); U1:ResetSettingsSection("fill"); RunTimers()
+  ok(U1:FillView() == "advanced", "in Advanced it stays in Advanced")
+  -- General's reset and the Learning / Expert presets don't touch it.
+  U1:ResetSettingsSection("general"); U1:ApplySettingsPreset("learning")
+  ok(U1:FillView() == "advanced" and U1:CurrentSettingsPreset() == "learning", "presets leave it alone")
+  -- At a larger text size the columns move down with the line over them.
+  U1:SetFillView("simple")
+  local function top() return rawget(U1.fillPage.left, "_points")[1][3] end
+  local at100 = top()
+  U1:SetTextSize(125); U1:RefreshSettings()
+  ok(top() < at100 and at100 < -44, "Simple's columns start under the line, lower at 125%")
+  U1:SetTextSize(100)
+
+  -- Players from before: Advanced when they changed something there, else Simple.
+  local function start(saved) saved.tourSeen, saved.schema = true, 5; local _, U = fresh(saved); return U:FillView() end
+  ok(start({ settings = { fill = { wait = 45 } } }) == "advanced", "an advanced setting changed before: starts in Advanced")
+  ok(start({ settings = { fill = { failedWith = "lower" } } }) == "advanced", "past keys too")
+  ok(start({ fillMusts = { AltarOfFangs = { lust = false, on = {} } } }) == "advanced", "and changed musts")
+  ok(start({ settings = { fill = { level = "strict", rating = { on = true, source = "custom", value = 3000 } } } }) == "simple", "only settings Simple shows: Simple")
+  ok(start({ settings = { fill = {} } }) == "simple", "nothing changed: Simple")
+  ok(start({ settings = { fillView = "simple", fill = { wait = 45 } } }) == "simple", "a view picked by hand is kept")
+  ok(start({ settings = { fillView = 7, fill = { wait = 45 } } }) == "advanced", "a damaged value is decided again")
+
+  -- The Fill plan's hint about a must leads to where the musts are now.
+  local src = io.open(ADDON_DIR .. "/UI.lua"):read("*a")
+  ok(src:find("Settings > Fill group, Advanced, under Always require", 1, true) and not src:find("Settings > Fill group > Always require", 1, true),
+    "the Fill plan's must hint names Advanced")
+  ok(check(U1, "Play a sound when a full group is ready").tip:find("under Advanced", 1, true), "the sound's help says where the menu is")
+
+  KEEP_VIEW = nil
+  ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL = ROSTER0, LISTING0, APPLICANTS0, nil, nil
+  EnsembleDB = nil
+end
 
 -- 103. Boss window: fade and trash posts
 -- The combat fade: a readable default and a slider that takes effect at once.

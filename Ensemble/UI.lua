@@ -1102,21 +1102,24 @@ function UI:SetView(tab, view)
   self:QueueRefresh()
 end
 
-function UI:ViewSwitch(parent, tab)
+-- `other`: a pair of its own for a place that isn't a tab ({ defs, get, set }; Settings > Fill group).
+function UI:ViewSwitch(parent, tab, other)
+  local get = other and other.get or function() return UI:View(tab) end
+  local set = other and other.set or function(v) UI:SetView(tab, v) end
   local f = CreateFrame("Frame", nil, parent)
   f:SetSize(2 * self.VIEW_BW - 1, 26)
   f.btns = {}
-  for i, def in ipairs({
+  for i, def in ipairs(other and other.defs or {
     { "essentials", "Essentials", "What matters most: the critical and high rows in plain words. Everything else is counted and named, one click away." },
     { "everything", "Everything", "Every row, who covers it and why. Your choice is remembered for this tab." },
   }) do
-    local b = Button(f, def[2], self.VIEW_BW, 26, function() UI:SetView(tab, def[1]) end)
+    local b = Button(f, def[2], self.VIEW_BW, 26, function() set(def[1]) end)
     SetFontSize(b.text, 11)
     b:SetPoint("LEFT", (i - 1) * (self.VIEW_BW - 1), 0)
     b.tooltip = def[3]
     f.btns[def[1]] = b
   end
-  function f:Sync() for k, b in pairs(self.btns) do b:SetActive(UI:View(tab) == k) end end
+  function f:Sync() local on = get(); for k, b in pairs(self.btns) do b:SetActive(on == k) end end
   return f
 end
 
@@ -4064,7 +4067,7 @@ function UI:RenderFillPlan(list, plan, ctx)
         list:Add(TEX_NO .. " " .. what .. ": " .. rule .. gapText, { size = 11, gap = 2, indent = 4 })
       end
       if plan.closest.mustMissing then
-        list:Add(HEX.muted .. "A must blocks every level: untick it under Settings > Fill group > Always require.|r", { size = 10, gap = 2, indent = 4 })
+        list:Add(HEX.muted .. "A must blocks every level: untick it in Settings > Fill group, Advanced, under Always require.|r", { size = 10, gap = 2, indent = 4 })
       end
     elseif plan.bestSoFar then
       list:Header("Best so far")
@@ -7243,12 +7246,101 @@ function UI:FillMustsDungeon()
   return DD.order[1], "pick one"
 end
 
+-- Simple or Advanced (1.8.0). Simple: how complete the group must be, reserved slots, the two
+-- minimums, Auto-fill for new listings and its sound. Everything else on the page is under
+-- Advanced, and Simple says how many of those aren't on their defaults (UI:FillChanged).
+UI.FAILED_WITH_WORD = { off = "No change", lower = "Lower priority", skip = "Skip" }
+UI.FILL_ADVANCED = {   -- key in settings.fill, its label on the page, words for values that aren't on / off
+  { "skipLeavers", "Skip players with the leaver flag" },
+  { "skipNoData", "Skip players the game sends no data for" },
+  { "oneClassPerRole", "One player per class in each role" },
+  { "preferTimed", "Prefer players I've timed with" },
+  { "failedWith", "Players I've failed with", UI.FAILED_WITH_WORD },
+  { "soundChoice", "The sound", ns.FillGroup.SOUNDS },
+  { "popup", "Show a pop-up when the window is closed" },
+  { "wait", "Wait before telling me" },
+}
+
+-- The advanced settings that aren't on their defaults: { { key, text, dk }, ..., [key] = true }.
+-- The musts count once for each dungeon where they differ.
+function UI:FillChanged()
+  local f, d, out = FillS(), ns.DEFAULTS.settings.fill, {}
+  for _, a in ipairs(self.FILL_ADVANCED) do
+    local k, v = a[1], f[a[1]]
+    if v ~= d[k] then
+      local word = a[3] and a[3][v] or (k == "wait" and tostring(v) .. " seconds") or (v and "on" or "off")
+      out[#out + 1] = { key = k, text = a[2] .. ": " .. word }
+      out[k] = true
+    end
+  end
+  for _, dk in ipairs(DD.order) do
+    local n = ns.FillGroup:MustsChanged(dk)
+    if n > 0 then
+      out[#out + 1] = { key = "musts", dk = dk, text = "Always require in " .. DD.list[dk].name .. ": " .. n .. " changed" }
+      out[dk] = true
+    end
+  end
+  return out
+end
+
+-- Decided the first time it's read (when the window is first built): a player who already
+-- changed an advanced setting starts in Advanced, where they left it; everyone else in Simple.
+-- After that only the switch changes it, so "Reset section" never moves the page under you.
+function UI:FillView()
+  local s = S()
+  if s.fillView ~= "simple" and s.fillView ~= "advanced" then
+    s.fillView = #self:FillChanged() > 0 and "advanced" or "simple"
+  end
+  return s.fillView
+end
+
+function UI:SetFillView(view)
+  view = view == "advanced" and "advanced" or "simple"
+  if self:FillView() == view then return end
+  S().fillView = view
+  if ns.Activity then ns.Activity:Log("view", "fill settings: " .. view) end
+  self:RefreshSettings()
+end
+
 function UI:BuildSettings_fill(f)
-  local x1, x2 = 8, 320
   local FG = ns.FillGroup
+  local p = { hide = {}, rows = {}, marks = {} }   -- hide: the left column's Advanced pieces
+  self.fillPage, self.fillPanel = p, f
+  p.switch = self:ViewSwitch(f, nil, {
+    defs = {
+      { "simple", "Simple", "The settings most hosts need. Says how many of the others you've changed." },
+      { "advanced", "Advanced", "Every Fill group setting: the musts for each dungeon, who else is skipped, one player per class, past keys, and how Auto-fill tells you." },
+    },
+    get = function() return UI:FillView() end, set = function(v) UI:SetFillView(v) end })
+  p.switch:SetPoint("RIGHT", f.reset, "LEFT", -10, 0)
+  f.reset.tooltip = "Put this section's settings back to their defaults, the ones under Advanced too. The musts have their own: Reset needs, for each dungeon."
+  -- Simple's one line: what's under Advanced, or how many of those settings you changed.
+  p.line = CreateFrame("Button", nil, f)
+  p.line:SetPoint("TOPLEFT", 8, -44); p.line:SetPoint("TOPRIGHT", -16, -44)
+  p.lineText = Text(p.line, 12, C.muted); p.lineText:SetPoint("LEFT", 0, 0); p.lineText:SetPoint("RIGHT", 0, 0)
+  p.lineText:SetWordWrap(false)
+  p.line:SetScript("OnClick", function() UI:SetFillView("advanced") end)
+  p.line:SetScript("OnEnter", function(self)
+    if GameTooltip then
+      GameTooltip:SetOwner(self, "ANCHOR_BOTTOM"); GameTooltip:SetText("Under Advanced", 1, 1, 1)
+      GameTooltip:AddLine(self.tip or "", 0.8, 0.8, 0.8, true); GameTooltip:Show()
+    end
+  end)
+  p.line:SetScript("OnLeave", TooltipHide)
+  -- Two columns; UI:LayoutFillView places them under the line (Simple) or the title (Advanced).
+  local L = CreateFrame("Frame", nil, f); L:SetSize(300, 1)
+  local R = CreateFrame("Frame", nil, f); R:SetSize(440, 1)
+  p.left, p.right = L, R
+  -- "changed" beside an advanced setting that isn't on its default (one word, not a color alone).
+  local function Mark(key, after)
+    local t = Text(after:GetParent() or f, 10); Accent(t, "text")
+    t:SetPoint("LEFT", after, "RIGHT", 8, 0); t:SetText("changed"); t:Hide()
+    p.marks[key] = t
+  end
+
   -- How complete the group must be.
-  SubHead(f, x1, -44, "How complete the group must be")
-  Note(f, x1, -62, 300, "Each level adds to the musts below.")
+  SubHead(L, 0, 0, "How complete the group must be")
+  p.levelNote = Note(L, 0, -18, 300, "")
   -- Each level hangs below the previous one's description, and "Always require" below the
   -- last, so a description that wraps at a larger text size pushes the rest down instead of
   -- running into it (seen at 125% in 1.4.0).
@@ -7259,27 +7351,29 @@ function UI:BuildSettings_fill(f)
     { "standard", "Standard", "Also battle rez and every high need, trash included" },
     { "strict", "Strict", "Nothing medium+ missing; critical and high not thin" },
   }) do
-    local c = AddCheck(self, f, x1, -84, def[2], function() return (FillS().level or "auto") == def[1] end,
+    local c = AddCheck(self, L, 0, -40, def[2], function() return (FillS().level or "auto") == def[1] end,
       function() FillS().level = def[1]; ns:Fire("FILL_SETTINGS_CHANGED"); C_Timer.After(0, function() UI:RefreshSettings() end) end,
       def[3] .. ". Needs you untick in What to check stay out at every level.")
     c:SetWidth(290)
-    if prev then c:ClearAllPoints(); c:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", -22, -6) end
-    local n = Note(f, x1 + 22, -102, 280, def[3])
+    c:ClearAllPoints()
+    if prev then c:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", -22, -6) else c:SetPoint("TOPLEFT", p.levelNote, "BOTTOMLEFT", 0, -10) end
+    local n = Note(L, 22, 0, 280, def[3])
     n:ClearAllPoints(); n:SetPoint("TOPLEFT", c, "BOTTOMLEFT", 22, 2)
     prev = n
   end
   -- Reserved slots (1.5.0): one line, with the button that reserves or releases.
-  local resBtn = FlatButton(f, "Reserve a slot", 110, 18, function(btn) UI:OpenReserveMenu(btn) end)
+  local resBtn = FlatButton(L, "Reserve a slot", 110, 18, function(btn) UI:OpenReserveMenu(btn) end)
   resBtn:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", -22, -10)
   resBtn.tooltip = "Hold an open slot for a friend who's joining: Fill group plans only the rest. Clears when they join, when the group is full or when the listing ends."
-  local resText = Text(f, 11, C.muted); resText:SetPoint("LEFT", resBtn, "RIGHT", 8, 0); resText:SetWidth(176); resText:SetWordWrap(false)
+  local resText = Text(L, 11, C.muted); resText:SetPoint("LEFT", resBtn, "RIGHT", 8, 0); resText:SetWidth(176); resText:SetWordWrap(false)
   self.fillReserveBtn, self.fillReserveText = resBtn, resText
   -- Always require: the musts for one dungeon.
-  local head = Text(f, 12, C.text); head:SetPoint("TOPLEFT", resBtn, "BOTTOMLEFT", 0, -10); head:SetText("Always require:")
-  local pick = FlatButton(f, "", 170, 18, function(btn)
+  local head = Text(L, 12, C.text); head:SetPoint("TOPLEFT", resBtn, "BOTTOMLEFT", 0, -10); head:SetText("Always require:")
+  local pick = FlatButton(L, "", 170, 18, function(btn)
     local items = { { text = "Musts for:", header = true } }
+    local changed = UI:FillChanged()
     for _, dk in ipairs(DD.order) do
-      items[#items + 1] = { text = DD.list[dk].name, selected = UI:FillMustsDungeon() == dk,
+      items[#items + 1] = { text = DD.list[dk].name .. (changed[dk] and (HEX.accent .. "  changed|r") or ""), selected = UI:FillMustsDungeon() == dk,
         onClick = function() UI.fillMustsDk = dk; UI:RefreshSettings() end }
     end
     UI:ShowMenu(btn, items)
@@ -7288,14 +7382,14 @@ function UI:BuildSettings_fill(f)
   pick.text:ClearAllPoints(); pick.text:SetPoint("LEFT", 4, 0); pick.text:SetJustifyH("LEFT")
   pick.tooltip = "Pick another dungeon to see or change its musts"
   self.fillMustsPick = pick
-  self.fillMustsNote = Note(f, x1, -258, 300, "")
+  self.fillMustsNote = Note(L, 0, 0, 300, "")
   self.fillMustsNote:ClearAllPoints(); self.fillMustsNote:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -6)
   -- Rows are built once and relabeled for each dungeon. The box is as tall as its rows, so the
   -- buttons under it sit right after the last must; it scrolls only when the rows would push
   -- the buttons off the panel (Kings' Rest lists 8 at a large text size). UI:LayoutFillMusts.
-  local box = CreateFrame("ScrollFrame", nil, f)
+  local box = CreateFrame("ScrollFrame", nil, L)
   box:SetPoint("TOPLEFT", self.fillMustsNote, "BOTTOMLEFT", 0, -8); box:SetWidth(300); box:SetHeight(22)
-  self.fillMustsBox, self.fillPanel = box, f
+  self.fillMustsBox = box
   local inner = CreateFrame("Frame", nil, box); inner:SetSize(300, 1)
   box:SetScrollChild(inner)
   box:EnableMouseWheel(true)
@@ -7315,7 +7409,7 @@ function UI:BuildSettings_fill(f)
   for i = 1, 2 do
     local h = Text(inner, 10, C.muted); self.fillMustHeads[i] = h
   end
-  local add = Button(f, "+ Add a need", 120, 22, function(btn)
+  local add = Button(L, "+ Add a need", 120, 22, function(btn)
     local dk = UI:FillMustsDungeon()
     local m = FG:Musts(dk)
     local on = {}
@@ -7332,24 +7426,41 @@ function UI:BuildSettings_fill(f)
   end)
   add:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, -8)
   add.tooltip = "Add one of the dungeon's other needs (trash) to its musts"
-  local back = Button(f, "Reset needs", 110, 22, function() FG:ResetMusts(UI:FillMustsDungeon()); UI:RefreshSettings() end)
+  local back = Button(L, "Reset needs", 110, 22, function() FG:ResetMusts(UI:FillMustsDungeon()); UI:RefreshSettings() end)
   back:SetPoint("LEFT", add, "RIGHT", 8, 0)
   back.tooltip = "This dungeon's musts back to its defaults: Bloodlust and the boss needs"
   self.fillMustsAdd, self.fillMustsReset = add, back
+  Mark("musts", back)
+  p.hide = { head, pick, self.fillMustsNote, box, add, back }
   -- Re-fit when the window or the text size changes the room under the list.
   f:HookScript("OnSizeChanged", function() UI:LayoutFillMusts() end)
   f:HookScript("OnShow", function() C_Timer.After(0, function() UI:LayoutFillMusts() end) end)
 
+  -- The right column, one row at a time: how tall it is, whether it's under Advanced, the pieces
+  -- placed by hand ({ piece, x, y from the row's top }) and the ones that hang from them.
+  local function Row(h, advanced, placed, hung)
+    p.rows[#p.rows + 1] = { h = h, advanced = advanced, placed = placed, hung = hung or {} }
+  end
+  -- A tick box with one setting of its own.
+  local function CheckRow(h, k, label, tip, advanced)
+    local c = AddCheck(self, R, 0, 0, label, function() if ns.DEFAULTS.settings.fill[k] then return FillS()[k] ~= false end return FillS()[k] == true end,
+      function(v) FillS()[k] = v; if k == "popup" then UI:UpdateFillPopup() elseif advanced then ns:Fire("FILL_SETTINGS_CHANGED") end end, tip)
+    c:SetWidth(400)
+    if advanced then Mark(k, c.label) end
+    Row(h, advanced, { { c, 0, 0 } })
+  end
+  local label = {}
+  for _, a in ipairs(self.FILL_ADVANCED) do label[a[1]] = a[2] end
+
   -- Who can be invited.
-  SubHead(f, x2, -44, "Who can be invited")
-  local yy = -66
+  Row(22, false, { { SubHead(R, 0, 0, "Who can be invited"), 0, 0 } })
   self.fillFilterRows = {}
   for _, def in ipairs({ { "rating", "Minimum M+ rating", 50 }, { "ilvl", "Minimum item level", 1 } }) do
-    local k, label, step = def[1], def[2], def[3]
-    AddCheck(self, f, x2, yy, label, function() return FillS()[k].on ~= false end, function(v) FillS()[k].on = v; ns:Fire("FILL_SETTINGS_CHANGED") end,
+    local k, step = def[1], def[3]
+    local c = AddCheck(self, R, 0, 0, def[2], function() return FillS()[k].on ~= false end, function(v) FillS()[k].on = v; ns:Fire("FILL_SETTINGS_CHANGED") end,
       k == "rating" and "Skip applicants below this M+ rating. Suggested: what timing every dungeon two levels below the key gives (off up to +6)."
       or "Skip applicants below this item level. Suggested: what a key two levels lower drops at the end of the run, from the game (off up to +6).")
-    local src = Button(f, "", 150, 20, function(btn)
+    local src = Button(R, "", 150, 20, function(btn)
       local items = {}
       for _, s in ipairs({ { "suggested", "Suggested for the key" }, { "listing", "From my listing" }, { "custom", "Custom" } }) do
         items[#items + 1] = { text = s[2], selected = FillS()[k].source == s[1],
@@ -7358,7 +7469,6 @@ function UI:BuildSettings_fill(f)
       UI:ShowMenu(btn, items)
     end)
     SetFontSize(src.text, 11)
-    src:SetPoint("TOPLEFT", x2 + 22, yy - 22)
     src.tooltip = "Where the minimum comes from: suggested for the key, your listing's own minimum, or a number you set"
     -- "-" / "+" switch to Custom, stepping from the number shown: the value in force (Suggested
     -- or From my listing) when the source isn't Custom yet, else the saved number (1.4.1 review, R3).
@@ -7370,40 +7480,36 @@ function UI:BuildSettings_fill(f)
       end
       return tonumber(c.value) or 0
     end
-    local minus = Button(f, "-", 22, 20, function()
+    local minus = Button(R, "-", 22, 20, function()
       local c = FillS()[k]; local v = stepFrom(); c.source = "custom"; c.value = math.max(0, v - step); ns:Fire("FILL_SETTINGS_CHANGED"); UI:RefreshSettings()
     end)
     minus:SetPoint("LEFT", src, "RIGHT", 8, 0)
-    local val = Text(f, 12, C.text, "CENTER"); val:SetPoint("LEFT", minus, "RIGHT", 2, 0); val:SetWidth(50)
-    local plus = Button(f, "+", 22, 20, function()
+    local val = Text(R, 12, C.text, "CENTER"); val:SetPoint("LEFT", minus, "RIGHT", 2, 0); val:SetWidth(50)
+    local plus = Button(R, "+", 22, 20, function()
       local c = FillS()[k]; local v = stepFrom(); c.source = "custom"; c.value = v + step; ns:Fire("FILL_SETTINGS_CHANGED"); UI:RefreshSettings()
     end)
     plus:SetPoint("LEFT", val, "RIGHT", 2, 0)
     minus.tooltip = "Lower (sets a custom number)"; plus.tooltip = "Raise (sets a custom number)"
-    local note = Text(f, 10, C.muted); note:SetPoint("TOPLEFT", x2 + 22, yy - 46); note:SetWidth(420); note:SetWordWrap(false)
+    local note = Text(R, 10, C.muted); note:SetWidth(420); note:SetWordWrap(false)
     self.fillFilterRows[k] = { src = src, val = val, note = note }
-    yy = yy - 66
+    Row(66, false, { { c, 0, 0 }, { src, 22, -22 }, { note, 22, -46 } }, { minus, val, plus })
   end
-  AddCheck(self, f, x2, yy, "Skip players with the leaver flag", function() return FillS().skipLeavers ~= false end,
-    function(v) FillS().skipLeavers = v; ns:Fire("FILL_SETTINGS_CHANGED") end,
-    "The game flags players who recently left keys early. They stay on the list, dimmed and tagged SKIPPED."):SetWidth(400); yy = yy - 24
-  AddCheck(self, f, x2, yy, "Skip players the game sends no data for", function() return FillS().skipNoData ~= false end,
-    function(v) FillS().skipNoData = v; ns:Fire("FILL_SETTINGS_CHANGED") end,
-    "With a minimum on, an applicant without a rating or item level from the game is skipped. Off lets them through that filter."):SetWidth(400); yy = yy - 24
+  CheckRow(24, "skipLeavers", label.skipLeavers,
+    "The game flags players who recently left keys early. They stay on the list, dimmed and tagged SKIPPED.", true)
+  CheckRow(24, "skipNoData", label.skipNoData,
+    "With a minimum on, an applicant without a rating or item level from the game is skipped. Off lets them through that filter.", true)
   -- One player per class in each role (1.5.1, on by default).
-  AddCheck(self, f, x2, yy, "One player per class in each role", function() return FillS().oneClassPerRole ~= false end,
-    function(v) FillS().oneClassPerRole = v; ns:Fire("FILL_SETTINGS_CHANGED") end,
-    "Fill group never plans two players of one class in the same role, counting your party and reserved slots: Restoration and Elemental Shaman together is fine; two Shaman DPS aren't. Premades that repeat a class in a role are skipped.\nYour own Invite clicks aren't limited."):SetWidth(400); yy = yy - 24
+  CheckRow(24, "oneClassPerRole", label.oneClassPerRole,
+    "Fill group never plans two players of one class in the same role, counting your party and reserved slots: Restoration and Elemental Shaman together is fine; two Shaman DPS aren't. Premades that repeat a class in a role are skipped.\nYour own Invite clicks aren't limited.", true)
   -- Past keys together (1.5.0): only among groups that already pass the level and the musts.
-  AddCheck(self, f, x2, yy, "Prefer players I've timed with", function() return FillS().preferTimed == true end,
-    function(v) FillS().preferTimed = v; ns:Fire("FILL_SETTINGS_CHANGED") end,
-    "Among groups that already pass, players you've timed keys with count for more (5 points each at Relaxed, 3 at Standard, a tiebreak at Strict). Never makes a failing group pass."):SetWidth(400); yy = yy - 26
-  local fwl = Text(f, 12, C.text); fwl:SetPoint("TOPLEFT", x2 + 22, yy - 3); fwl:SetText("Players I've failed with:")
-  local fw = Button(f, "", 130, 20, function(btn)
+  CheckRow(26, "preferTimed", label.preferTimed,
+    "Among groups that already pass, players you've timed keys with count for more (5 points each at Relaxed, 3 at Standard, a tiebreak at Strict). Never makes a failing group pass.", true)
+  local fwl = Text(R, 12, C.text); fwl:SetText(label.failedWith .. ":")
+  local fw = Button(R, "", 130, 20, function(btn)
     local items = {}
-    for _, d in ipairs({ { "off", "No change" }, { "lower", "Lower priority" }, { "skip", "Skip" } }) do
-      items[#items + 1] = { text = d[2], selected = (FillS().failedWith or "off") == d[1],
-        onClick = function() FillS().failedWith = d[1]; ns:Fire("FILL_SETTINGS_CHANGED"); UI:RefreshSettings() end }
+    for _, d in ipairs({ "off", "lower", "skip" }) do
+      items[#items + 1] = { text = UI.FAILED_WITH_WORD[d], selected = (FillS().failedWith or "off") == d,
+        onClick = function() FillS().failedWith = d; ns:Fire("FILL_SETTINGS_CHANGED"); UI:RefreshSettings() end }
     end
     UI:ShowMenu(btn, items)
   end)
@@ -7411,15 +7517,16 @@ function UI:BuildSettings_fill(f)
   fw:SetPoint("LEFT", fwl, "RIGHT", 8, 0)
   fw.tooltip = "More failed keys than timed ones with you (what counts as failed: Settings > Group Finder). Lower priority: they count for less among groups that pass. Skip: like a filter, dimmed and tagged SKIPPED with the reason."
   self.fillFailedBtn = fw
-  yy = yy - 30   -- 1.5.1: 4 px tighter (room for "One player per class in each role")
+  Mark("failedWith", fw)
+  Row(30, true, { { fwl, 22, -3 } }, { fw })   -- 1.5.1: 4 px tighter (room for "One player per class in each role")
 
-  SubHead(f, x2, yy, "Auto-fill"); yy = yy - 22
-  AddCheck(self, f, x2, yy, "Turn Auto-fill on when I list a group", function() return FillS().autoArm == true end,
-    function(v) FillS().autoArm = v end, "Off: turn it on per listing with the Auto-fill box on the Applicants tab."):SetWidth(400); yy = yy - 24
-  AddCheck(self, f, x2, yy, "Play a sound when a full group is ready", function() return FillS().sound ~= false end,
-    function(v) FillS().sound = v end, "Once per new group: Ensemble's chime or the game's ready check (pick it below)."):SetWidth(400); yy = yy - 24
+  Row(22, false, { { SubHead(R, 0, 0, "Auto-fill"), 0, 0 } })
+  p.rows[#p.rows].gap = 10   -- Simple has the room for more air between the two groups
+  CheckRow(24, "autoArm", "Turn Auto-fill on when I list a group", "Off: turn it on per listing with the Auto-fill box on the Applicants tab.")
+  CheckRow(24, "sound", "Play a sound when a full group is ready",
+    "Once per new group: Ensemble's chime or the game's ready check (the sound menu under Advanced).")
   -- Which sound, and a button to hear it.
-  local snd = Button(f, "", 150, 20, function(btn)
+  local snd = Button(R, "", 150, 20, function(btn)
     local items = {}
     for _, k in ipairs(FG.SOUND_ORDER) do
       items[#items + 1] = { text = FG.SOUNDS[k], selected = (FillS().soundChoice or "chime") == k,
@@ -7428,28 +7535,61 @@ function UI:BuildSettings_fill(f)
     UI:ShowMenu(btn, items)
   end)
   SetFontSize(snd.text, 11)
-  snd:SetPoint("TOPLEFT", x2 + 22, yy)
   snd.tooltip = "Ensemble's own chime, or the game's ready-check sound"
-  local play = Button(f, "Play", 50, 20, function() FG:PlayReadySound(FillS().soundChoice) end)
+  local play = Button(R, "Play", 50, 20, function() FG:PlayReadySound(FillS().soundChoice) end)
   SetFontSize(play.text, 11)
   play:SetPoint("LEFT", snd, "RIGHT", 8, 0)
   play.tooltip = "Hear the sound now"
   self.fillSoundBtn, self.fillSoundPlay = snd, play
-  yy = yy - 28
-  AddCheck(self, f, x2, yy, "Show a pop-up when the window is closed", function() return FillS().popup ~= false end,
-    function(v) FillS().popup = v; UI:UpdateFillPopup() end,
-    "With the main window and the Group Finder closed, a small pop-up shows the plan, with Review and Fill group."):SetWidth(400); yy = yy - 26
-  local wl = Text(f, 12, C.text); wl:SetPoint("TOPLEFT", x2, yy); wl:SetText("Wait before telling me")
-  local wm = Button(f, "-", 22, 20, function() FillS().wait = math.max(0, (FillS().wait or 15) - 5); UI:RefreshSettings() end)
-  wm:SetPoint("TOPLEFT", x2 + 230, yy + 3)
-  local wv = Text(f, 12, C.text, "CENTER"); wv:SetPoint("LEFT", wm, "RIGHT", 2, 0); wv:SetWidth(44)
-  local wp = Button(f, "+", 22, 20, function() FillS().wait = math.min(120, (FillS().wait or 15) + 5); UI:RefreshSettings() end)
+  Mark("soundChoice", play)
+  Row(28, true, { { snd, 22, 0 } }, { play })
+  CheckRow(26, "popup", label.popup,
+    "With the main window and the Group Finder closed, a small pop-up shows the plan, with Review and Fill group.", true)
+  local wl = Text(R, 12, C.text); wl:SetText(label.wait)
+  local wm = Button(R, "-", 22, 20, function() FillS().wait = math.max(0, (FillS().wait or 15) - 5); UI:RefreshSettings() end)
+  local wv = Text(R, 12, C.text, "CENTER"); wv:SetPoint("LEFT", wm, "RIGHT", 2, 0); wv:SetWidth(44)
+  local wp = Button(R, "+", 22, 20, function() FillS().wait = math.min(120, (FillS().wait or 15) + 5); UI:RefreshSettings() end)
   wp:SetPoint("LEFT", wv, "RIGHT", 2, 0)
   self.fillWaitText = wv
-  local waitNote = Note(f, x2, yy - 24, 440, "Gives more players time to apply, so the first full group isn't the only one seen.")
-  -- Hangs below the note above (two lines at larger text sizes).
-  local inviteNote = Note(f, x2, yy - 52, 440, "Ensemble only invites when you click: Auto-fill finds the group and tells you; you send the invites.")
-  inviteNote:ClearAllPoints(); inviteNote:SetPoint("TOPLEFT", waitNote, "BOTTOMLEFT", 0, -6)
+  Mark("wait", wp)
+  local waitNote = Note(R, 0, 0, 440, "Gives more players time to apply, so the first full group isn't the only one seen.")
+  Row(24, true, { { wl, 0, 0 }, { wm, 230, 3 }, { waitNote, 0, -24 } }, { wv, wp })
+  -- In Advanced it hangs below the note above (two lines at larger text sizes).
+  p.waitNote = waitNote
+  p.inviteNote = Note(R, 0, 0, 440, "Ensemble only invites when you click: Auto-fill finds the group and tells you; you send the invites.")
+end
+
+-- Simple or Advanced: which pieces show, and the right column closed up around them. Only when
+-- the view or the text size changed (the line over Simple's columns grows with the text).
+function UI:LayoutFillView()
+  local p = self.fillPage
+  local advanced = self:FillView() == "advanced"
+  local lineH = FontPx(12) + 6
+  local key = tostring(advanced) .. lineH
+  if p.laid == key then return end
+  p.laid = key
+  p.switch:Sync()
+  p.line:SetHeight(lineH); p.line:SetShown(not advanced)
+  local top = advanced and -44 or -(44 + lineH + 14)
+  p.left:ClearAllPoints(); p.left:SetPoint("TOPLEFT", 8, top)
+  p.right:ClearAllPoints(); p.right:SetPoint("TOPLEFT", 320, top)
+  p.levelNote:SetText(advanced and "Each level adds to the musts below."
+    or "Every level also wants your musts: Bloodlust and what the bosses need. Change them under Advanced.")
+  for _, w in ipairs(p.hide) do w:SetShown(advanced) end
+  local y = 0
+  for _, r in ipairs(p.rows) do
+    local on = advanced or not r.advanced
+    if on and r.gap and not advanced then y = y - r.gap end
+    for _, q in ipairs(r.placed) do
+      q[1]:SetShown(on)
+      q[1]:ClearAllPoints(); q[1]:SetPoint("TOPLEFT", p.right, "TOPLEFT", q[2], y + q[3])
+    end
+    for _, w in ipairs(r.hung) do w:SetShown(on) end
+    if on then y = y - r.h end
+  end
+  p.inviteNote:ClearAllPoints()
+  if advanced then p.inviteNote:SetPoint("TOPLEFT", p.waitNote, "BOTTOMLEFT", 0, -6)
+  else p.inviteNote:SetPoint("TOPLEFT", p.right, "TOPLEFT", 0, y - 4) end
 end
 
 -- The musts box: as tall as its rows, capped so "+ Add a need" and "Reset needs" stay inside
@@ -7474,6 +7614,18 @@ function UI:RefreshFillSettings()
   if not self.fillMustRows then return end
   local FG = ns.FillGroup
   local dk, how = self:FillMustsDungeon()
+  self:LayoutFillView()
+  -- What's changed under Advanced: counted on Simple's line, marked beside each in Advanced.
+  local p, changed = self.fillPage, self:FillChanged()
+  local n = #changed
+  p.lineText:SetText("The settings most hosts need. " .. (n == 0 and "The rest is under Advanced, all on the defaults."
+    or (HEX.text .. n .. " advanced setting" .. (n == 1 and "" or "s") .. " changed.|r  " .. HEX.accent .. "> Show " .. (n == 1 and "it" or "them") .. "|r")))
+  local tip = {}
+  for _, x in ipairs(changed) do tip[#tip + 1] = x.text end
+  p.line.tip = n > 0 and ("Changed from the defaults:\n" .. table.concat(tip, "\n"))
+    or "The musts for each dungeon, who else is skipped, one player per class, past keys, and how Auto-fill tells you."
+  local advanced = self:FillView() == "advanced"
+  for k, t in pairs(p.marks) do t:SetShown(advanced and changed[k == "musts" and dk or k] == true) end
   self.fillMustsPick.text:SetText(HEX.accent .. DD.list[dk].name .. "|r")
   self.fillMustsNote:SetText(how == "picked" and "Picked here. Saved per dungeon."
     or (how == "pick one" and "Pick a dungeon. Saved per dungeon." or ("Follows the key (" .. how .. "). Saved per dungeon.")))
@@ -7652,7 +7804,7 @@ function UI:RefreshSettings()
   end
   if self.RefreshSavedPlayers then self:RefreshSavedPlayers() end
   if self.fillFailedBtn then
-    self.fillFailedBtn.text:SetText(({ off = "No change", lower = "Lower priority", skip = "Skip" })[ns.db.settings.fill.failedWith or "off"] or "No change")
+    self.fillFailedBtn.text:SetText(self.FAILED_WITH_WORD[ns.db.settings.fill.failedWith] or self.FAILED_WITH_WORD.off)
   end
   if self.bossFade then   -- off: nothing to set
     local on = (ns.db.settings.bossWindow or {}).fadeInCombat ~= false
