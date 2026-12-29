@@ -63,6 +63,12 @@ UD.CAP_SHORT = {
   battle_rez = "Battle rez", bloodlust = "Bloodlust", external_defensive = "External",
   group_defensive = "Group defensive", movement = "Group speed", group_stealth = "Stealth skip",
 }
+-- The answers a requirement takes instead of its need, as they read in "Heartstop Poison with an
+-- external defensive".
+UD.CAP_WITH = {
+  interrupt = "a kick", stop = "a stop", aoe_stop = "an AoE stop", root = "a root", knockback = "a knockback",
+  external_defensive = "an external defensive", freedom = "a freedom effect",
+}
 
 -- Plain-language explanations (Settings > "Show explanations"). Teaching text only:
 -- turning it off never hides a status, gap or coverer.
@@ -123,6 +129,7 @@ UD.GLOSSARY = {
 function UD:IsCap(key) return self.CAP_INFO[key] ~= nil end
 function UD:CapLabel(key) local c = self.CAP_INFO[key]; return c and c.label or tostring(key) end
 function UD:CapShort(key) return self.CAP_SHORT[key] or self:CapLabel(key) end
+function UD:CapWith(key) return self.CAP_WITH[key] or self:CapLabel(key) end
 
 -- CC types used for the "crowd control diversity" check.
 UD.CC_TYPES = { "stun", "incapacitate", "disorient", "fear", "silence", "knockback", "root" }

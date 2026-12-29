@@ -5243,7 +5243,7 @@ function UI:RenderApplicantDetail(list, ctx, ev, pinned, pinned2, gone)
       list:Add(TEX_WAIT .. " Doesn't close any of this dungeon's open requirements.", { indent = 4, size = 11 })
     end
     for _, f in ipairs(ev.dungeonFixes) do
-      list:Add(TEX_OK .. " " .. f.text .. HEX.muted .. "  " .. string.upper(f.severity or "") .. "|r", { indent = 4, size = 11, gap = 2 })
+      list:Add((f.partial and TEX_WAIT or TEX_OK) .. " " .. f.text .. HEX.muted .. "  " .. string.upper(f.severity or "") .. "|r", { indent = 4, size = 11, gap = 2 })
     end
     if (ev.dungeonHelps or 0) > 0 then
       list:Add(HEX.muted .. "Provides for " .. ev.dungeonHelps .. " of this dungeon's requirements in total.|r", { indent = 4, size = 11 })

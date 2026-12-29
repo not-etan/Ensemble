@@ -827,25 +827,34 @@ function Fit:Evaluate(ctx, group)
   local bd, ad = base.dungeon, after.dungeon
   if ad and not ad.unknown and bd then
     local before = {}
-    for _, it in ipairs(bd.items) do before[it.req.id] = it.status end
-    local helps = 0
+    for _, it in ipairs(bd.items) do before[it.req.id] = it end
+    local helps, kicksWere, kicksAre = 0, before.AGG_KICKS, nil
     for _, it in ipairs(ad.items) do
+      if it.aggregate then kicksAre = it end
       local was = before[it.req.id]
       local theirs = ApplicantProvides(it.providers)
       if theirs then helps = helps + 1 end
-      if was and was ~= it.status and theirs then
+      if was and was.status ~= it.status and theirs then
         local sevRank = DD.SEVERITY_RANK[it.req.severity] or 4
-        local verb = (was == "missing") and "Covers " or "Shores up "
+        -- Missing and now thin is only part of the way.
+        local partial = was.status == "missing" and it.status == "thin"
+        local verb = partial and "Partly covers " or was.status == "missing" and "Covers " or "Shores up "
+        local via = A.AnsweredWith(was, it)
         ev.dungeonFixes[#ev.dungeonFixes + 1] = {
-          rank = (was == "missing" and 0 or 10) + sevRank, severity = it.req.severity, id = it.req.id,
-          unconfirmed = it.unconfirmed, cap = it.req.need,
-          text = verb .. UD:CapLabel(it.req.need) .. " for " .. A.Decorate(ShortSource(it.req.source), it.req.need, it.req.dungeon)
+          rank = (was.status == "missing" and 0 or 10) + sevRank + (partial and 0.5 or 0), severity = it.req.severity, id = it.req.id,
+          unconfirmed = it.unconfirmed, cap = it.req.need, partial = partial, via = via,
+          text = verb .. A.FixText(it.req.need, A.Decorate(ShortSource(it.req.source), it.req.need, it.req.dungeon), via)
             .. (it.unconfirmed and " [unconfirmed]" or ""),
         }
-      elseif it.aggregate and was and was ~= it.status then
-        ev.dungeonFixes[#ev.dungeonFixes + 1] = { rank = 5, severity = "high",
-          text = "Brings the kick rotation up to what " .. ad.name .. " wants" }
       end
+    end
+    -- The kick count is a row only while it's short: gone means they completed it.
+    if kicksWere and not kicksAre then
+      ev.dungeonFixes[#ev.dungeonFixes + 1] = { rank = 5, severity = "high",
+        text = "Brings the kick rotation up to what " .. ad.name .. " wants" }
+    elseif kicksWere and kicksWere.status ~= kicksAre.status then
+      ev.dungeonFixes[#ev.dungeonFixes + 1] = { rank = 5.5, severity = "high", partial = true,
+        text = (A.KickText(ad.aggregate, after.interrupts.short - base.interrupts.short):gsub("^%l", string.upper)) }
     end
     table.sort(ev.dungeonFixes, function(x, y) return x.rank < y.rank end)
     for _, it in ipairs(ad.gaps) do

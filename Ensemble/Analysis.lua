@@ -492,6 +492,32 @@ local function Decorate(text, need, dungeonKey)
 end
 Analysis.Decorate = Decorate
 
+-- How a requirement got better between two analyses (`was`, `it`: the same item before and
+-- after): nil through its own need, else the alternative that now answers it ("stop" for a
+-- Discipline Priest on "Interrupt or stop"), so no text credits a player with a need they can't do.
+local function AnsweredWith(was, it)
+  local n = {}
+  for _, p in ipairs(it.providers or {}) do if p.viaKey then n[p.viaKey] = (n[p.viaKey] or 0) + 1 end end
+  for _, p in ipairs(was and was.providers or {}) do if p.viaKey then n[p.viaKey] = (n[p.viaKey] or 0) - 1 end end
+  if (n[it.req.need] or 0) > 0 then return nil end
+  for _, a in ipairs(it.req.alt or {}) do if (n[a] or 0) > 0 then return a end end
+  return nil
+end
+Analysis.AnsweredWith = AnsweredWith
+
+-- "Poison dispel for Heartstop Poison", or "Heartstop Poison with an external defensive".
+local function FixText(need, cast, via)
+  if via then return cast .. " with " .. ns.UD:CapWith(via) end
+  return ns.UD:CapLabel(need) .. " for " .. cast
+end
+Analysis.FixText = FixText
+
+local function ItemsByID(r)
+  local out = {}
+  for _, it in ipairs((r.dungeon and r.dungeon.items) or {}) do out[it.req.id] = it end
+  return out
+end
+
 local function GapPhrase(it)
   local label = UD:CapLabel(it.req.need)
   local alt = ""
@@ -656,6 +682,11 @@ function Analysis:SynergyDelta(base, after)
   return out
 end
 
+-- "adds a kick (1 of 3 wanted)": more rotational kicks, but the dungeon wants more still.
+function Analysis.KickText(aggregate, n)
+  return string.format("adds %s (%d of %d wanted)", n == 1 and "a kick" or (n .. " kicks"), aggregate.kicks, aggregate.wanted)
+end
+
 local function GapKeys(r)
   local keys = {}
   for _, f in ipairs(r.findings) do
@@ -772,27 +803,34 @@ function Analysis:SuggestClassesUncached(slotMembers, slotRoles, dungeonKey, set
         local gain = basePenalty - self:Penalty(r, level)
         if gain > 0 then
           -- Reasons: dungeon requirements closed, then generic gaps, then synergy.
-          local after = GapKeys(r)
+          local after, items = GapKeys(r), ItemsByID(r)
           local dFix, gFix, dLabels, dGroup = {}, {}, {}, {}
           for k, item in pairs(baseGaps) do
             if not after[k] then
               if item.aggregate then
+                -- Still in the list = still short: the first of three kicks, not the last.
+                local ag = items[item.req.id] and r.dungeon.aggregate
                 dFix[#dFix + 1] = { sev = SEV_RANK[item.req.severity] or 9,
-                  text = "brings your kick count up to what " .. ((base.dungeon and base.dungeon.name) or "this dungeon") .. " wants" }
+                  text = ag and Analysis.KickText(ag, 1)
+                    or ("brings your kick count up to what " .. ((base.dungeon and base.dungeon.name) or "this dungeon") .. " wants") }
               elseif item.req then
+                -- What they answer it with: the need itself, or its alternative.
+                local now = items[item.req.id]
+                local via = now and AnsweredWith(item, now)
                 local label = UD:CapLabel(item.req.need)
-                dLabels[label] = true
-                local verb = item.status == "missing" and "covers " or "backs up "
+                dLabels[via and UD:CapLabel(via) or label] = true
+                local verb = item.status ~= "missing" and "backs up " or (now and now.status == "thin") and "partly covers " or "covers "
                 local src = Decorate(((item.req.source or ""):match("^([^,(]+)") or ""):gsub("%s+$", ""), item.req.need, item.req.dungeon)
                 -- One reason per need and verb, every cast listed ("covers Interrupt for A, B"),
                 -- rather than the same words once per cast.
-                local mk = verb .. label
+                local mk = verb .. (via and ("with " .. via) or label)
                 local same = dGroup[mk]
                 if same then
                   same.srcs[#same.srcs + 1] = { sev = SEV_RANK[item.req.severity] or 9, src = src }
                   same.sev = math.min(same.sev, SEV_RANK[item.req.severity] or 9)
                 else
-                  same = { sev = SEV_RANK[item.req.severity] or 9, head = verb .. label .. " for ",
+                  same = { sev = SEV_RANK[item.req.severity] or 9, head = verb .. (via and "" or (label .. " for ")),
+                    tail = via and (" with " .. UD:CapWith(via)) or "",
                     srcs = { { sev = SEV_RANK[item.req.severity] or 9, src = src } } }
                   dGroup[mk] = same
                   dFix[#dFix + 1] = same
@@ -814,7 +852,7 @@ function Analysis:SuggestClassesUncached(slotMembers, slotRoles, dungeonKey, set
               table.sort(f.srcs, function(a, b) if a.sev ~= b.sev then return a.sev < b.sev end return a.src < b.src end)
               local names = {}
               for i, x in ipairs(f.srcs) do names[i] = x.src end
-              f.text = f.head .. table.concat(names, ", ")
+              f.text = f.head .. table.concat(names, ", ") .. f.tail
             end
           end
           table.sort(dFix, function(a, b) if a.sev ~= b.sev then return a.sev < b.sev end return a.text < b.text end)
@@ -1184,7 +1222,7 @@ function Analysis:PenaltyParts(r, keyLevel)
   for _, f in ipairs(r.findings) do
     if f.check ~= "pending" and (SEV_WEIGHT[f.severity] or 0) > 0 then
       local id = "g:" .. f.check .. ":" .. (f.short or f.text)
-      local p = parts[id] or { label = f.short or f.text, points = 0, severity = f.severity }
+      local p = parts[id] or { label = f.short or f.text, points = 0, severity = f.severity, cap = f.cap }
       p.points = p.points + SEV_WEIGHT[f.severity]
       parts[id] = p
     end
@@ -1198,6 +1236,7 @@ function Analysis:PenaltyParts(r, keyLevel)
         if w > 0 then
           local name = ((it.req.source or ""):match("^([^,(]+)") or ""):gsub("%s+$", "")
           parts["d:" .. tostring(it.req.id)] = { points = w, severity = it.req.severity, status = it.status,
+            item = it, cast = name,
             label = (it.aggregate and "kick count for this dungeon")
               or (UD:CapLabel(it.req.need) .. " for " .. name) }
         end
@@ -1219,7 +1258,7 @@ function Analysis:LadderParts(r, keyLevel)
   for _, f in ipairs(r.findings) do
     if f.check ~= "pending" and (SEV_WEIGHT[f.severity] or 0) > 0 then
       local id = "g:" .. f.check .. ":" .. (f.short or f.text)
-      parts[id] = { label = f.short or f.text, points = ladder[f.severity] or 0, severity = f.severity }
+      parts[id] = { label = f.short or f.text, points = ladder[f.severity] or 0, severity = f.severity, cap = f.cap }
     end
   end
   if r.dungeon and r.dungeon.items then
@@ -1230,6 +1269,7 @@ function Analysis:LadderParts(r, keyLevel)
         if it.unconfirmed then w = w * (H.FIT_UNCONFIRMED or 0.5) end
         local name = ((it.req.source or ""):match("^([^,(]+)") or ""):gsub("%s+$", "")
         parts["d:" .. tostring(it.req.id)] = { points = w, severity = it.req.severity, status = it.status,
+          item = it, cast = name,
           label = (it.aggregate and "kick count for this dungeon")
             or (UD:CapLabel(it.req.need) .. " for " .. name) }
       end
@@ -1256,26 +1296,37 @@ end
 
 -- What changes between two analyses, as scored lines: closed gaps (+), new gaps (-),
 -- and raid buff synergy. Returns { { points, text, kind = "fix"|"gap"|"synergy" } }
--- sorted by size.
-local function DeltaLines(bp, bs, ap, as)
-  local out = {}
+-- sorted by size. `after`: the second analysis (how a dungeon need got answered).
+local function DeltaLines(bp, bs, ap, as, after)
+  local out, items = {}, ItemsByID(after)
+  local function Fixed(label) return (label:gsub("^no ", "missing ")) end
+  -- Needs whose general gap is gone: a smaller one that comes in its place is left over ("leaves a
+  -- gap: a single battle rez"), not something they add.
+  local eased = {}
+  for id, p in pairs(bp) do if p.cap and not ap[id] then eased[p.cap] = true end end
   for id, p in pairs(bp) do
     local now = ap[id] and ap[id].points or 0
     local d = p.points - now
     if d > 0.05 then
-      -- Dungeon items: "covers" when it was missing, "shores up" when it was only thin.
-      local verb
-      if id:find("^d:") then verb = (p.status == "thin") and "shores up " or "covers "
-      else verb = ap[id] and "eases " or "fixes " end
-      local label = p.label
-      if not id:find("^d:") then label = label:gsub("^no ", "missing ") end
-      out[#out + 1] = { points = d, text = verb .. label, kind = "fix" }
+      -- Dungeon items: "covers" when it was missing ("partly" when it's thin now), "shores up"
+      -- when it was only thin.
+      local text
+      if p.item then
+        local it = items[p.item.req.id]
+        text = (p.status == "thin" and "shores up " or ap[id] and "partly covers " or "covers ")
+          .. ((p.item.aggregate or not it) and p.label or FixText(p.item.req.need, p.cast, AnsweredWith(p.item, it)))
+      else
+        text = (ap[id] and "eases " or "fixes ") .. Fixed(p.label)
+      end
+      out[#out + 1] = { points = d, text = text, kind = "fix" }
     end
   end
   for id, p in pairs(ap) do
     local was = bp[id] and bp[id].points or 0
     local d = p.points - was
-    if d > 0.05 then out[#out + 1] = { points = -d, text = "adds a gap: " .. p.label, kind = "gap" } end
+    if d > 0.05 then
+      out[#out + 1] = { points = -d, text = (p.cap and eased[p.cap] and "leaves a gap: " or "adds a gap: ") .. p.label, kind = "gap" }
+    end
   end
   local syn = as - bs
   if math.abs(syn) > 0.05 then
@@ -1292,14 +1343,14 @@ end
 function Analysis:ScoreDelta(base, after, keyLevel)
   local bp, bs = self:PenaltyParts(base, keyLevel)
   local ap, as = self:PenaltyParts(after, keyLevel)
-  return DeltaLines(bp, bs, ap, as)
+  return DeltaLines(bp, bs, ap, as, after)
 end
 
 -- In ladder points (pick ratings' "Why N?").
 function Analysis:LadderDelta(base, after, keyLevel)
   local bp, bs = self:LadderParts(base, keyLevel)
   local ap, as = self:LadderParts(after, keyLevel)
-  return DeltaLines(bp, bs, ap, as)
+  return DeltaLines(bp, bs, ap, as, after)
 end
 
 ---------------------------------------------------------------------------
