@@ -932,6 +932,7 @@ function UI:RenderTrashEditor()
   local function where(b) return "Trash before " .. (bosses[b] and bosses[b].name or "?") end
   e.title:SetText("Edit section: " .. where(section) .. HEX.muted .. "  (" .. DD().list[dk].name .. ")|r")
   local L = e.list
+  L:About(dk .. section)
   L:Clear()
   local rows = WT:SectionRows(dk, section)
   if #rows == 0 then

@@ -12696,8 +12696,8 @@ do
 
   -- UI-5: another subject opens at the top; the same one stays where it was.
   local function deep(L)   -- scrolled down, in a view too small for the list
-    L.sf.GetHeight = function() return 100 end
-    L.sf:SetVerticalScroll(150)
+    L.sf.GetHeight = function() return 10 end
+    L.sf:SetVerticalScroll(30)
   end
   fresh()
   UI:Show("dungeons"); RunTimers()
@@ -12705,9 +12705,25 @@ do
   local asks, brief = UI.pp.asks, UI.pp.brief
   deep(asks); deep(brief)
   UI:Refresh(); RunTimers()
-  ok(asks.sf:GetVerticalScroll() == 150, "UI-5: a redraw of the same dungeon keeps your place")
+  ok(asks.sf:GetVerticalScroll() == 30, "UI-5: a redraw of the same dungeon keeps your place")
   UI:SetPrimerPick("KingsRest"); RunTimers()
   ok(asks.sf:GetVerticalScroll() == 0 and brief.sf:GetVerticalScroll() == 0, "UI-5: another dungeon opens at the top: " .. asks.sf:GetVerticalScroll() .. "/" .. brief.sf:GetVerticalScroll())
+  UI:OpenTrashEditor("KingsRest", 1); RunTimers()
+  deep(UI.trashEditor.list)
+  UI:RenderTrashEditor()
+  ok(UI.trashEditor.list.sf:GetVerticalScroll() == 30, "UI-5: the same trash section keeps your place")
+  UI:OpenTrashEditor("KingsRest", 2); RunTimers()
+  ok(UI.trashEditor.list.sf:GetVerticalScroll() == 0, "UI-5: another trash section opens at the top")
+  UI.trashEditor:Hide()
+  ns8.db.currentComp = { 73, 264, 63, 102, 259 }
+  for _, x in ipairs({ { "composition", UI.cp.ready }, { "plan", UI.pl.list } }) do
+    ns8:SetManualDungeon("KingsRest"); UI:SetTab(x[1]); RunTimers()
+    deep(x[2]); UI:Refresh()
+    ok(x[2].sf:GetVerticalScroll() == 30, "UI-5: a redraw of " .. x[1] .. " keeps your place")
+    ns8:SetManualDungeon("AltarOfFangs"); RunTimers()
+    ok(x[2].sf:GetVerticalScroll() == 0, "UI-5: another dungeon on " .. x[1] .. " starts at the top")
+  end
+  ns8:SetManualDungeon("AUTO"); ns8.db.currentComp = { 0, 0, 0, 0, 0 }; RunTimers()
   LISTING = "Temple of Sethraliss (Mythic Keystone)"
   for i, x in ipairs({ { "WARRIOR", "TANK", 73 }, { "SHAMAN", "HEALER", 264 }, { "MAGE", "DAMAGER", 63 } }) do
     APPLICANTS[i] = { { name = "App" .. i .. "-Realm", class = x[1], role = x[2], spec = x[3], score = 2900 + i * 20, ilvl = 330 } }
@@ -12716,7 +12732,7 @@ do
   local D = UI.ap.detail
   deep(D)
   UI:SelectApplicant(UI.ap.selected); RunTimers()
-  ok(D.sf:GetVerticalScroll() == 150, "UI-5: the same applicant again: your place is kept")
+  ok(D.sf:GetVerticalScroll() == 30, "UI-5: the same applicant again: your place is kept")
   UI:SelectApplicant(UI.ap.selected == 3 and 1 or 3); RunTimers()
   ok(D.sf:GetVerticalScroll() == 0, "UI-5: another applicant opens at the top")
   deep(D); UI.ap.band:Click(); RunTimers()

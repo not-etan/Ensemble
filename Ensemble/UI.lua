@@ -520,9 +520,10 @@ local function LineList(parent, width, height)
   function L:Space(px) self.y = self.y + (px or 6) end
 
   -- What the list is about (an applicant, a dungeon...): another subject starts at the top, a
-  -- redraw of the same one stays where you scrolled to (1.8.0). Call it before drawing.
+  -- redraw of the same one stays where you scrolled to (1.8.0). nil = not known yet. Call it
+  -- before drawing.
   function L:About(what)
-    if self.about == what then return end
+    if not what or self.about == what then return end
     self.about = what
     sf:SetVerticalScroll(0)
   end
@@ -555,7 +556,8 @@ for k, v in pairs({ Panel = Panel, Tab = Tab, Dropdown = Dropdown, AccentText = 
 local menu, catcher
 local menuButtons = {}
 local MENU_ROWS = 16
-local MENU_COL_W, MENU_MAX_W, MENU_MAX_COLS_W = 190, 460, 260   -- a column; the widest one alone, and beside others
+local MENU_COL_W = 190
+UI.MENU_MAX_W = { 460, 260 }   -- how wide a column can get: alone, and beside others
 
 local function EnsureMenu()
   if menu then return end
@@ -618,7 +620,7 @@ function UI:ShowMenu(anchor, items)
     b:Show()
   end
   -- As wide as the longest row needs (1.8.0: it was cut at 190 px), up to a limit.
-  local colW = math.max(MENU_COL_W, math.min(cols == 1 and MENU_MAX_W or MENU_MAX_COLS_W, math.ceil(widest) + 38))
+  local colW = math.max(MENU_COL_W, math.min(self.MENU_MAX_W[cols == 1 and 1 or 2], math.ceil(widest) + 38))
   for i, item in ipairs(items) do
     local b = menuButtons[i]
     b:SetWidth(colW - 8); b:SetHeight(20)
@@ -1712,6 +1714,7 @@ function UI:RefreshComp()
   if not live then self:RenderQuickSaved(side) end
   side:Finish()
 
+  cp.ready:About(dungeonKey)
   if ess then
     self:RenderMissing(cp.ready, r, ready, members, dungeonKey)
   else
@@ -1847,6 +1850,7 @@ function UI:RefreshPlan()
   pl.viewSwitch:Sync()
   self.cp.lastPlan = assign
   local mine = pl.mine
+  mine:About(dungeonKey); pl.list:About(dungeonKey)
   mine:Clear()
   if ess then self:RenderYourPlan(mine, r, assign, live, dungeonKey)
   else self:RenderYourJob(mine, r, assign, live) end
