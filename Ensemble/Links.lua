@@ -243,7 +243,11 @@ function Links:Decorate(text, typeKey, dungeonKey, extra)
       local t = (e.side == "e" and typeKey) or e.type or "utility"
       local id = e.id
       local d = dungeonKey and ns.Dungeons and ns.Dungeons.list[dungeonKey]
-      if e.side == "e" and d and d.spellIds and d.spellIds[matched] then id = d.spellIds[matched] end
+      if e.side == "e" and d and d.spellIds then
+        -- The dungeon's own spell; the caster named right after it can have another one.
+        local caster = text:match("^ %b()", i + #matched)
+        id = caster and d.spellIds[matched .. caster] or d.spellIds[matched] or id
+      end
       out[#out + 1] = self:Make(matched, id, t, e.side)
       i = i + #matched
       plainStart = i

@@ -9723,6 +9723,83 @@ do
   OWNED_KEY, OWNED_LEVEL, EnsembleDB = nil, nil, nil
   ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL = savedRoster, savedListing, savedApps, savedKey, savedLevel
 end
+-- Kezkitt's Light Bolt (The Blinding Vale) has its own high kick row (10).
+do
+  local savedRoster, savedListing, savedApps, savedKey, savedLevel = ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL
+  ROSTER = { player = { guid = "P", name = "Me", class = "ROGUE", spec = 260, role = "DAMAGER" } }
+  LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL = nil, {}, nil, nil
+  EnsembleDB = nil
+  KEEP_VIEW = true
+  local e = boot()
+  KEEP_VIEW = nil
+  local A, DD, UD, UI, BC, FG = e.Analysis, e.Dungeons, e.UD, e.UI, e.BossCards, e.FillGroup
+  local set, VALE = e.db.settings, "TheBlindingVale"
+  local function plain(s) return (tostring(s):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("|H.-|h(.-)|h", "%1")) end
+  local function req(id) for _, q in ipairs(DD.list[VALE].requirements) do if q.id == id then return q end end end
+  ok(#DD:Validate() == 0, "the data validates")
+  local lb, sp = req("BV_LIGHT_BOLT"), req("BV_SPARE")
+  ok(lb and lb.need == "interrupt" and lb.severity == "high" and lb.minProviders == 2 and lb.source == "Light Bolt (Kezkitt)" and lb.confidence == "verified",
+    "Kezkitt's Light Bolt: its own high interrupt row")
+  ok(sp.severity == "medium" and not sp.source:find("Kezkitt", 1, true) and sp.source:find("Light Bolt (Radiant Spellsower)", 1, true)
+    and sp.source:find("Seed Shot", 1, true), "the spare kicks keep the trash's Light Bolt and Seed Shot: " .. sp.source)
+  -- At the Lightblossom Trinity in full, and not in any trash; the spare kicks only in the trash before them.
+  local at = {}
+  for _, st in ipairs(e.Walkthrough:Build(VALE).steps) do
+    for _, q in ipairs(st.reqs) do
+      if q.id == "BV_LIGHT_BOLT" or q.id == "BV_SPARE" then at[#at + 1] = q.id .. "@" .. st.kind .. tostring(st.boss) .. (st.also[q.id] and " again" or "") end
+    end
+  end
+  table.sort(at)
+  ok(table.concat(at, ", ") == "BV_LIGHT_BOLT@boss1, BV_SPARE@trash1", "Light Bolt at the Trinity, the spare kicks in the trash before them: " .. table.concat(at, ", "))
+  -- Fill group: a default must, by its cast and its boss.
+  local must
+  for _, x in ipairs(FG:Musts(VALE).rows) do if x.req.id == "BV_LIGHT_BOLT" then must = x end end
+  ok(must and must.boss and must.on, "Light Bolt is a default Fill group must")
+  local label, sub = FG:MustLabel(must)
+  ok(label == "Interrupt (2)" and sub == "Light Bolt, Lightblossom Trinity", "... named by its cast and boss: " .. label .. " - " .. sub)
+  -- The plan gives it owners; the boss page says when one is you; Essentials shows it.
+  local group = { { specID = 73 }, { specID = 257 }, { specID = 260, isPlayer = true }, { specID = 63 }, { specID = 262 } }
+  for i, m in ipairs(group) do local pr = UD:GetSpec(m.specID); m.classFile, m.role, m.label = pr.class, pr.role, "P" .. i end
+  local r = A:Analyze(group, VALE, set, { keyLevel = 10 })
+  local plan = e.Assignments:Build(r, set)
+  local row
+  for _, k in ipairs(plan.kicks) do if k.req.id == "BV_LIGHT_BOLT" then row = k end end
+  ok(row and row.severity == "high" and #row.kickers == 2 and row.cast == "Light Bolt", "the plan gives it two kickers")
+  local named
+  for _, j in ipairs(BC:Jobs(VALE, 1, plan, r)) do if plain(j.text):find("Light Bolt", 1, true) then named = j end end
+  ok(named and named.kind == "kick", "the Trinity's boss page says it's yours: " .. tostring(named and plain(named.text)))
+  UI:SetView("dungeons", "essentials"); UI:Show("dungeons"); UI:SetPrimerPick(VALE); UI:RefreshPrimer(); RunTimers()
+  local shown
+  for _, fr in ipairs(ALLFRAMES) do
+    if type(fr._text) == "string" and fr._shown then
+      local t = plain(fr._text)
+      if t:find("Light Bolt (Kezkitt)", 1, true) and t:find("Kick", 1, true) and t:find("HIGH", 1, true) then shown = t end
+    end
+  end
+  ok(shown, "Essentials on the Dungeon tab shows it: " .. tostring(shown))
+  UI:Hide()
+  -- Two spells of one name: Kezkitt's own on its row and the boss card, the trash's on the spare kicks.
+  local function spell(text) return tonumber(tostring(text):match("|Haddon:Ensemble:e:(%d+):[%w_]+:Light Bolt|h")) end
+  ok(spell(A.Decorate(lb.source, lb.need, VALE)) == 1235616 and spell(A.Decorate(sp.source, sp.need, VALE)) == 1238063, "each Light Bolt links to its own spell")
+  local card
+  for _, l in ipairs(BC:Lines(VALE, 1)) do if l.text:find("Light Bolt", 1, true) then card = BC:Decorate(VALE, l.text) end end
+  ok(spell(card) == 1235616 and spell(A.Decorate("Light Bolt", "interrupt", VALE)) == 1235616, "the boss card and a bare name: Kezkitt's")
+  ok(A.Decorate("Light Bolt Volley (Radiant Spellsower)", "interrupt", VALE):find("e:1301834:", 1, true), "Light Bolt Volley is still its own spell")
+  -- /ens report compares names with the game's: the caster isn't part of one.
+  local realInfo, byID = C_Spell.GetSpellInfo, {}
+  for _, t in ipairs({ UD.SPELL_IDS, DD.SPELL_IDS }) do for name, id in pairs(t) do byID[id] = name end end
+  for _, key in ipairs(DD.order) do for name, id in pairs(DD.list[key].spellIds or {}) do byID[id] = name:gsub(" %b()", "") end end
+  C_Spell.GetSpellInfo = function(x) if type(x) == "number" then return byID[x] and { name = byID[x], spellID = x } or nil end return realInfo(x) end
+  local realLocale = GetLocale
+  GetLocale = function() return "enUS" end
+  local text = e.Verify:Build()
+  C_Spell.GetSpellInfo, GetLocale = realInfo, realLocale
+  local line = text:match("[^\n]*The Blinding Vale spells:[^\n]*")
+  ok(not text:find("Light Bolt (Radiant Spellsower) =", 1, true) and line and line:find("0 name differences", 1, true),
+    "/ens report: no name difference for a spell listed by its caster: " .. tostring(line))
+  EnsembleDB = nil
+  ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL = savedRoster, savedListing, savedApps, savedKey, savedLevel
+end
 
 -- 96. Key level and assignments
 -- (slot 96 start)

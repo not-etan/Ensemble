@@ -114,7 +114,7 @@ BD.list.DenOfNalorakk = {
 }
 
 BD.list.TheBlindingVale = {
-  { name = "Lightblossom Trinity", reqs = { "BV_SPARE", "BV_BLEEDS" }, lines = {
+  { name = "Lightblossom Trinity", reqs = { "BV_LIGHT_BOLT", "BV_BLEEDS" }, lines = {
     L("ALL", "Soak every Lightblossom Beam blossom right away."),
     L("ALL", "Thornblade on you: step out of the group."),
     L("ALL", "Kick Kezkitt's Light Bolt on a rotation."),

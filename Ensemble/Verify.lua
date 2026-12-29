@@ -307,7 +307,9 @@ local function CheckSpellTable(label, tbl, nameCheck)
       missing[#missing + 1] = name .. " = " .. id
     else
       local real = SpellName(id)
-      if nameCheck and english and real and real:lower() ~= name:lower() then
+      -- "Light Bolt (Radiant Spellsower)": the caster is ours, not part of the spell's name.
+      local bare = name:gsub("%s*%(.-%)$", "")
+      if nameCheck and english and real and real:lower() ~= bare:lower() then
         renamed[#renamed + 1] = string.format("%s = %d is \"%s\" in game", name, id, real)
       else
         ok = ok + 1

@@ -34,6 +34,11 @@
 -- defensives for Rattle); Dark Revelation added to KR_BOUND_SHADOW (Method: "purge or focus
 -- the Minions of Zul that spawn from them"); Shell Guard and Potad-Toss notes no longer say
 -- "stop it with CC" (Method: wait for the stun; beware the hit and push).
+-- Follow-up (December 29, 2026, for 1.7.2, approved by the author): Kezkitt's Light Bolt (The
+-- Blinding Vale) split out of the spare-kick row the same way (Method: "Keep an interrupt rotation
+-- on Kezkitt's random target Light Bolt"; Icy Veins: interrupt it when possible). Method links it
+-- as its own spell, apart from the Radiant Spellsower's Light Bolt in the trash ("use spare
+-- interrupts"), which stays in BV_SPARE.
 --
 -- Hotfix cross-check (October 12, 2026): every Blizzard hotfix post from 12.1.0's release
 -- (August 11) through October 6, read via Wowhead's blue tracker / Blizzard's hotfix page
@@ -244,7 +249,9 @@ DD.HEURISTICS = {
 -- Spell IDs for dungeon abilities named in requirement `source` text: used for icons and
 -- tooltips. Taken from Method.gg's Season 2 guides (Wowhead links). Names are global; when
 -- two dungeons use the same name for different spells, the dungeon's own `spellIds` table
--- overrides it (e.g. Lightning Bolt in Den of Nalorakk vs Temple of Sethraliss). An ability missing here
+-- overrides it (e.g. Lightning Bolt in Den of Nalorakk vs Temple of Sethraliss). Two casters in one
+-- dungeon with different spells of the same name: `spellIds` can also name the caster the way
+-- `source` does ("Light Bolt (Radiant Spellsower)"). An ability missing here
 -- still shows color-coded, with a "?" icon and a name-only tooltip.
 DD.SPELL_IDS = {
   -- Kings' Rest
@@ -471,7 +478,10 @@ add("DenOfNalorakk", {
 -- The Blinding Vale
 ---------------------------------------------------------------------------
 add("TheBlindingVale", {
-  spellIds = { ["Hunting Leap"] = 1303039 },      -- not Kings' Rest's Hunting Leap
+  spellIds = {
+    ["Hunting Leap"] = 1303039,                   -- not Kings' Rest's Hunting Leap
+    ["Light Bolt"] = 1235616, ["Light Bolt (Radiant Spellsower)"] = 1238063,   -- Kezkitt's; the trash's own
+  },
   name = "The Blinding Vale",
   bosses = { "Lightblossom Trinity", "Ikuzz the Light Hunter", "Lightwarden Ruia", "Ziekket" },
   requirements = {
@@ -482,7 +492,9 @@ add("TheBlindingVale", {
     { id = "BV_LIGHTSPORE", need = "interrupt", alt = { "stop" }, severity = "high", minProviders = 2,
       source = "Lightspore Shot (adds)", note = "Interrupts and CC.", confidence = V },
     { id = "BV_SPARE", need = "interrupt", severity = "medium", minProviders = 2,
-      source = "Light Bolt, Seed Shot", note = "Spare interrupts.", confidence = V },
+      source = "Light Bolt (Radiant Spellsower), Seed Shot (Leafy Grovecrawler)", note = "Spare interrupts.", confidence = V },
+    { id = "BV_LIGHT_BOLT", note = "Random-target bolt; keep an interrupt rotation on it.", need = "interrupt", severity = "high", minProviders = 2,
+      source = "Light Bolt (Kezkitt)", confidence = V },
     { id = "BV_SPORE_SPINES", need = "dispel_magic", alt = { "freedom", "external_defensive" }, category = "tank",
       severity = "medium", minProviders = 1,
       source = "Spore Spines (tank DoT)", note = "Defensives, freedom, or Magic dispel.", confidence = V },
