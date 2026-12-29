@@ -6625,14 +6625,14 @@ function UI:RefreshHistory()
       end
       -- A boss wiped on but never killed (an abandoned or over-time key).
       for _, w in ipairs(run.wipes or {}) do
-        if not killed[w.enc] then
-          parts[#parts + 1] = ns.History:BossName(run, w) .. " " .. HEX.warn .. ns.History:WipeText(run, w.enc) .. "|r"
-        end
+        local wt = not killed[w.enc] and ns.History:WipeText(run, w.enc)
+        if wt then parts[#parts + 1] = ns.History:BossName(run, w) .. " " .. HEX.warn .. wt .. "|r" end
       end
       local tip = { "Boss kills on the key's timer, with the deaths in each stretch.",
         "\"wiped 2x, best 12%\": failed pulls of that boss and the lowest health it reached." }
       if best then tip[#tip + 1] = "Colored: the difference from your best timed run here (+" .. tostring(best.level or "?") .. ", " .. Clock(best.time) .. ")." end
-      for _, sp in ipairs(run.splits) do
+      -- No splits when the key ended before the first kill (wipes only).
+      for _, sp in ipairs(run.splits or {}) do
         if sp.approx then tip[#tip + 1] = "*: seen after a reload or loading screen, so the time is when it was seen, not the kill."; break end
       end
       L:Add(HEX.muted .. "Bosses: |r" .. table.concat(parts, HEX.muted .. "  ·  |r"),

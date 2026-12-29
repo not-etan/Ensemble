@@ -9304,8 +9304,68 @@ do
 end
 
 -- 93. History: early wipes and resumed keys
--- (slot 93 start)
--- (slot 93 end)
+-- 93a. A key that ended before its first kill (wipes, no splits) draws, and so does a saved run
+-- without any one of its optional fields (1.7.2; the missing splits stopped the whole list).
+do
+  EnsembleDB = nil
+  CURRENT_AFFIXES = {}
+  ROSTER = { player = { guid = "P", name = "Me", class = "WARRIOR", spec = 73, role = "TANK" } }
+  INSPECT_CACHE = {}
+  local e = boot()
+  local UI = e.UI
+  local hf
+  for _, fr in ipairs(ALLFRAMES) do if fr._events.CHALLENGE_MODE_COMPLETED and fr._events.SCENARIO_CRITERIA_UPDATE then hf = fr end end
+  local function fire(ev, ...) hf._scripts.OnEvent(hf, ev, ...); RunTimers() end
+  local function text()
+    local L, t = UI.hp.runs, {}
+    for i = 1, (L.used or 0) do t[#t + 1] = L.pool[i]:GetText() or "" end
+    return table.concat(t, "\n")
+  end
+  local function older() return { key = "KingsRest", mapID = 249, level = 11, result = "timed", started = 1, time = 1500, gaps = {} } end
+  e.db.history = { older() }
+  ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL, ACTIVE_KEY_AFFIXES, DEATHS = 250, 12, {}, 5
+  fire("CHALLENGE_MODE_START")
+  fire("ENCOUNTER_END", 2124, "Adderis and Aspix", 8, 5, 0, { { creatureID = 1, creatureName = "A", remainingHealthPercent = 34 } })
+  ACTIVE_CHALLENGE = nil
+  fire("CHALLENGE_MODE_RESET")
+  local run = e.db.history[1]
+  ok(run.result == "abandoned" and run.wipes and #run.wipes == 1 and not run.splits, "93a: an early wipe, then the key ends: wipes and no splits")
+  local okDraw, err = pcall(function() UI:Show("history"); RunTimers(); UI:RefreshHistory() end)
+  ok(okDraw, "93a: History draws a run with wipes and no kills: " .. tostring(err))
+  ok(text():find("Bosses:", 1, true) and text():find("wiped 1x, best 34%", 1, true), "93a: the wipe is on the Bosses line")
+  ok(text():find("Kings' Rest", 1, true), "93a: the runs below it are still listed")
+
+  -- The same from a saved file, and with each optional field missing in turn.
+  local function full(result)
+    return { key = "TempleOfSethraliss", mapID = 250, level = 12, affixes = { 10 }, started = 1000, ended = 3000, result = result,
+      comp = { { specID = 73, classFile = "WARRIOR", role = "TANK", name = "Me", full = "Me-Realm", me = true } },
+      splits = { { enc = 2124, boss = 1, t = 300, deaths = 1, n = 1 }, { enc = 2125, boss = 2, t = 700, deaths = 2, n = 2, approx = true } }, seq = 2,
+      wipes = { { enc = 2126, n = 2, boss = 3, best = 12 } }, deaths = 4, time = 2000, timeLimit = 1800, upgrade = 0,
+      gaps = { { title = "Curse dispel", status = "missing", severity = "high" } } }
+  end
+  local bad = {}
+  for _, field in ipairs({ "none", "key", "mapID", "level", "affixes", "started", "ended", "comp", "splits", "seq", "wipes", "deaths", "time", "timeLimit", "upgrade", "gaps" }) do
+    for _, result in ipairs({ "timed", "overtime", "abandoned" }) do
+      local a, b = full(result), full("timed")
+      a[field], b.time = nil, 1700
+      local keep = EnsembleDB
+      EnsembleDB = { history = { a, b, older() }, tourSeen = true }
+      local n = boot()
+      EnsembleDB = keep
+      local good, why = pcall(function()
+        n.UI:Show("history"); RunTimers(); n.UI:RefreshHistory()
+        n.History:PastIndex(); n.History:PastStats(); n.History:Insights(n.db.history); n.Verify:Build()
+      end)
+      local L, last = n.UI.hp and n.UI.hp.runs or {}, false
+      for i = 1, (L.used or 0) do if (L.pool[i]:GetText() or ""):find("Kings' Rest", 1, true) then last = true end end
+      if not (good and last) then bad[#bad + 1] = field .. "/" .. result .. ": " .. tostring(why) end
+      n.UI:Hide()
+    end
+  end
+  ok(#bad == 0, "93a: every saved run draws with any one field missing: " .. table.concat(bad, " | "))
+  UI:Hide()
+  ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL, DEATHS, EnsembleDB = nil, nil, 0, nil
+end
 
 -- 94. Class data: cooldowns per spec
 -- /ens report never shows another player's words: no listing title, no name, no note or comment,
