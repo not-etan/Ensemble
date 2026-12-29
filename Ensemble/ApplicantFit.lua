@@ -273,15 +273,24 @@ local function ValidRole(r)
 end
 
 -- Open slots per role for the current party: the slots Composition shows as empty
--- (Analysis:RosterToSlots), so both always agree and never count more than five players.
+-- (Analysis:RosterToSlots), so both always agree and never count more than five players. Second
+-- return: the roles with more players than slots ({ HEALER = 1 } with two healers; the second one
+-- sits in another role's slot until somebody changes role).
 function Fit:OpenRoles(members)
   Init()
-  local open = { TANK = 0, HEALER = 0, DAMAGER = 0 }
+  local open, over = { TANK = 0, HEALER = 0, DAMAGER = 0 }, { TANK = 0, HEALER = 0, DAMAGER = 0 }
   local slots = A:RosterToSlots(members)
   for s = 1, ns.NUM_SLOTS do
-    if not slots[s] then open[ns.SLOT_ROLES[s]] = open[ns.SLOT_ROLES[s]] + 1 end
+    local r = ns.SLOT_ROLES[s]
+    over[r] = over[r] - 1
+    if not slots[s] then open[r] = open[r] + 1 end
   end
-  return open
+  for _, m in ipairs(members) do
+    local r = A.MemberRole(m)
+    if r then over[r] = over[r] + 1 end
+  end
+  for _, r in ipairs(ROLES) do over[r] = over[r] > 0 and over[r] or nil end
+  return open, over
 end
 
 ---------------------------------------------------------------------------
@@ -327,7 +336,7 @@ function Fit:BuildContext(members, dungeonKey, settings, keyLevel)
   ctx.baseLadder = A:LadderTotal(ctx.base, keyLevel)   -- what pick ratings measure (1.6.5)
   ctx.baseCritical = Fit.CriticalGaps(ctx.base)
   ctx.baseReady = A:Readiness(ctx.base, settings)   -- the group's needs as it is
-  ctx.open = self:OpenRoles(members)
+  ctx.open, ctx.over = self:OpenRoles(members)
   -- Reserved slots (1.5.0) count as members; an applicant whose role has no open slot because
   -- of one rates Poor, with that as the reason.
   ctx.reservedRoles = {}

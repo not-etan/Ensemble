@@ -4041,7 +4041,7 @@ function UI:RenderFillPlan(list, plan, ctx)
     list:Add(key .. "  -  " .. n .. " invite" .. (n == 1 and "" or "s") .. ", "
       .. (FG:InviteMode() == "one" and "one per click" or "sent together with one click"), { size = 13, gap = 2 })
   else
-    list:Add("No full group passes " .. FG.LEVEL_LABEL[plan.level] .. " yet", { size = 13, gap = 2 })
+    list:Add(plan.status == "roles" and "No full group fits yet" or "No full group passes " .. FG.LEVEL_LABEL[plan.level] .. " yet", { size = 13, gap = 2 })
     list:Add(HEX.muted .. (FG.armed and "Auto-fill is on: you'll hear a sound and see the plan as soon as one does."
       or "Turn on Auto-fill to be told as soon as one does.") .. "|r", { size = 10, gap = 2 })
   end

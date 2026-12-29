@@ -13618,6 +13618,146 @@ do
     for _, t in ipairs(j.thin) do if t == "Battle resurrection (only a fallback)" then thin = true end end
     ok(thin and not missing, "FP-5: Intercession beside an unread Death Knight is thin, not missing")
   end
+
+  -- FP-1: more players of a role than it has slots (one will swap): no plan, no sixth invite.
+  local INVITED = {}
+  local invite0, count0 = C_LFGList.InviteApplicant, C_LFGList.GetNumInvitedApplicantMembers
+  C_LFGList.InviteApplicant = function(id) INVITED[#INVITED + 1] = id; APPLICANT_STATUS[id] = "invited" end
+  C_LFGList.GetNumInvitedApplicantMembers = function()
+    local n = 0
+    for id, a in pairs(APPLICANTS) do if APPLICANT_STATUS[id] == "invited" then n = n + #a end end
+    return n
+  end
+  local function clean(t) return (tostring(t or ""):gsub("|T.-|t", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+  local function one(name, class, role, spec, more)
+    local a = { name = name .. "-Realm", class = class, role = role, spec = spec, score = 3000, ilvl = 330 }
+    for k, v in pairs(more or {}) do a[k] = v end
+    return { a }
+  end
+  local function detail()
+    local t, L = {}, UI.ap.detail
+    for i = 1, L.used do t[#t + 1] = clean(L.pool[i]:GetText()) end
+    return table.concat(t, "\n")
+  end
+  -- What Fill group shows now, after the game's events.
+  local clock = GetTime
+  local now = 1000
+  GetTime = function() return now end
+  local function look()
+    now = now + 100
+    INSPECT_CACHE = {}
+    for u, m in pairs(ROSTER) do if u ~= "player" then INSPECT_CACHE[m.guid] = m.spec end end
+    T:Rescan(); RunTimers(); T:Rescan(); RunTimers()
+    FG:Current(); now = now + 100
+    UI.ap.showPlan = true; UI:Refresh(); RunTimers()
+    return FG:Current()
+  end
+  local function band() return clean(UI.ap.band.title:GetText()) .. " | " .. clean(UI.ap.band.line:GetText()) end
+  local function inviteAll()
+    INVITED = {}
+    for id = 1, 9 do
+      local ctx, evals = Fit:ForLiveGroup()
+      for _, ev in ipairs(evals) do if ev.applicantID == id then UI:InviteApplicant(ev, ctx); T:Rescan(); RunTimers() end end
+    end
+    return #INVITED
+  end
+  local function who(guid, name, class, spec, role) return { guid = guid, name = name, class = class, spec = spec, role = role } end
+  s.fill.level, s.fill.wait, e.state.keyLevelOverride = "relaxed", 0, 5
+  LISTING = e.Dungeons.list.AltarOfFangs.name .. " (Mythic Keystone)"
+  UI:Show("applicants"); RunTimers()
+  APPLICANT_STATUS = {}
+  ROSTER = { player = who("P", "Me", "MAGE", 63, "DAMAGER"), party1 = who("B1", "Bea", "HUNTER", 253, "DAMAGER"),
+    party2 = who("C1", "Cy", "PRIEST", 258, "DAMAGER"), party3 = who("D1", "Di", "PALADIN", 70, "DAMAGER") }
+  APPLICANTS = { one("Tay", "WARRIOR", "TANK", 73), one("Hea", "DRUID", "HEALER", 105) }
+  local sounds, play0 = 0, FG.PlayReadySound
+  FG.PlayReadySound = function() sounds = sounds + 1 end
+  FG:SetArmed(true)
+  local p = look(); FG:CheckAutoFill(); RunTimers()
+  ok(p.status == "roles" and #p.picks == 0 and sounds == 0 and not UI.ap.band.fill:IsEnabled()
+    and band():find("No full group yet | 4 DPS: one has to change role first.", 1, true), "FP-1: four DPS: no full group fits yet (" .. band() .. ")")
+  ok(detail():find("No full group fits yet", 1, true) and detail():find("4 DPS: one has to change role first.", 1, true), "FP-1: the plan says so too")
+  ok(inviteAll() == 1, "FP-1: one place left takes one invite by hand (" .. #INVITED .. ")")
+  -- The Paladin swaps to tank: the plan is back, for the healer only.
+  APPLICANT_STATUS = {}
+  ROSTER.party3 = who("D2", "Di", "PALADIN", 66, "TANK")
+  p = look()
+  ok(p.status == "ready" and #p.picks == 1 and p.picks[1].members[1].name == "Hea-Realm" and UI.ap.band.fill:IsEnabled(), "FP-1: one of them swapped: ready again (" .. band() .. ")")
+  -- Swapped back before the click: the group on the button no longer passes, and nothing goes out.
+  local sig = p.sig
+  ROSTER.party3 = who("D3", "Di", "PALADIN", 70, "DAMAGER")
+  INVITED = {}
+  local filled = FG:Fill(sig)
+  ok(not filled and #INVITED == 0, "FP-1: a click on the old group invites nobody")
+  FG:SetArmed(false)
+  FG.PlayReadySound = play0
+  -- Two healers, one of them invited by hand.
+  ROSTER = { player = who("P", "Me", "PRIEST", 257, "HEALER") }
+  APPLICANTS = { one("Dru", "DRUID", "HEALER", 105), one("Tay", "WARRIOR", "TANK", 73), one("Mag", "MAGE", "DAMAGER", 63),
+    one("Rog", "ROGUE", "DAMAGER", 260), one("Ret", "PALADIN", "DAMAGER", 70) }
+  APPLICANT_STATUS = {}
+  ok(look().status == "ready", "FP-1: one healer: a full group")
+  APPLICANT_STATUS = { [1] = "invited" }
+  p = look()
+  ok(p.status == "roles" and p.blocking == "2 healers: one has to change role first.", "FP-1: an invited second healer counts (" .. tostring(p.blocking) .. ")")
+  ok(inviteAll() == 3, "FP-1: three places left take three invites (" .. #INVITED .. ")")
+
+  -- FP-8: a reservation without a name ends when somebody takes its role; until then it holds a slot
+  -- only while there is one.
+  local function held() return #P:Held() end
+  local me = who("P", "Me", "WARRIOR", 73, "TANK")
+  local function fresh(...)
+    P:ClearReservations("test"); APPLICANT_STATUS = {}
+    ROSTER = { player = me, ... }
+    look()
+  end
+  APPLICANTS = { one("Mag", "MAGE", "DAMAGER", 63), one("Rog", "ROGUE", "DAMAGER", 260), one("Dk", "DEATHKNIGHT", "DAMAGER", 252),
+    one("Hol", "PALADIN", "HEALER", 65) }
+  fresh()
+  P:Reserve(65)
+  p = look()
+  ok(p.status == "ready" and #p.after.members == 5 and band():find("Group ready (1 slot reserved)", 1, true), "FP-8: a healer slot held")
+  ROSTER.party1 = who("H1", "Ann", "PRIEST", 257, "HEALER")
+  p = look()
+  ok(#P:Reservations() == 0 and p.slots == 3 and (not p.after or #p.after.members == 5) and UI.ap.band.reserve.text:GetText() == "Reserve a slot",
+    "FP-8: the friend joined as another healer: the reservation is done")
+  -- The same with the window closed.
+  fresh(); P:Reserve(65); UI:Hide(); T:Release("test 107"); RunTimers()
+  ROSTER.party1 = who("H2", "Ann", "PRIEST", 257, "HEALER")
+  P:OnRoster()
+  ok(not T.enabled and #P:Reservations() == 0, "FP-8: ... with the window closed too")
+  T:Acquire("test 107"); UI:Show("applicants"); RunTimers()
+  -- Your own swap only sets it aside.
+  fresh(); P:Reserve(65)
+  ROSTER.player = who("P", "Me", "DRUID", 105, "HEALER")
+  look()
+  ok(#P:Reservations() == 1 and held() == 0 and UI:ReservedText() == "Reserved: Holy Paladin - slot taken", "FP-8: you're the healer for now: it waits (" .. tostring(UI:ReservedText()) .. ")")
+  ROSTER.player = me; look()
+  ok(held() == 1 and UI:ReservedText() == "Reserved: Holy Paladin", "FP-8: ... and holds the slot again")
+  -- An invite by hand takes the slot while it's out; declined, it's held again.
+  APPLICANT_STATUS = { [4] = "invited" }
+  p = look()
+  ok(p.status == "ready" and #p.after.members == 5 and held() == 0 and band():find("Full group ready", 1, true), "FP-8: a healer invited by hand isn't counted beside it (" .. band() .. ")")
+  APPLICANT_STATUS = {}
+  p = look()
+  ok(#P:Reservations() == 1 and held() == 1 and p.reserved == 1, "FP-8: the invite was declined: held again")
+  -- With a name: somebody else has the slot, then leaves.
+  fresh(); P:Reserve(65, "Ann")
+  ROSTER.party1 = who("H3", "Bob", "PRIEST", 257, "HEALER")
+  p = look()
+  ok(#P:Reservations() == 1 and held() == 0 and p.reserved == 0 and p.slots == 3, "FP-8: Ann's slot waits while Bob has it")
+  ROSTER.party1 = nil; look()
+  ok(held() == 1, "FP-8: Bob left: it's hers again")
+  -- DPS: a stranger joining says nothing; a full role does, and the class in the party goes first.
+  fresh(); P:Reserve(263); P:Reserve(253)
+  ROSTER.party1 = who("D4", "Dee", "SHAMAN", 262, "DAMAGER"); look()
+  ok(#P:Reservations() == 2 and held() == 2, "FP-8: a DPS joined with DPS slots left: both stay")
+  ROSTER.party2 = who("D5", "Eve", "ROGUE", 260, "DAMAGER"); look()
+  ok(#P:Reservations() == 1 and P:Reservations()[1].specID == 253, "FP-8: the role is full: the Shaman's goes, the Hunter's stays")
+  ok(P:FreeFor("DAMAGER") == 0 and P:FreeFor("HEALER") == 1, "FP-8: free slots after it")
+  fresh()
+  UI:Hide(); RunTimers()
+  GetTime = clock
+  C_LFGList.InviteApplicant, C_LFGList.GetNumInvitedApplicantMembers = invite0, count0
   T:Release("test 107")
   e.state.keyLevelOverride = nil
   ROSTER, INSPECT_CACHE, LISTING, APPLICANTS, APPLICANT_STATUS = ROSTER0, INSPECT0, LISTING0, APPLICANTS0, STATUS0

@@ -695,7 +695,7 @@ FG.JoinOr = JoinOr
 
 -- Plan a fill from the live context and evaluations (ApplicantFit:ForLiveGroup).
 -- Returns {
---   status = "ready" | "none" | "short" | "full" | "nodungeon" | "empty",
+--   status = "ready" | "none" | "short" | "full" | "roles" (too many of a role) | "nodungeon" | "empty",
 --   dungeonKey, keyLevel, level, levelAuto, levelUnknown, filters, musts,
 --   open = { role -> slots left after pending invites }, slots, pending = { ev },
 --   picks = { ev } (to invite, tank first), total, sig, judge, after (analysis), groupAfter,
@@ -719,14 +719,16 @@ function FG:Plan(ctx, evals, settings, opts)
   if not plan.dungeonKey or not DD.list[plan.dungeonKey] then plan.status = "nodungeon"; return plan end
 
   -- Pending invites count toward the group.
-  local open = {}
-  for _, r in ipairs(ROLES) do open[r] = ctx.open[r] or 0 end
+  local open, over = {}, {}
+  for _, r in ipairs(ROLES) do open[r], over[r] = ctx.open[r] or 0, ctx.over and ctx.over[r] or 0 end
   local fixed = Concat(ctx.members, {})
   for _, ev in ipairs(evals or {}) do
     if Status(ev) == "invited" then
       plan.pending[#plan.pending + 1] = ev
       for _, m in ipairs(Members(ev)) do fixed[#fixed + 1] = m end
-      for _, r in ipairs(ev.roles or {}) do if (open[r] or 0) > 0 then open[r] = open[r] - 1 end end
+      for _, r in ipairs(ev.roles or {}) do
+        if (open[r] or 0) > 0 then open[r] = open[r] - 1 else over[r] = (over[r] or 0) + 1 end
+      end
     end
   end
   plan.open = open
@@ -736,7 +738,21 @@ function FG:Plan(ctx, evals, settings, opts)
   -- Reserved slots (1.5.0) are in ctx.members: Fill group plans only the rest.
   plan.reserved = 0
   for _, m in ipairs(ctx.members or {}) do if m.reserved then plan.reserved = plan.reserved + 1 end end
-  if slots == 0 then plan.status = "full"; plan.reservedAll = plan.reserved > 0; return plan end
+  if slots == 0 or #fixed >= ns.NUM_SLOTS then plan.status = "full"; plan.reservedAll = plan.reserved > 0; return plan end
+  -- Two healers (or two tanks, or four DPS): a full group would be more than five players, so
+  -- there's nothing to plan until somebody changes role (1.8.0).
+  local extra, too = 0, {}
+  for _, r in ipairs(ROLES) do
+    if over[r] > 0 then
+      extra = extra + over[r]
+      too[#too + 1] = ((r == "DAMAGER" and 3 or 1) + over[r]) .. " " .. (r == "DAMAGER" and "DPS" or ROLE_WORD[r]:lower() .. "s")
+    end
+  end
+  if extra > 0 then
+    plan.status = "roles"
+    plan.blocking = table.concat(too, " and ") .. ": " .. (extra > 1 and extra .. " have" or "one has") .. " to change role first."
+    return plan
+  end
 
   -- One player per class in each role (1.5.1, on by default): your party (you included), invited
   -- players and reserved slots hold their class in their role; an applicant of a held class in
