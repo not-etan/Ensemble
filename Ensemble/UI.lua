@@ -1437,7 +1437,7 @@ end
 
 function UI:SaveCurrent()
   local name = Util.Trim(self.cp.nameBox:GetText())
-  if name == "" then name = "Comp " .. (#ns.db.savedComps + 1) end
+  if name == "" then name = self:FreeCompName("Comp ", 1) end
   local entry = { name = name, slots = Util.DeepCopy(ns.db.currentComp), dungeon = (ns:GetEffectiveDungeon(false)) or "NONE",
                   created = time and time() or 0, people = ns.Players:PlannerPeopleCopy() }   -- who was in each slot (1.5.0)
   for i, c in ipairs(ns.db.savedComps) do
@@ -1448,16 +1448,50 @@ function UI:SaveCurrent()
   self:QueueRefresh()
 end
 
+-- "Copy party". The button is on the planner, where nothing reads the party, so it's read here,
+-- and what you planned stays as it is when there's no party to read (1.8.0).
 function UI:CopyLiveToBuilder()
-  local slots = Analysis:RosterToSlots(ns.Tracker:GetComp())
+  if not (IsInGroup and IsInGroup()) then
+    ns:Print("You're not in a group, so there's no party to copy."); return
+  end
+  local T = ns.Tracker
+  T:Acquire("copy")
+  pcall(T.Rescan, T)
+  local slots = Analysis:RosterToSlots(T:GetComp())
+  local unread = {}
   for s = 1, ns.NUM_SLOTS do
     local m = slots[s]
-    ns.db.currentComp[s] = (m and m.specID) or 0
+    if m and not m.specID then
+      unread[#unread + 1] = m.label ~= "?" and m.label or m.classFile and UD:ClassName(m.classFile) or "a player"
+      slots[s] = nil
+    end
+  end
+  -- A spec nobody has read yet takes an inspect or two: keep reading for a moment, so another click has it.
+  if self.copyRead then self.copyRead:Cancel(); self.copyRead = nil end
+  if #unread > 0 then self.copyRead = C_Timer.NewTimer(20, function() UI.copyRead = nil; T:Release("copy") end)
+  else T:Release("copy") end
+  local late = #unread > 0 and ("Spec not known yet: " .. table.concat(unread, ", ") .. ". ") or ""
+  if next(slots) == nil then
+    ns:Print("Your party can't be read right now, so nothing was copied."); return
+  end
+  for s = 1, ns.NUM_SLOTS do
+    ns.db.currentComp[s] = slots[s] and slots[s].specID or 0
     ns.db.currentPeople[s] = false   -- the real party, never a saved player's name (R1)
   end
   ns.Assignments:CopyToPlanner(slots)   -- the same group: assignments you changed come along
   ns:Fire("COMP_CHANGED", "copy")
-  self:SetCompMode("planner")
+  if late ~= "" then ns:Print("Party copied. " .. late .. "Click Copy party again in a few seconds to fill in the rest.") end
+  self:ShowPlanner()
+end
+
+-- To the planner on Composition, after a click that filled it. The mode setting stays as it is when
+-- it already gives the planner: on Automatic alone, loading a comp used to fix it there for good, and
+-- Post then sent the planned group to the next real party (1.8.0).
+function UI:ShowPlanner()
+  if self:CompMode() ~= "builder" then
+    self:SetCompMode("planner")
+    ns:Print("Composition and Plan now stay on the planner. The menu at their top switches back to your party.")
+  end
   self:SetTab("composition")
 end
 
@@ -1739,11 +1773,25 @@ function UI:BuildPlanPage()
   pl.posts = posts
   -- 1.7.0: the Essentials post is the default (the critical and high needs with their owners,
   -- Bloodlust, uncovered gaps); "Post everything" is the per-player post as up to 1.6.5.
-  pl.postEssBtn = Button(posts, "Post essentials", 122, 24, function() UI:PostEssentials() end)
+  -- The planner's group while you're in a real one: it goes out on a second click only.
+  local function PostButton(label, w, post)
+    local b = Button(posts, label, w, 24)
+    b:SetScript("OnClick", function(btn)
+      if UI:PostsPlanned() and btn.armed ~= true then
+        btn.armed = true; btn.text:SetText("Click again")
+        C_Timer.After(4, function() if btn.armed then btn.armed = nil; btn.text:SetText(label) end end)
+        return
+      end
+      btn.armed = nil; btn.text:SetText(label)
+      post()
+    end)
+    return b
+  end
+  pl.postEssBtn = PostButton("Post essentials", 122, function() UI:PostEssentials() end)
   pl.postEssBtn:SetPoint("LEFT", 0, 0)
-  pl.postPlanBtn = Button(posts, "Post everything", 122, 24, function() UI:PostPlan() end)
+  pl.postPlanBtn = PostButton("Post everything", 122, function() UI:PostPlan() end)
   pl.postPlanBtn:SetPoint("LEFT", pl.postEssBtn, "RIGHT", 6, 0)
-  pl.postGapsBtn = Button(posts, "Post gaps", 84, 24, function() UI:PostGaps() end)
+  pl.postGapsBtn = PostButton("Post gaps", 84, function() UI:PostGaps() end)
   pl.postGapsBtn:SetPoint("LEFT", pl.postPlanBtn, "RIGHT", 6, 0)
   pl.postButtons = { pl.postEssBtn, pl.postPlanBtn, pl.postGapsBtn }
   for _, b in ipairs(pl.postButtons) do
@@ -1754,6 +1802,12 @@ function UI:BuildPlanPage()
   pl.postCount:SetPoint("LEFT", pl.postGapsBtn, "RIGHT", 6, 0); pl.postCount:SetPoint("RIGHT", 0, 0)
   pl.postCount:SetWordWrap(false)
   MakeFit(pl.postCount, function() return pl.postCount:GetWidth() or 0 end)
+  -- Over the buttons while they'd send the planner's group to a real one (UpdatePostButtons).
+  pl.postWarn = Text(right, 11, C.warn)
+  pl.postWarn:SetPoint("BOTTOMLEFT", posts, "TOPLEFT", 2, 3); pl.postWarn:SetPoint("RIGHT", -10, 0)
+  pl.postWarn:SetWordWrap(false)
+  pl.postWarn:SetText("This is the planner's group, not your party.")
+  pl.postWarn:Hide()
   pl.list = LineList(right, 480, H - 41 - 48 - 12 - 34 - 34):Fill(6, -28, -6, 40)
   self:LayoutComp()
 end
@@ -2383,15 +2437,24 @@ function UI:RenderPostGaps(side, r)
   end
 end
 
+-- The Post buttons would send a planned group to the real one you're in.
+function UI:PostsPlanned()
+  return ns.state.mode ~= "live" and ((IsInGroup and IsInGroup()) or (IsInRaid and IsInRaid())) and true or false
+end
+
 -- The Plan tab's Post buttons: enabled when there's something to post, the tooltip previews
 -- the exact text (or says why the button is off).
 function UI:UpdatePostButtons(r)
   local pl = self.pl
   if not (pl and pl.postPlanBtn) then return end
+  local hasPlayers = r and r.filled > 0
   local channel = ((IsInRaid and IsInRaid()) and "raid") or ((IsInGroup and IsInGroup()) and "party") or nil
   local sends = channel and ("Sends to " .. channel .. " chat:\n") or "Not in a group, so this only prints it for you:\n"
+  local planned = hasPlayers and self:PostsPlanned() or false
+  if planned then sends = "This is the planner's group, not your party, so it takes a second click. " .. sends end
+  pl.postWarn:SetShown(planned)
+  pl.list:Fill(6, -28, -6, planned and (40 + FontPx(11) + 4) or 40)
   local plan = self.cp and self.cp.lastPlan
-  local hasPlayers = r and r.filled > 0
   local style = ns.db.settings.chatStyle == "short" and "short" or "full"
   if hasPlayers and plan and not plan.empty then
     pl.postPlanBtn:Enable()
@@ -5840,17 +5903,18 @@ function UI:LoadSavedComp(c)
   if c.dungeon and c.dungeon ~= "NONE" and DD.list[c.dungeon] then ns.db.selectedDungeon = c.dungeon end
   if self.cp then self.cp.nameBox:SetText(c.name) end
   ns:Fire("COMP_CHANGED", "load"); ns:Fire("DUNGEON_CHANGED")
-  self:SetCompMode("planner")
-  self:SetTab("composition")
+  self:ShowPlanner()
 end
 
--- A name no saved comp has yet: "Fortress", then "Fortress (2)"...
-function UI:FreeCompName(base)
-  local name, n, taken = base, 1, true
+-- A name no saved comp has yet: "Fortress", then "Fortress (2)"... With `from`, a numbered one:
+-- "Comp 1", "Comp 2"... (saving without a name).
+function UI:FreeCompName(base, from)
+  local n, taken = from or 1, true
+  local name = from and (base .. n) or base
   while taken do
     taken = false
     for _, c in ipairs(ns.db.savedComps) do if c.name == name then taken = true end end
-    if taken then n = n + 1; name = base .. " (" .. n .. ")" end
+    if taken then n = n + 1; name = from and (base .. n) or (base .. " (" .. n .. ")") end
   end
   return name
 end
@@ -8139,7 +8203,11 @@ modeWatcher:SetScript("OnEvent", function(_, ev)
     end
     return
   end
-  if (ns.db.settings.compMode or "auto") ~= "auto" then return end
+  if (ns.db.settings.compMode or "auto") ~= "auto" then
+    -- Fixed on the planner: the Post buttons still say whether there's a real group they'd reach.
+    if tab == "plan" and UI.pl.postWarn:IsShown() ~= UI:PostsPlanned() then UI:QueueRefresh() end
+    return
+  end
   if (tab == "composition" or tab == "plan") and UI:CompMode() ~= ns.state.mode then UI:SetTab(tab) end
 end)
 -- Which events each tab shows. The open tab refreshes on them; every other tab skips the

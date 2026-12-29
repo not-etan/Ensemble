@@ -12541,8 +12541,100 @@ end
 -- (slot 107 end)
 
 -- 108. Review fixes D
--- (slot 108 start)
--- (slot 108 end)
+do
+  local ROSTER0, LISTING0, INFO0, APPLICANTS0, INSPECT0, KEY0, LEVEL0, KEEP0 = ROSTER, LISTING, LISTING_INFO, APPLICANTS, INSPECT_CACHE, OWNED_KEY, OWNED_LEVEL, KEEP_VIEW
+  local lead0 = UnitIsGroupLeader
+  KEEP_VIEW = true
+  local ns8, UI, T
+  local ME = { guid = "P-me", name = "Me", class = "PALADIN", spec = 70, role = "DAMAGER" }
+  local TANKY = { guid = "P-tank", name = "Tanky", class = "WARRIOR", spec = 73, role = "TANK" }
+  local HEALY = { guid = "P-heal", name = "Healy", class = "PRIEST", spec = 256, role = "HEALER" }
+  local function fresh()
+    EnsembleDB, ROSTER, LISTING, LISTING_INFO, APPLICANTS = nil, { player = ME }, nil, nil, {}
+    INSPECT_CACHE, OWNED_KEY, OWNED_LEVEL, INSTANCE, PRINTED, TIMERS = { ["P-tank"] = 73, ["P-heal"] = 256 }, nil, nil, nil, "", {}
+    ns8 = boot(); UI, T = ns8.UI, ns8.Tracker
+  end
+  local function fire(ev, ...)
+    for _, fr in ipairs(ALLFRAMES) do if fr._events[ev] and fr._scripts.OnEvent then fr._scripts.OnEvent(fr, ev, ...) end end
+  end
+  local function said(text) return PRINTED:find(text, 1, true) ~= nil end
+  local function plan() return table.concat(ns8.db.currentComp, ",") end
+
+  -- UI-1: Copy party reads the party on the spot, on the planner too.
+  fresh()
+  ROSTER.party1, ROSTER.party2 = TANKY, HEALY
+  UI:Show("composition"); RunTimers()
+  UI:SetCompMode("planner"); RunTimers()
+  ns8.db.currentComp = { 250, 105, 62, 64, 253 }
+  ok(not T.enabled and #T:GetComp() == 0, "UI-1: on the planner nothing reads the party")
+  UI.cp.copyLiveBtn:Click()
+  ok(plan() == "73,256,70,0,0", "UI-1: Copy party copies the party: " .. plan())
+  ok(not T.enabled, "UI-1: and lets go of the roster again")
+  RunTimers()
+  -- A member whose spec isn't known: named, and read by the next click.
+  ns8.db.currentComp = { 250, 105, 62, 64, 253 }
+  INSPECT_CACHE = { ["P-tank"] = 73 }
+  ROSTER.party3 = { guid = "P-new", name = "Newbie", class = "MAGE", spec = 63, role = "DAMAGER" }
+  PRINTED = ""
+  UI.cp.copyLiveBtn:Click()
+  ok(plan() == "73,256,70,0,0" and said("Spec not known yet: Newbie.") and T:IsHeldBy("copy"), "UI-1: an unread spec is named and read on: " .. plan() .. " / " .. PRINTED)
+  INSPECT_CACHE["P-new"] = 63
+  PRINTED = ""
+  UI.cp.copyLiveBtn:Click()
+  ok(plan() == "73,256,70,63,0" and PRINTED == "" and not T.enabled, "UI-1: the next click has it: " .. plan())
+  -- Alone: nothing is lost.
+  ROSTER = { player = ME }
+  PRINTED = ""
+  UI.cp.copyLiveBtn:Click(); RunTimers()
+  ok(plan() == "73,256,70,63,0" and said("You're not in a group, so there's no party to copy."), "UI-1: alone the planner stays as it is: " .. plan())
+
+  -- UI-3: a save without a name takes a number nobody has.
+  fresh()
+  UI:Show("composition"); RunTimers()
+  local function save(a) ns8.db.currentComp = { a, 264, 63, 102, 259 }; UI.cp.nameBox:SetText(""); UI:SaveCurrent() end
+  save(73); save(66)
+  UI:DeleteSavedComp(ns8.db.savedComps[1])
+  save(250)
+  local names = {}
+  for _, c in ipairs(ns8.db.savedComps) do names[#names + 1] = c.name .. "=" .. c.slots[1] end
+  ok(table.concat(names, " ") == "Comp 2=66 Comp 1=250", "UI-3: an unnamed save never replaces another comp: " .. table.concat(names, " "))
+
+  -- UI-14: loading a comp alone leaves the mode on Automatic; joining a party then shows the party.
+  fresh()
+  UI:Show("composition"); RunTimers()
+  save(73)
+  ns8.db.savedComps[1].dungeon = "KingsRest"
+  UI:LoadSavedComp(ns8.db.savedComps[1]); RunTimers()
+  ok(ns8.db.settings.compMode == "auto" and ns8.state.mode == "builder", "UI-14: loading a comp leaves Automatic on: " .. tostring(ns8.db.settings.compMode))
+  UI:SetTab("plan"); RunTimers()
+  ok(UI.pl.postEssBtn:IsEnabled() and not UI.pl.postWarn:IsShown(), "UI-14: alone there's no party to warn about")
+  ROSTER.party1 = TANKY
+  fire("GROUP_ROSTER_UPDATE"); RunTimers()
+  ok(ns8.state.mode == "live" and not UI.pl.postWarn:IsShown(), "UI-14: in a party, Plan is the party's")
+  -- Fixed on the planner in a real party: said over the buttons, and Post asks once more.
+  ROSTER = { player = ME }
+  UI:SetCompMode("planner"); RunTimers()
+  ROSTER.party1 = TANKY
+  fire("GROUP_ROSTER_UPDATE"); RunTimers()
+  ok(UI.pl.postWarn:IsShown() and UI.pl.postWarn:GetText() == "This is the planner's group, not your party.", "UI-14: the planner in a real party says so by the Post buttons")
+  ok(UI.pl.postEssBtn.tooltip:find("planner's group, not your party", 1, true) ~= nil, "UI-14: and in their hover")
+  for _, b in ipairs(UI.pl.postButtons) do
+    local label, before = b.text:GetText(), #SENT
+    b:Click()
+    ok(#SENT == before and b.text:GetText() == "Click again", "UI-14: one click on " .. label .. " sends nothing")
+    b:Click()
+    ok(#SENT > before and b.text:GetText() == label, "UI-14: the second click on " .. label .. " sends")
+  end
+  UI:SetCompMode("auto"); RunTimers()
+  local before = #SENT
+  UI.pl.postGapsBtn:Click()
+  ok(ns8.state.mode == "live" and not UI.pl.postWarn:IsShown() and #SENT > before, "UI-14: the party's own post is one click")
+  UI:Hide(); RunTimers()
+
+  UnitIsGroupLeader = lead0
+  ROSTER, LISTING, LISTING_INFO, APPLICANTS, INSPECT_CACHE, OWNED_KEY, OWNED_LEVEL, KEEP_VIEW = ROSTER0, LISTING0, INFO0, APPLICANTS0, INSPECT0, KEY0, LEVEL0, KEEP0
+  EnsembleDB = nil
+end
 
 print(string.format("%d passed, %d failed", passes, fails))
 return fails
