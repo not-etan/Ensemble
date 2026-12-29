@@ -14,6 +14,9 @@
 -- Altar of Fangs, Murder Row, Voidscar Arena and The Blinding Vale rechecked December 29, 2026
 -- against Method.gg, Icy Veins, Raider.IO and the hotfixes through December 21: Xathuux's tank line
 -- now asks for a defensive on Legion Strike (Icy Veins and Raider.IO); nothing else needed changing.
+-- Den of Nalorakk, Kings' Rest, Ruby Life Pools and Temple of Sethraliss rechecked line by line on
+-- December 29, 2026: Vile Charge (Avatar) hits a random player, not the tank (Method.gg,
+-- Raider.IO, Wowhead); a line for Chillstorm's target (Method.gg, Raider.IO).
 --
 -- Card fields
 --   name     boss name as the game shows it (also used to match encounters by name)
@@ -188,6 +191,8 @@ BD.list.RubyLifePools = {
     L("HEAL", "Cooldown for Inferno while the Firestorm lives."),
     L("DPS", "Kill the Firestorm fast; kick Blaze Volley."),
   } },
+  -- 40%: Wowhead's overview, Raider.IO's boss guide and the encounter text WoWCarry quotes. Method.gg
+  -- and Icy Veins say 50% (checked December 29, 2026): look at it in game.
   { name = "Kyrakka and Erkhart Stormvein", reqs = { "RLP_STORMSLAM" }, lines = {
     L("ALL", "Inferno Spit on you: drop it away from the group."),
     L("ALL", "Winds go NW, SW, SE, NE: place fire accordingly."),

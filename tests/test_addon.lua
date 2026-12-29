@@ -14692,7 +14692,61 @@ do
 end
 
 -- 112. Data check: Den of Nalorakk, Kings' Rest, Ruby Life Pools, Temple of Sethraliss, affixes
---- (slot 112)
+do
+  EnsembleDB = nil
+  local e = boot()
+  local DD, AS, L, AF, WT = e.Dungeons, e.Assignments, e.Links, e.Affixes, e.Walkthrough
+  ok(#DD:Validate() == 0, "112: the data validates")
+  local function req(key, id) for _, r in ipairs(DD.list[key].requirements) do if r.id == id then return r end end end
+
+  -- Two casters, two Lightning Bolts: each has its own tooltip.
+  local function link(id) local r = req("DenOfNalorakk", id); return L:Decorate(r.source, "interrupt", "DenOfNalorakk") end
+  ok(link("DN_NANEA_BOLT"):find(":1290205:", 1, true) and link("DN_SPARE"):find(":1246687:", 1, true), "112: Nanea's Lightning Bolt has its own spell ID")
+
+  -- Rows that named no mob: which one to kick or watch.
+  for _, x in ipairs({ { "DenOfNalorakk", "DN_EARTH_BOLT", "Earthwhisper Tender" }, { "DenOfNalorakk", "DN_EFFIGY_CURSE", "Spirit of Hunger" },
+      { "DenOfNalorakk", "DN_WINTERS_SHROUD", "Fractured Shivercore" }, { "RubyLifePools", "RLP_SPARE", "Flashfrost Chillweaver" }, { "KingsRest", "KR_SPARE", "Risen Hexer" } }) do
+    ok(AS.MobName(req(x[1], x[2])) == x[3], "112: " .. x[2] .. " names its mob: " .. tostring(AS.MobName(req(x[1], x[2]))))
+  end
+  for _, x in ipairs({ { "RubyLifePools", "RLP_SPARE", { "Blazebound Destroyer", "Tempest Channeler", "Ruinous Stormbringer" } }, { "KingsRest", "KR_SPARE", { "Queen Wasi", "Phantom Hex Priest" } } }) do
+    for _, mob in ipairs(x[3]) do ok(req(x[1], x[2]).source:find("(" .. mob .. ")", 1, true), "112: " .. x[2] .. " names the " .. mob) end
+  end
+
+  -- A tank row shows only in trash that has one of its casts.
+  local function trashHas(key, boss, id)
+    for _, st in ipairs(WT:Build(key).steps) do
+      if st.kind == "trash" and st.boss == boss then for _, q in ipairs(st.reqs) do if q.id == id then return true end end end
+    end
+    return false
+  end
+  ok(trashHas("RubyLifePools", 1, "RLP_TANK") and trashHas("RubyLifePools", 2, "RLP_TANK") and not trashHas("RubyLifePools", 3, "RLP_TANK"),
+    "112: no tank buster row before Kyrakka and Erkhart")
+  ok(trashHas("TempleOfSethraliss", 1, "TOS_TANK") and trashHas("TempleOfSethraliss", 4, "TOS_TANK") and not trashHas("TempleOfSethraliss", 2, "TOS_TANK"),
+    "112: Temple's tank row stays out of the trash before Merektha")
+
+  -- Boss cards: Vile Charge goes on a random player, and Chillstorm's target has a job.
+  local function lineWith(key, boss, text)
+    for _, l in ipairs(e.BossData.list[key][boss].lines) do if l.text:find(text, 1, true) then return l end end
+  end
+  local vc, cs = lineWith("TempleOfSethraliss", 4, "Vile Charge"), lineWith("RubyLifePools", 1, "Chillstorm on you")
+  ok(vc and vc.role == "ALL" and #vc.text <= 60, "112: Vile Charge is everyone's, not the tank's")
+  ok(cs and cs.role == "ALL" and #cs.text <= 60, "112: whoever has Chillstorm drops it away from the group")
+
+  -- What a missed kick does, and how to remove it.
+  ok(req("KingsRest", "KR_WRETCHED").note:find("Disease dispel", 1, true) and req("KingsRest", "KR_POISON_NOVA").note:find("Poison dispel", 1, true)
+    and req("KingsRest", "KR_DEATHLY_ROAR").note:find("fear", 1, true), "112: Kings' Rest's kicks say what lands")
+
+  -- Lindormi's Guidance: keystone levels 2-5 (Blizzard), so +5 has it beside the Bargain.
+  local function active(level)
+    local t = {}
+    for _, a in ipairs((AF:Active(level, { 165, 158, 10, 9, 147 }))) do t[#t + 1] = a.def.key end
+    return table.concat(t, " ")
+  end
+  ok(active(2) == "LINDORMI" and active(4) == "LINDORMI" and active(5) == "LINDORMI VOIDBOUND" and active(6) == "VOIDBOUND"
+    and active(7) == "VOIDBOUND FORTIFIED" and active(10) == "VOIDBOUND FORTIFIED TYRANNICAL" and active(12) == "FORTIFIED TYRANNICAL GUILE",
+    "112: the affixes at each key level: +5 " .. active(5) .. ", +6 " .. active(6))
+  EnsembleDB = nil
+end
 
 -- 113. Final review
 --- (slot 113)

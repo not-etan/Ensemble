@@ -41,6 +41,11 @@
 -- interrupts"), which stays in BV_SPARE. New VA_HULKING_CLAW: the Poison Atroxus's Hulking Claw
 -- leaves on the tank, medium (Icy Veins: the healer can dispel the follow-up Poison effect; Method
 -- names the tank buster without the Poison).
+-- Data check (December 29, 2026): Den of Nalorakk, Kings' Rest, Ruby Life Pools and Temple of
+-- Sethraliss compared row by row with Method.gg's guides and trackers, Icy Veins (November 30),
+-- Wowhead's Season 2 overviews and Raider.IO's boss guides. Rows that named no mob now do; Loa
+-- Speaker Nanea's Lightning Bolt has its own spell ID; the tank rows left the trash that has none of
+-- their casts; Wretched Discharge, Poison Nova and Deathly Roar say what lands. No severity changed.
 --
 -- Data check (December 29, 2026, for 1.7.2): Altar of Fangs, Murder Row, Voidscar Arena and The
 -- Blinding Vale, every row against Method.gg (Aug 18 - Oct 14), Icy Veins (Nov 30), Raider.IO's
