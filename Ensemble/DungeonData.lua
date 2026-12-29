@@ -459,18 +459,19 @@ add("MurderRow", {
 -- Den of Nalorakk
 ---------------------------------------------------------------------------
 add("DenOfNalorakk", {
-  spellIds = { ["Lightning Bolt"] = 1246687 },   -- not Temple of Sethraliss' Lightning Bolt
+  -- Not Temple of Sethraliss' Lightning Bolt: the Stormbound Mystic's, and Nanea's own.
+  spellIds = { ["Lightning Bolt"] = 1246687, ["Lightning Bolt (Loa Speaker Nanea)"] = 1290205 },
   name = "Den of Nalorakk",
   bosses = { "The Hoardmonger", "Sentinel of Winter", "Nalorakk" },
   requirements = {
     { id = "DN_EFFIGY_CURSE", note = "The Effigy weakens the party with debuffs; kill it fast and Curse dispel.", need = "dispel_curse", severity = "high", minProviders = 1,
-      source = "Starvation Effigy debuffs", confidence = V },
+      source = "Starvation Effigy debuffs (Spirit of Hunger)", confidence = V },
     { id = "DN_TOXIC_SPORES", note = "Each mushroom soak stacks a poison; Poison dispel soakers and spread the soaks.", need = "dispel_poison", severity = "high", minProviders = 1,
       source = "Toxic Spores (boss soak)", confidence = V },
     { id = "DN_WINTERS_SHROUD", need = "interrupt", severity = "high", minProviders = 2,
       source = "Winter's Shroud (adds)", note = "Keep interrupts on it.", confidence = V },
     { id = "DN_EARTH_BOLT", need = "interrupt", severity = "medium", minProviders = 2,
-      source = "Earth Bolt", note = "Spare interrupts.", confidence = V },
+      source = "Earth Bolt (Earthwhisper Tender)", note = "Spare interrupts.", confidence = V },
     { id = "DN_GLACIAL_TORMENT", need = "dispel_magic", severity = "medium", minProviders = 1,
       source = "Glacial Torment DoT", note = "Magic (confirmed on Wowhead); dispel quickly.", confidence = V },
     { id = "DN_HEALING_BREEZE", need = "interrupt", severity = "high", minProviders = 2,
@@ -610,8 +611,8 @@ add("RubyLifePools", {
     { id = "RLP_BLAZE_VOLLEY", note = "Repeated cast from the Firestorm add; keep interrupts on it and kill the add.", need = "interrupt", severity = "high", minProviders = 2,
       source = "Blaze Volley (Kokia's Blazebound Firestorm add)", confidence = V },
     { id = "RLP_SPARE", need = "interrupt", severity = "medium", minProviders = 3,
-      source = "Frostbolt, Fiery Blast, Thunder Blast, Storm Bolt (tank / random targets)",
-      note = "Spare interrupts.", confidence = V },
+      source = "Frostbolt (Flashfrost Chillweaver), Fiery Blast (Blazebound Destroyer), Thunder Blast (Tempest Channeler), Storm Bolt (Ruinous Stormbringer)",
+      note = "Spare interrupts; Storm Bolt hits random players, the others the tank.", confidence = V },
     { id = "RLP_FLAMING_BARRAGE", need = "stop", severity = "high", minProviders = 1,
       source = "Flaming Barrage (Ashseer Flamelasher channel into the tank)", note = "CC to stop it.", confidence = V },
     { id = "RLP_STORMSLAM", need = "dispel_magic", severity = "high", minProviders = 1,
@@ -654,7 +655,7 @@ add("KingsRest", {
     { id = "KR_DEATHLY_ROAR", note = "Reban's cast on the Dazar fight; keep it interrupted.", need = "interrupt", severity = "high", minProviders = 1,
       source = "Deathly Roar (Reban, Dazar encounter)", confidence = V },
     { id = "KR_SPARE", need = "interrupt", severity = "medium", minProviders = 3,
-      source = "Shadow Bolt, Soul Bolt, Spectral Bolt", note = "Spare interrupts.", confidence = V },
+      source = "Shadow Bolt (Risen Hexer), Soul Bolt (Queen Wasi), Spectral Bolt (Phantom Hex Priest)", note = "Spare interrupts.", confidence = V },
     { id = "KR_HEX", need = "dispel_curse", alt = { "interrupt" }, severity = "high", minProviders = 1,
       source = "Hex (Phantom Hex Priest)", note = "Interrupt or Curse dispel every cast.", confidence = V },
     { id = "KR_BOUND_SHADOW", need = "purge", alt = { "stop" }, severity = "medium", minProviders = 1,
@@ -862,7 +863,7 @@ DD.AREAS = {
     VA_TANK = { 1, 2, 3 }, VA_CORROSIVE = { 2 }, VA_MAD_SHRIEK = { 2 }, VA_MENDING_VOID = { 3 },
   },
   RubyLifePools = {
-    RLP_ICE_SHIELD = { 1 }, RLP_COLD_CLAWS = { 1 }, RLP_SPARE = { 1, 2, 3 }, RLP_TANK = { 1, 2, 3 },
+    RLP_ICE_SHIELD = { 1 }, RLP_COLD_CLAWS = { 1 }, RLP_SPARE = { 1, 2, 3 }, RLP_TANK = { 1, 2 },
     RLP_CINDERBOLT = { 2 }, RLP_LIVING_BOMB = { 2 }, RLP_FLAMING_BARRAGE = { 2 }, RLP_BLAZE_OF_GLORY = { 2 }, RLP_ROLLING_THUNDER = { 2 },
     RLP_GROUP_DAMAGE = { 2 }, RLP_STORMCLOUD = { 3 },
   },

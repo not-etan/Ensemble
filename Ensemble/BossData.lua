@@ -176,6 +176,7 @@ BD.list.RubyLifePools = {
   { name = "Melidrussa Chillworn", reqs = { "RLP_FRIGID_SHARD", "RLP_COLD_CLAWS", "RLP_GROUP_DAMAGE" }, lines = {
     L("ALL", "Stack on the boss for Hailburst; move as ice fills."),
     L("ALL", "Chillstorm: leave the center; avoid Hailbombs."),
+    L("ALL", "Chillstorm on you: drop it away from the group."),
     L("TANK", "Pick up the Infused Whelps."),
     L("HEAL", "Dispel Cold Claws off the tank; cooldown for Frost Overload."),
     L("DPS", "Kick Frigid Shard; break Ice Bulwark fast."),
@@ -250,7 +251,8 @@ BD.list.TempleOfSethraliss = {
   { name = "Avatar of Sethraliss", reqs = { "TOS_FLAME_SHOCK", "TOS_TORMENTORS" }, lines = {
     L("ALL", "Kill every Essence Defiler first."),
     L("ALL", "Latent Hex on you: drop it at the room's edge."),
-    L("TANK", "Defensive for Tainted Strike and Vile Charge."),
+    L("ALL", "Vile Charge on you: use a defensive."),
+    L("TANK", "Defensive for every Tainted Strike."),
     L("HEAL", "Heal the Avatar after each Defiler dies; kite Tormentors."),
     L("DPS", "Soak Lifeforce orbs; kick Flame Shock; AoE Tormentors."),
   } },
