@@ -1130,11 +1130,11 @@ do
   postBtn:Click()
   ok(#SENT == 0 and PRINTED:find("shown only to you", 1, true), "solo: printed locally, not sent")
   ROSTER.party1 = { guid = "H", name = "Hal", class = "PRIEST", role = "HEALER" }
-  postBtn:Click()
+  postBtn:Click(); postBtn:Click()   -- the planner's group in a real party: twice (1.8.0)
   ok(#SENT == 1 and SENT[1].channel == "PARTY" and SENT[1].msg == msg, "in a party: sent to party chat")
   local oldSend = SendChatMessage
   SendChatMessage = function() error("blocked") end; PRINTED = ""
-  postBtn:Click()
+  postBtn:Click(); postBtn:Click()
   ok(PRINTED:find("couldn't send", 1, true), "blocked send falls back to printing")
   SendChatMessage = oldSend
   ROSTER.party1 = nil
@@ -1349,7 +1349,8 @@ do
   ok(postBtn and postBtn:IsEnabled() and postBtn.tooltip:find(" assignments", 1, true), "post assignments button")
   ROSTER = { player = { guid = "P", name = "Me", class = "WARRIOR", spec = 73, role = "TANK" }, party1 = { guid = "H", name = "Hal", class = "PRIEST", role = "HEALER" } }
   SENT = {}
-  postBtn:Click(); RunTimers(); RunTimers(); RunTimers(); RunTimers(); RunTimers(); RunTimers()
+  postBtn:Click(); postBtn:Click()   -- the planner's group in a real party: twice (1.8.0)
+  RunTimers(); RunTimers(); RunTimers(); RunTimers(); RunTimers(); RunTimers()
   ok(#SENT >= 3 and SENT[1].channel == "PARTY" and SENT[1].msg:find(" assignments", 1, true), "plan posted to party, one line per player (" .. #SENT .. ")")
   ROSTER = { player = { guid = "P", name = "Me", class = "WARRIOR", spec = 73, role = "TANK" } }
   nsK.UI:Hide()
@@ -5661,13 +5662,14 @@ do
   local dk, how = UI73:FillMustsDungeon()
   ok(dk == "MurderRow" and how == "your pick on the Applicants tab", "musts follow a hand pick, and say so: " .. tostring(how))
   ns73.state.liveDungeon = "AUTO"
-  ns73.state.autoDungeon, ns73.state.autoSource = "AltarOfFangs", "zone"
+  local instance0, listing0 = INSTANCE, LISTING
+  LISTING, INSTANCE = nil, { "Altar of Fangs", "party" }   -- asked of the game since 1.8.0, not of the tracker's last answer
   dk, how = UI73:FillMustsDungeon()
   ok(dk == "AltarOfFangs" and how == "the dungeon you're in", "musts follow the dungeon you're in: " .. tostring(how))
-  ns73.state.autoSource = "listing"
+  LISTING, INSTANCE = "Murder Row (Mythic Keystone)", nil
   dk, how = UI73:FillMustsDungeon()
-  ok(how == "your listing", "and your listing")
-  ns73.state.autoDungeon, ns73.state.autoSource = nil, nil
+  ok(dk == "MurderRow" and how == "your listing", "and your listing")
+  LISTING, INSTANCE = listing0, instance0
 
   -- The pop-up's Fill group button keeps its tooltip while off.
   local motion = false
@@ -6591,8 +6593,10 @@ do
   ok(nsF.db.currentComp[slot] == spec and P:PlannerPerson(slot) == nil, "R1: a suggestion click drops the name on its slot")
   -- Copy party labels the real party only.
   nsF.db.currentPeople[1] = { full = "Ann-Realm", spec = 73 }
+  ROSTER.party1 = { guid = "H", name = "Hal", class = "PRIEST", role = "HEALER" }   -- alone there's nothing to copy (1.8.0)
   T:Enable(); T:Rescan()
   UIf:CopyLiveToBuilder(); RunTimers()
+  ROSTER.party1 = nil
   local named = false
   for s2 = 1, 5 do if P:PlannerPerson(s2) then named = true end end
   ok(nsF.db.currentComp[1] == 73 and not named, "R1: Copy party never carries a saved player's name")
@@ -6602,7 +6606,8 @@ do
   -- R2: a join while on Settings (nothing holds the roster tracker): the reservation sees it.
   LISTING = "Voidscar Arena (Mythic Keystone)"
   UIf:OpenSettings("fill"); RunTimers()
-  ok(not T.enabled, "R2: on Settings nothing holds the tracker")
+  T:Disable()   -- the window holds it on every tab while you host (1.8.0): let go, as with the window closed
+  ok(not T.enabled, "R2: nothing holds the tracker")
   ROSTER.party1 = { guid = "D", name = "Dru", class = "DRUID", role = "HEALER" }
   local okR, why = P:Reserve(257, "Pip")
   ok(not okR and why == "No open healer slot to reserve.", "R2: the Druid who just joined holds the healer slot")
@@ -8566,11 +8571,11 @@ do
     "three post buttons; the default one previews its text and says how long it is")
   ROSTER.party1 = { guid = "H", name = "Hal", class = "SHAMAN", role = "HEALER" }
   SENT = {}
-  pl.postEssBtn:Click(); RunTimers()
+  pl.postEssBtn:Click(); pl.postEssBtn:Click(); RunTimers()   -- the planner's group in a real party: twice (1.8.0)
   ok(#SENT == 8 and SENT[1].channel == "PARTY" and SENT[1].msg == "[Ensemble] Temple of Sethraliss, the big ones:" and SENT[7].msg == "STOP Arrow Barrage: anyone with CC",
     "Post essentials sends the Essentials post to party chat (" .. #SENT .. " lines)")
   SENT = {}
-  pl.postPlanBtn:Click(); RunTimers()
+  pl.postPlanBtn:Click(); pl.postPlanBtn:Click(); RunTimers()
   ok(#SENT == 8 and SENT[1].msg:find("assignments. Kick your own casts first", 1, true) and SENT[2].msg:find("^Lust: "), "Post everything sends the per-player post, as before")
   ROSTER.party1 = nil
   WT:HideRow(TOS, "TOS_ACCUMULATE", 3); RunTimers()
@@ -12629,6 +12634,64 @@ do
   local before = #SENT
   UI.pl.postGapsBtn:Click()
   ok(ns8.state.mode == "live" and not UI.pl.postWarn:IsShown() and #SENT > before, "UI-14: the party's own post is one click")
+  UI:Hide(); RunTimers()
+
+  -- UI-4, UI-7, UI-23: while you host, the window reads the roster on every tab.
+  fresh()
+  OWNED_KEY, OWNED_LEVEL = 249, 12   -- your own keystone: Kings' Rest
+  LISTING = "Temple of Sethraliss (Mythic Keystone)"   -- you list a friend's
+  for i, x in ipairs({ { "WARRIOR", "TANK", 73 }, { "SHAMAN", "HEALER", 264 }, { "MAGE", "DAMAGER", 63 }, { "DRUID", "DAMAGER", 102 } }) do
+    APPLICANTS[i] = { { name = "App" .. i .. "-Realm", class = x[1], role = x[2], spec = x[3], score = 2900 + i * 20, ilvl = 330 } }
+  end
+  UI:Show("applicants"); RunTimers()
+  ok(ns8.FillGroup:Current().status == "ready", "UI-23: a full group is ready")
+  UI.ap.compare = {}
+  UI:TogglePin(2); UI:TogglePin(3); UI:SelectApplicant(3); RunTimers()
+  local function kept() return table.concat(UI.ap.compare, ",") .. "/" .. tostring(UI.ap.selected) end
+  ok(kept() == "2,3/3", "UI-7: two pinned, the second one open: " .. kept())
+  local function dot() return UI.tabButtons.applicants.dot:IsShown() end
+  for _, tab in ipairs({ "history", "settings", "dungeons" }) do
+    UI:SetTab(tab); RunTimers()
+    ok(dot() and T:IsHeldBy("window"), "UI-23: the dot shows on " .. tab)
+    UI:SetTab("applicants")
+    ok(kept() == "2,3/3", "UI-7: a look at " .. tab .. " loses nobody: " .. kept())
+    RunTimers()
+    ok(kept() == "2,3/3" and not dot(), "UI-7: nor once the roster is read: " .. kept())
+  end
+  UI:OpenSettings("fill"); RunTimers()
+  local dk, how = UI:FillMustsDungeon()
+  ok(dk == "TempleOfSethraliss" and how == "your listing", "UI-4: Settings > Fill group is on the listed dungeon: " .. dk .. ", " .. how)
+  -- A closed window reads nothing, and still loses nobody.
+  UI:Hide(); RunTimers()
+  ok(not T.enabled, "UI-7: a closed window lets go of the roster")
+  dk, how = UI:FillMustsDungeon()
+  ok(dk == "TempleOfSethraliss" and how == "your listing", "UI-4: also with nothing reading the roster: " .. dk .. ", " .. how)
+  UI:Show("applicants")
+  ok(kept() == "2,3/3" and not T.hosting, "UI-7: open again, before the listing is read: " .. kept())
+  RunTimers()
+  ok(kept() == "2,3/3" and T.hosting, "UI-7: and after: " .. kept())
+  -- One of them leaves while you look elsewhere: only that pin goes.
+  UI:SetTab("history"); RunTimers()
+  APPLICANTS[2] = nil
+  fire("LFG_LIST_APPLICANT_LIST_UPDATED"); RunTimers()
+  UI:SetTab("applicants"); RunTimers()
+  ok(kept() == "3/3", "UI-7: an applicant who left loses their pin: " .. kept())
+  -- The listing ends, and starts, with another tab open.
+  APPLICANTS[2] = { { name = "App2-Realm", class = "SHAMAN", role = "HEALER", spec = 264, score = 2940, ilvl = 330 } }
+  UI:SetTab("settings"); RunTimers()
+  ok(dot(), "UI-23: ready again")
+  LISTING = nil
+  fire("LFG_LIST_ACTIVE_ENTRY_UPDATE"); RunTimers()
+  ok(not T.enabled and not dot(), "UI-23: the listing ends: nothing is read and the dot goes")
+  ns8.db.settings.autoOpenOnListing = false
+  LISTING = "Temple of Sethraliss (Mythic Keystone)"
+  fire("LFG_LIST_ACTIVE_ENTRY_UPDATE"); RunTimers()
+  ok(T:IsHeldBy("window") and dot() and UI.currentTab == "settings", "UI-23: a new listing: read again, the dot is back")
+  -- A raid listing isn't hosting: nothing is held for it.
+  LISTING, LISTING_INFO = "Some Raid", { categoryID = 3 }
+  fire("LFG_LIST_ACTIVE_ENTRY_UPDATE"); RunTimers()
+  ok(not T.enabled, "UI-23: a raid listing holds nothing")
+  LISTING, LISTING_INFO = nil, nil
   UI:Hide(); RunTimers()
 
   UnitIsGroupLeader = lead0

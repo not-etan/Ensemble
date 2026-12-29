@@ -978,6 +978,19 @@ function UI:CompMode()
   return (inGroup or listed) and "live" or "builder"
 end
 
+-- The window's hold on the roster tracker: while the open tab shows your party or the applicants (the
+-- Dungeon tab: while you're grouped, since your brief names who shares each cast), and on every tab
+-- while you host (1.8.0: a look at History or Settings dropped the pinned applicants, the green dot
+-- and the listed dungeon). A closed window holds nothing. Asked again when the group or your listing
+-- changes; `opened`: the tab was just opened, so the roster is read anew.
+function UI:HoldTracker(opened)
+  local T, tab = ns.Tracker, self.currentTab
+  local need = tab == "applicants" or (tab == "composition" or tab == "plan") and ns.state.mode == "live"
+    or tab == "dungeons" and IsInGroup and IsInGroup() or T:HostingDungeon()
+  if not need then T:Disable(); self:SyncFillTabDot()   -- no listing, no dot
+  elseif opened or not T:IsHeldBy("window") then T:Enable() end
+end
+
 function UI:SetTab(key)
   if not self.frame then return end
   local modeBefore = ns.state.mode
@@ -994,23 +1007,15 @@ function UI:SetTab(key)
   if key == "composition" or key == "plan" then
     local mode = self:CompMode()
     ns.state.mode = mode
-    if mode == "live" then ns.Tracker:Enable() else ns.Tracker:Disable() end
     self.pages[key == "plan" and "plan" or "comp"]:Show()
   elseif key == "applicants" then
     ns.state.mode = "live"           -- applicants are rated against the live party
-    ns.Tracker:Enable()
     self.pages.applicants:Show()
-  elseif key == "dungeons" and IsInGroup and IsInGroup() then
-    -- Your brief names who shares each cast, so the roster is read while you're grouped
-    -- (checked when the tab opens, and again when the group changes; alone, it needs none).
-    self.dungeonsGrouped = true
-    ns.Tracker:Enable()
-    self.pages[key]:Show()
   else
-    self.dungeonsGrouped = false
-    ns.Tracker:Disable()
+    self.dungeonsGrouped = key == "dungeons" and IsInGroup and IsInGroup() and true or false
     self.pages[key]:Show()
   end
+  self:HoldTracker(true)
   self:Refresh()
   if ns.Tour and ns.Tour.OnTabChanged then ns.Tour:OnTabChanged(key) end
   if ns.Activity then
@@ -4826,9 +4831,11 @@ function UI:RefreshApplicants()
   ap.count:SetText(listed .. " applicant" .. (listed == 1 and "" or "s") .. (hidden > 0 and (", " .. hidden .. " Poor hidden") or "") .. order)
   ap.count:SetShown(#rows > 0 and #waiting == 0)
 
-  -- Compare pins: keep only applicants still in the list.
+  -- Compare pins: keep only applicants still in the list. Not while the listing hasn't been read yet
+  -- (the first draw after the window opens): that list is empty and says nothing about them (1.8.0).
   ap.compare = ap.compare or {}
-  for i = #ap.compare, 1, -1 do if not byID[ap.compare[i]] then table.remove(ap.compare, i) end end
+  local unread = kind == "dungeon" and not T.hosting
+  for i = #ap.compare, 1, -1 do if not unread and not byID[ap.compare[i]] then table.remove(ap.compare, i) end end
   -- One of the two on the right was unpinned or left: it goes on with the other.
   if ap.comparing and #ap.compare < 2 then ap.selected = ap.compare[1] or ap.selected end
 
@@ -4899,13 +4906,13 @@ function UI:RefreshApplicants()
   end
   -- Only the cards left over are hidden: hiding every card first would drop a click in progress.
   for i = #rows + 1, #ap.cards do ap.cards[i]:Hide() end
-  if not selected then
+  if not selected and not unread then
     for _, row in ipairs(rows) do if not row.gone then selected = row; break end end
     ap.selected = selected and selected.id
     ap.aside = nil   -- the one looked at beside the comparison is gone
   end
   -- Two pinned: the comparison, until a card is clicked (ap.aside); its line leads back.
-  ap.comparing = #ap.compare == 2 and not ap.aside and not ap.showPlan
+  ap.comparing = #ap.compare == 2 and not unread and not ap.aside and not ap.showPlan
   for i, c in ipairs(ap.cards) do
     -- The highlighted card is the one on the right; with the comparison up, both pinned ones.
     local isSel = c:IsShown() and rows[i] and not ap.showPlan
@@ -7362,10 +7369,11 @@ function UI:FillMustsDungeon()
   if dk and DD.list[dk] then return dk, "picked" end
   -- Named by where it came from (it said "your listing" for all three before the 1.4.1 review).
   local live, src = ns:GetEffectiveDungeon(true)
-  if live and DD.list[live] then
-    if src == "manual" then return live, "your pick on the Applicants tab" end
-    return live, ns.state.autoSource == "zone" and "the dungeon you're in" or "your listing"
-  end
+  if live and src == "manual" then return live, "your pick on the Applicants tab" end
+  -- Asked of the game itself (1.8.0): on Settings the roster tracker may be resting, and your own
+  -- keystone's dungeon came up instead of the listed one.
+  if src ~= "manual" then live, src = ns.Tracker:DetectDungeon() end
+  if live then return live, src == "zone" and "the dungeon you're in" or "your listing" end
   local key = ns:OwnKeystoneDungeon()
   if key and DD.list[key] then return key, "your keystone" end
   return DD.order[1], "pick one"
@@ -8192,13 +8200,13 @@ for _, ev in ipairs({ "GROUP_ROSTER_UPDATE", "LFG_LIST_ACTIVE_ENTRY_UPDATE" }) d
 modeWatcher:SetScript("OnEvent", function(_, ev)
   if not (UI.frame and UI.frame:IsShown()) then return end
   local tab = UI.currentTab
-  -- The Dungeon tab reads the roster only while you're grouped: joining or leaving with the
-  -- tab open turns that on or off, so Your brief names the group (1.7.0 review, R5).
+  UI:HoldTracker()
+  -- Joining or leaving with the Dungeon tab open: Your brief names the group, or stops (1.7.0
+  -- review, R5).
   if tab == "dungeons" and ev == "GROUP_ROSTER_UPDATE" then
     local grouped = (IsInGroup and IsInGroup()) and true or false
     if grouped ~= (UI.dungeonsGrouped or false) then
       UI.dungeonsGrouped = grouped
-      if grouped then ns.Tracker:Enable() else ns.Tracker:Disable() end
       UI:QueueRefresh()
     end
     return

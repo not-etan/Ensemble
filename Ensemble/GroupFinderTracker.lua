@@ -4,8 +4,8 @@
 -- protected or secure, so it works in combat (inspects are simply deferred).
 --
 -- Lifecycle: owners call Tracker:Acquire(owner) / Tracker:Release(owner): the main window
--- while its Live or Applicants tab is visible, and the applicant panel while the Group
--- Finder is open. Events are only registered while someone holds it, so a closed window
+-- while its open tab shows your party or you host (UI:HoldTracker), and the applicant panel
+-- while the Group Finder is open. Events are only registered while someone holds it, so a closed window
 -- with the Group Finder shut costs nothing.
 --
 -- Midnight "Secret Values": nothing here uses combat-log data. Class/spec/role queries on
@@ -143,7 +143,7 @@ end
 
 function Tracker:IsHeldBy(owner) return owners[owner] == true end
 
--- The main window's hold (Live and Applicants tabs).
+-- The main window's hold (UI:HoldTracker decides).
 function Tracker:Enable() self:Acquire("window") end
 function Tracker:Disable() self:Release("window") end
 
