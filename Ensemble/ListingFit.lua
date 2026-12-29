@@ -394,6 +394,7 @@ function LF:Evaluate(members, dungeonKey, me, settings, level, levelSource)
   -- calls it OK (other players' talents can't be seen).
   local R0, R1 = A:Readiness(base, settings), A:Readiness(after, settings)
   local RR = A.READY_RANK
+  local thin, unsure = 0, 0
   for cap, row0 in pairs(R0.rows) do
     local row1 = R1.rows[cap]
     local s0, s1 = row0.status, row1 and row1.status
@@ -401,31 +402,36 @@ function LF:Evaluate(members, dungeonKey, me, settings, level, levelSource)
     local soft0 = SoftOnly(row0) and dungeonAsks
     local soft1 = row1 and SoftOnly(row1) and dungeonAsks
     if row1 and (s0 == "missing" or s0 == "thin" or (s0 == "ok" and soft0)) then
-      local entry = { cap = cap, label = row0.label, short = self.SHORT[cap] or row0.label,
+      local entry = { cap = cap, label = row0.label, short = self.SHORT[cap] or row0.label, status = s1,
                       severity = row0.severity or (row0.items[1] and row0.items[1].req.severity), items = row0.items }
       local sure = YouProvide(row1, true)
       local more = #(row1.providers or {}) > #(row0.providers or {})
+      -- Missing after you join: named with a cast nobody answers then.
+      if s1 == "missing" then
+        res.still[#res.still + 1] = { cap = cap, label = entry.label, short = entry.short, status = s1,
+          severity = row1.severity or entry.severity, items = row1.items }
+      end
       if sure and (RR[s1] > RR[s0] or more or soft0) then
         if soft0 and s0 ~= "missing" then
           entry.who = row0.providers
           res.maybeAdds[#res.maybeAdds + 1] = entry      -- you'd add it; they might already have it
         else
-          entry.partial = (s1 == "thin")
+          entry.partial = (s1 ~= "ok")
           res.adds[#res.adds + 1] = entry
         end
-      elseif s1 == "missing" then
-        res.still[#res.still + 1] = entry
-      elseif s1 == "thin" or soft1 then
+        if s1 == "thin" then thin = thin + 1 end   -- you help, but it stays thin
+      elseif s1 == "thin" or soft1 or (s1 == "ok" and s0 ~= "ok") then
         entry.who = row1.providers
-        entry.talentOnly = soft1 or SoftOnly(row1)
+        -- Only through a talent: theirs, or one of yours you haven't taken.
+        entry.talentOnly = soft1 or SoftOnly(row1) or s1 == "ok"
         res.maybe[#res.maybe + 1] = entry
       end
     end
   end
   for _, l in ipairs({ res.adds, res.maybeAdds, res.maybe, res.still }) do table.sort(l, RowOrder) end
   -- "Group after you:" plain status: what is still missing once you join (with sources, in
-  -- the tooltip), and how many needs stay thin or rest on a talent nobody can see.
-  local thin, unsure = 0, 0
+  -- the tooltip), and how many needs stay thin (the ones you help with too) or rest on a talent
+  -- nobody can see.
   for _, e in ipairs(res.maybe) do if e.talentOnly then unsure = unsure + 1 else thin = thin + 1 end end
   res.groupAfter = {
     status = (#res.still > 0 and "missing") or ((thin + unsure) > 0 and "thin") or "ready",

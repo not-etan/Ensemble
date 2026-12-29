@@ -6109,8 +6109,8 @@ function UI:RenderBestKey()
     local worst = {}
     for j = 1, math.min(3, #d.risks) do
       local row = d.risks[j]
-      local it = row.items and row.items[1]
-      local src = it and it.req and it.req.source and SourceName(it.req) or nil
+      local it = row.items and row.items[1]   -- the worst cast, unless somebody answers it already
+      local src = it and it.status ~= "covered" and it.req.source and SourceName(it.req) or nil
       worst[#worst + 1] = (row.status == "missing" and HEX.bad or HEX.warn) .. row.label .. "|r"
         .. (src and (HEX.muted .. " (" .. Plain(src) .. ")|r") or "")
     end

@@ -165,9 +165,21 @@ local function Short(src)
   return (src:match("^([^,(]+)") or src):gsub("%s+$", "")
 end
 
+-- "Interrupt (Shadowbolt Volley, still thin)": the need, the worst cast that isn't answered (none
+-- when only the general check misses the need), and what's left when you only help with it.
 local function NeedText(e, withSource)
-  local src = withSource and e.items and e.items[1] and e.items[1].req and Short(e.items[1].req.source)
-  return Hex(CapColor(e.cap)) .. e.label .. "|r" .. ((src and src ~= "") and (" (" .. src .. ")") or "")
+  local bits = {}
+  if withSource then
+    for _, it in ipairs(e.items or {}) do
+      if it.status ~= "covered" then
+        local src = Short(it.req.source)
+        if src ~= "" then bits[1] = src end
+        break
+      end
+    end
+  end
+  if e.partial then bits[#bits + 1] = "still " .. e.status end
+  return Hex(CapColor(e.cap)) .. e.label .. "|r" .. (#bits > 0 and (" (" .. table.concat(bits, ", ") .. ")") or "")
 end
 
 local function Join(list, f)
