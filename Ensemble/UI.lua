@@ -2522,14 +2522,15 @@ function UI:UpdatePostButtons(r)
   for _, b in ipairs(pl.postButtons) do b:SetAlpha(b:IsEnabled() and 1 or 0.5) end
 end
 
-function UI:RenderCoverers(list, keys, ctx, expandId, indent)
+-- head (optional): what the list says instead of "Can cover it:".
+function UI:RenderCoverers(list, keys, ctx, expandId, indent, head)
   local cov = Analysis:Coverers(keys, ctx.open, ctx.settings)
   if #cov == 0 then
     list:Add(HEX.warn .. "No class can cover this with your current settings.|r", { indent = indent, size = 11 })
     return
   end
   local expanded = UI:IsOpen("cov:" .. tostring(expandId), false)
-  list:Add(HEX.muted .. (ctx.anyOpen and "Can cover it:" or "Can cover it (swap):") .. "|r", { indent = indent, size = 11, gap = 1 })
+  list:Add(HEX.muted .. (head or ctx.anyOpen and "Can cover it:" or "Can cover it (swap):") .. "|r", { indent = indent, size = 11, gap = 1 })
   local shown = 0
   for _, c in ipairs(cov) do
     if expanded or (shown < NEED_MAX_CLASSES and (c.inRole or shown == 0)) then
@@ -2816,6 +2817,7 @@ function UI:RenderReadyRow(list, row, ctx, r)
   if not open then
     if #row.providers > 0 then folded = HEX.muted .. "  - " .. MemberNames(row.providers) .. "|r"
     elseif row.status == "ok" then folded = HEX.muted .. "  - answered another way (see details)|r"
+    elseif row.status == "none" and row.altFor then folded = HEX.muted .. "  - nobody brings it; it also answers " .. UI.AltForText(row.altFor) .. "|r"
     else folded = HEX.muted .. "  - nobody brings it|r" end
   end
   local explain = UD:CapExplain(row.cap)
@@ -2894,6 +2896,10 @@ function UI:RenderNeedDetail(list, row, ctx, r)
   end
   if row.status ~= "ok" then
     self:RenderCoverers(list, row.coverKeys or { row.cap }, ctx, "cov:" .. row.cap, ind)
+    for _, a in ipairs(row.altKeys or {}) do
+      self:RenderCoverers(list, { a.key }, ctx, "cov:" .. row.cap .. ":" .. a.key, ind,
+        (UD:CapWith(a.key):gsub("^%l", string.upper)) .. " also answers " .. UI.AltForText({ a.req }) .. ":")
+    end
   end
   list:Space(4)
 end
@@ -3009,7 +3015,7 @@ function UI:RenderReadiness(list, r, ready, members, dungeonKey)
     -- (click opens them as rows, with who could bring them).
     local noneRows = {}
     for _, row in ipairs(g.rows) do
-      if row.status == "none" and not self:IsOpen("row:" .. row.cap, UI.readyMode == "all") then noneRows[#noneRows + 1] = row end
+      if row.status == "none" and not row.altFor and not self:IsOpen("row:" .. row.cap, UI.readyMode == "all") then noneRows[#noneRows + 1] = row end
     end
     local merged = {}
     if #noneRows > 1 then for _, row in ipairs(noneRows) do merged[row] = true end end

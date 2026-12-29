@@ -178,27 +178,61 @@ end
 ---------------------------------------------------------------------------
 -- Why a gap matters, in plain words: the thin coverage and its reason, or what goes wrong.
 local function GapWhy(row, it, explain)
+  local who = {}
+  for _, p in ipairs(row.providers) do who[#who + 1] = p.member.label .. (p.member.pending and "*" or "") end
   if row.status == "thin" then
-    local who = {}
-    for _, p in ipairs(row.providers) do who[#who + 1] = p.member.label .. (p.member.pending and "*" or "") end
-    local reason = it and it.reason or (row.findings[1] and row.findings[1].text)
-    return (#who > 0 and ("Only " .. table.concat(who, ", ") .. " brings it") or "Covered thinly")
+    -- The reason: the cast that's short, else the dungeon's kick count, else the general check.
+    local short = row.aggregate and row.aggregate.status ~= "covered" and row.aggregate.reason
+    local reason = it and it.reason or short
+    for _, f in ipairs(reason and {} or row.findings) do
+      if f.severity ~= "low" and f.severity ~= "info" then reason = f.text; break end
+    end
+    return (#who > 0 and ("Only " .. table.concat(who, ", ") .. (#who == 1 and " brings it" or " bring it")) or "Covered thinly")
       .. (reason and (" (" .. (reason:gsub("%.$", "")) .. ")") or "") .. "." .. ((it and it.req.note) and (" " .. it.req.note) or "")
   end
+  if #who > 0 then
+    -- Missing although somebody has one: only long kicks, which can't take a turn.
+    local what = {}
+    for i, p in ipairs(row.providers) do what[i] = who[i] .. "'s " .. p.entry.name end
+    return "Only " .. table.concat(what, ", ") .. (#what == 1 and ", a long cooldown." or ", long cooldowns.")
+      .. ((it and it.req.note) and (" " .. it.req.note) or "")
+  end
   return (it and it.req.note) or (explain and ("Nobody here has it. " .. FirstSentence(explain))) or "Nobody here has it."
+end
+
+-- "Frost Shock": the first short cast this need would also answer, "+ 2 more" when there are others.
+function UI.AltForText(reqs)
+  local first = Decorate(((reqs[1].source or ""):match("^([^,(]+)") or ""):gsub("%s+$", ""), reqs[1].need, reqs[1].dungeon)
+  return first .. (#reqs > 1 and (" + " .. (#reqs - 1) .. " more") or "")
 end
 
 -- "Brings it: Paladin, Shaman + 3 more." The classes for an open role in their color.
 local function GapBrings(row, ctx)
   local cov = ns.Analysis:Coverers(row.coverKeys or { row.cap }, ctx.open, ctx.settings)
   if #cov == 0 then return HEX.warn .. "No class can cover this with your current settings.|r" end
-  local names = {}
-  for k = 1, math.min(5, #cov) do
-    local cv = cov[k]
-    names[k] = (cv.inRole and ClassHex(cv.classFile) or HEX.muted) .. UD():ClassName(cv.classFile) .. "|r"
+  local function classes(list)
+    local names = {}
+    for k = 1, math.min(5, #list) do
+      local cv = list[k]
+      names[k] = (cv.inRole and ClassHex(cv.classFile) or HEX.muted) .. UD():ClassName(cv.classFile) .. "|r"
+    end
+    return table.concat(names, HEX.muted .. ", |r") .. (#list > 5 and (HEX.muted .. " + " .. (#list - 5) .. " more|r") or "") .. HEX.muted .. ".|r"
   end
-  return HEX.text .. (ctx.anyOpen and "Brings it: " or "Brings it (a swap): ") .. "|r" .. table.concat(names, HEX.muted .. ", |r")
-    .. (#cov > 5 and (HEX.muted .. " + " .. (#cov - 5) .. " more|r") or "") .. HEX.muted .. ".|r"
+  local text = HEX.text .. (ctx.anyOpen and "Brings it: " or "Brings it (a swap): ") .. "|r" .. classes(cov)
+  -- Classes that only answer a cast another way: the need itself stays missing.
+  local has = {}
+  for _, cv in ipairs(cov) do has[cv.classFile] = true end
+  for _, a in ipairs(row.altKeys or {}) do
+    local more = {}
+    for _, cv in ipairs(ns.Analysis:Coverers({ a.key }, ctx.open, ctx.settings)) do
+      if not has[cv.classFile] then more[#more + 1] = cv end
+    end
+    if #more > 0 then
+      text = text .. " " .. HEX.muted .. (UD():CapWith(a.key):gsub("^%l", string.upper)) .. " also answers |r" .. UI.AltForText({ a.req })
+        .. HEX.muted .. ": |r" .. classes(more)
+    end
+  end
+  return text
 end
 
 -- A gap opened here stays open while it's a gap, and closes when the dungeon changes or something
@@ -262,12 +296,14 @@ function UI:RenderMissing(list, r, ready, members, dungeonKey)
   end
 
   -- Covered: one line. Nothing asked for and nobody brings: one line.
-  local covered, none = {}, {}
+  local covered, none, also = {}, {}, {}
   for _, g in ipairs(ready.groups) do
     for _, row in ipairs(g.rows) do
       local name = UD():CapShort(row.cap)
       if row.cap == "interrupt" and r.interrupts then name = "Kicks (" .. (r.interrupts.count or 0) .. ")" end
-      if row.status == "ok" then covered[#covered + 1] = name elseif row.status == "none" then none[#none + 1] = name end
+      if row.status == "ok" then covered[#covered + 1] = name
+      elseif row.status == "none" and row.altFor then also[#also + 1] = name .. " (also answers " .. UI.AltForText(row.altFor) .. ")"
+      elseif row.status == "none" then none[#none + 1] = name end
     end
   end
   local toAll = function() UI:SetView("composition", "everything") end
@@ -280,6 +316,9 @@ function UI:RenderMissing(list, r, ready, members, dungeonKey)
   end
   if #none > 0 then
     list:Add(HEX.muted .. "Nobody brings, and nothing here asks for (" .. #none .. "): " .. table.concat(none, ", ") .. "|r", { indent = 2, size = 10, gap = 3 })
+  end
+  if #also > 0 then
+    list:Add(HEX.muted .. "Nobody brings either: " .. table.concat(also, ", ") .. "|r", { indent = 2, size = 10, gap = 3 })
   end
   if settings.checks and settings.checks.buffs ~= false then
     local buffs = {}

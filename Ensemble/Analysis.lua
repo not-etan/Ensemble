@@ -1014,7 +1014,7 @@ end
 --   rows = { cap -> row }, counts = { missing, thin, ok, none },
 --   chips = { { cap, short, status, text } }, risks = { row }, notes = { finding }, aggregate = item }
 -- row = { cap, label, status, severity, providers, items = { dungeon item }, findings = { f },
---         unconfirmed, group }
+--         unconfirmed, group, coverKeys = { cap }, altKeys = { { key, req } }, altFor = { req } }
 ---------------------------------------------------------------------------
 Analysis.READY_GROUPS = {
   { key = "kicks",      label = "Kicks & stops",    caps = { "interrupt", "stop", "aoe_stop", "knockback", "root" } },
@@ -1040,11 +1040,15 @@ function Analysis:Readiness(r, settings)
   UD = UD or ns.UD
   settings = settings or (ns.db and ns.db.settings) or ns.DEFAULTS.settings
   local checks = settings.checks or {}
-  local itemsBy, aggregate = {}, nil
+  local itemsBy, aggregate, altFor = {}, nil, {}
   if r.dungeon and r.dungeon.items then
     for _, it in ipairs(r.dungeon.items) do
       if it.aggregate then aggregate = it
       else
+        for _, a in ipairs(it.status ~= "covered" and it.req.alt or {}) do
+          altFor[a] = altFor[a] or {}
+          table.insert(altFor[a], it.req)
+        end
         local k = it.req.need
         itemsBy[k] = itemsBy[k] or {}
         table.insert(itemsBy[k], it)
@@ -1091,7 +1095,11 @@ function Analysis:Readiness(r, settings)
     end
     if cap == "interrupt" and aggregate then
       dun = Worse(dun, aggregate.status == "covered" and "ok" or aggregate.status)
-      if aggregate.status ~= "covered" then allUnconfirmed = false end
+      if aggregate.status ~= "covered" then
+        allUnconfirmed = false
+        -- The kick count's own severity: with enough kickers per cast it's the only thing short.
+        if not sev or (SEV_RANK[aggregate.req.severity] or 9) < (SEV_RANK[sev] or 9) then sev = aggregate.req.severity end
+      end
     end
     local status
     if dun and gen == "none" then status = dun          -- the dungeon decides when nobody brings it
@@ -1105,17 +1113,27 @@ function Analysis:Readiness(r, settings)
       return tostring(a.req.id) < tostring(b.req.id)
     end)
     -- Classes worth listing: the need itself plus the alternatives of any short requirement
-    -- (e.g. "soothe or stop": a stun class can also cover it).
-    local coverKeys, seenKey = { cap }, { [cap] = true }
+    -- (e.g. "soothe or stop": a stun class can also cover it). When the group has none of the need
+    -- at all, an alternative answers its cast but the need stays missing, so those are kept apart
+    -- ("a freedom effect also answers Frost Shock").
+    local coverKeys, altKeys, seenKey = { cap }, nil, { [cap] = true }
     for _, it in ipairs(items) do
       if it.status ~= "covered" then
         for _, a in ipairs(it.req.alt or {}) do
-          if not seenKey[a] then seenKey[a] = true; coverKeys[#coverKeys + 1] = a end
+          if not seenKey[a] then
+            seenKey[a] = true
+            if gen == "missing" then altKeys = altKeys or {}; altKeys[#altKeys + 1] = { key = a, req = it.req }
+            else coverKeys[#coverKeys + 1] = a end
+          end
         end
       end
     end
     return {
       cap = cap, label = UD:CapLabel(cap), status = status, severity = sev, providers = providers, coverKeys = coverKeys,
+      altKeys = altKeys,
+      -- The short requirements that take this need as an alternative (nobody brings it, and it
+      -- isn't quite "nothing here asks for it").
+      altFor = altFor[cap],
       items = items, findings = fs, group = groupKey, checkOn = checkOn,
       -- Only unconfirmed dungeon data makes this a problem (the generic check is fine).
       unconfirmed = ((status == "thin" or status == "missing") and dun ~= nil and dun ~= "ok"
