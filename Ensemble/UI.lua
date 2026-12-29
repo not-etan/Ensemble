@@ -2401,9 +2401,12 @@ UI.ChatLocked = ChatLocked
 -- Send several lines to party/raid chat a moment apart (so chat doesn't throttle them).
 -- Not in a group: printed for you. Chat locked by the game (it can be inside a key):
 -- the text opens in the copy window instead, so it can still be pasted by hand.
+local function GroupChannel()
+  return (IsInRaid and IsInRaid() and "RAID") or (IsInGroup and IsInGroup() and "PARTY") or nil
+end
 function UI:SendLines(lines, what)
   if not lines or #lines == 0 then return end
-  local channel = (IsInRaid and IsInRaid() and "RAID") or (IsInGroup and IsInGroup() and "PARTY") or nil
+  local channel = GroupChannel()
   if channel and ChatLocked() then
     if ns.Verify and ns.Verify:ShowText(table.concat(lines, "\n"), (what or "chat text") .. ": chat is blocked right now, copy and paste it") then
       ns:Print("The game is blocking addon chat right now; the text is in the copy window.")
@@ -2417,7 +2420,14 @@ function UI:SendLines(lines, what)
       ns:Print(line .. (channel and " (couldn't send to chat here)" or ""))
     end
     if lines[i + 1] then
-      if C_Timer and channel then C_Timer.After(0.25, function() send(i + 1) end) else send(i + 1) end
+      if C_Timer and channel then
+        C_Timer.After(0.25, function()
+          -- The group can end or become a raid between two lines: with nobody left to read it,
+          -- the rest isn't sent.
+          channel = GroupChannel()
+          if channel then send(i + 1) end
+        end)
+      else send(i + 1) end
     end
   end
   send(1)
