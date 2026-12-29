@@ -5075,7 +5075,7 @@ do
   NOW = NOW + 2
   RunTimers(); UI71:Refresh()
   ok(ap.band.fill:IsEnabled(), "then it can be clicked")
-  ok(ap.context:GetText():find("Pool covers every need", 1, true), "context line: the pool check")
+  ok(ap.context:GetText():find("Pool covers what Standard asks for", 1, true), "context line: the pool check")   -- 1.8.0: names the level
   local top
   for _, pt in ipairs(rawget(ap.sf, "_points") or {}) do if pt[1] == "TOPLEFT" then top = pt end end
   ok(top and top[3] == -(8 + 56 + 6 + 20), "the cards start under the band and the line kept free for \"+ 2 new\"")
@@ -13646,8 +13646,16 @@ do
   local function look()
     now = now + 100
     INSPECT_CACHE = {}
-    for u, m in pairs(ROSTER) do if u ~= "player" then INSPECT_CACHE[m.guid] = m.spec end end
-    T:Rescan(); RunTimers(); T:Rescan(); RunTimers()
+    for _ = 1, 3 do   -- a spec that isn't the assigned role's is inspected twice
+      T:Rescan(); RunTimers()
+      for u, m in pairs(ROSTER) do
+        INSPECT_CACHE[m.guid] = u ~= "player" and m.spec or nil
+        for _, fr in ipairs(u ~= "player" and ALLFRAMES or {}) do
+          if fr._events.INSPECT_READY and fr._scripts.OnEvent then fr._scripts.OnEvent(fr, "INSPECT_READY", m.guid) end
+        end
+      end
+    end
+    T:Rescan(); RunTimers()
     FG:Current(); now = now + 100
     UI.ap.showPlan = true; UI:Refresh(); RunTimers()
     return FG:Current()
@@ -13754,6 +13762,94 @@ do
   ROSTER.party2 = who("D5", "Eve", "ROGUE", 260, "DAMAGER"); look()
   ok(#P:Reservations() == 1 and P:Reservations()[1].specID == 253, "FP-8: the role is full: the Shaman's goes, the Hunter's stays")
   ok(P:FreeFor("DAMAGER") == 0 and P:FreeFor("HEALER") == 1, "FP-8: free slots after it")
+  fresh()
+
+  -- FP-10: a friend you hold a slot for is never planned for another one.
+  P:ClearReservations("test")
+  APPLICANTS = { one("Ann", "SHAMAN", "DAMAGER", 262), one("Mag", "MAGE", "DAMAGER", 63), one("Ret", "PALADIN", "DAMAGER", 70),
+    one("Dk", "DEATHKNIGHT", "DAMAGER", 252), one("Hol", "PALADIN", "HEALER", 65) }
+  local function names(list) local t = {} for _, ev in ipairs(list) do t[#t + 1] = ev.members[1].name:match("^%a+") end table.sort(t) return table.concat(t, " ") end
+  fresh(); s.fill.oneClassPerRole = false
+  p = look()
+  local before = p.sig
+  ok(p.status == "ready" and names(p.picks):find("Ann", 1, true), "FP-10: Ann is in the plan (" .. names(p.picks) .. ")")
+  P:Reserve(264, "Ann")
+  INVITED = {}
+  ok(not FG:Fill(before) and #INVITED == 0, "FP-10: reserved for her after the plan was shown: the old group isn't invited")
+  p = look()
+  local why = p.skipped[1] and p.skipped[1].reason
+  ok(p.status == "ready" and names(p.picks) == "Dk Mag Ret" and why == "you're holding a slot for them: invite them yourself", "FP-10: the plan fills the other three (" .. names(p.picks) .. "; " .. tostring(why) .. ")")
+  ok(FG:Fill(p.sig) and table.concat(INVITED, " "):find("^[2-4] [2-4] [2-4]$"), "FP-10: the click invites those three, not her (" .. table.concat(INVITED, " ") .. ")")
+  -- Invited by hand as DPS instead: her reservation steps aside and Fill group plans a healer.
+  APPLICANT_STATUS = { [1] = "invited" }
+  P:OnApplicants()
+  p = look()
+  ok(#P:Reservations() == 0 and p.status == "ready" and names(p.picks):find("Hol", 1, true) and #p.after.members == 5, "FP-10: invited by hand as DPS: a healer is planned (" .. names(p.picks) .. ")")
+  -- Her slot is taken by somebody else: nothing is held for her, so she's an applicant like the rest.
+  fresh(); P:Reserve(264, "Ann")
+  ROSTER.party1 = who("H5", "Bob", "PRIEST", 257, "HEALER")
+  p = look()
+  ok(p.status == "ready" and #p.skipped == 0 and p.reserved == 0, "FP-10: her slot went to Bob: she's planned like anyone")
+  s.fill.oneClassPerRole = true
+
+  -- FP-11: the class rule reads the spec's role, as the open slots do.
+  fresh(); P:ClearReservations("test")
+  ROSTER.party1 = who("E1", "Eli", "SHAMAN", 262, "HEALER")   -- Elemental, assigned as healer
+  APPLICANTS = { one("Res", "SHAMAN", "HEALER", 264), one("Enh", "SHAMAN", "DAMAGER", 263), one("Mag", "MAGE", "DAMAGER", 63), one("Ret", "PALADIN", "DAMAGER", 70) }
+  p = look()
+  ok(p.status == "ready" and names(p.picks) == "Mag Res Ret" and #p.skipped == 1 and p.skipped[1].reason == "same class as Eli (DPS)",
+    "FP-11: a Restoration Shaman fits beside an Elemental one, an Enhancement one doesn't (" .. names(p.picks) .. ")")
+
+  -- FP-2: a need somebody applying brings, but skipped or without an open slot, says so.
+  fresh()
+  s.fill.ilvl.on, s.fill.ilvl.source, s.fill.ilvl.value = true, "custom", 320
+  APPLICANTS = { one("Hol", "PALADIN", "HEALER", 65), one("Mag", "MAGE", "DAMAGER", 63, { ilvl = 300 }), one("Rog", "ROGUE", "DAMAGER", 260),
+    one("Dk", "DEATHKNIGHT", "DAMAGER", 252), one("Ret", "PALADIN", "DAMAGER", 70) }
+  p = look()
+  ok(clean(UI.ap.context:GetText()):find("Nobody who fits brings: Bloodlust", 1, true), "FP-2: the line says nobody who fits (" .. clean(UI.ap.context:GetText()) .. ")")
+  ok(detail():find("No Bloodlust: a must; nobody who fits brings it (Evoker, Hunter, Mage or Shaman); Mag-Realm does but is skipped", 1, true),
+    "FP-2: the plan names who does and why not")
+  APPLICANTS[6] = one("Mig", "MAGE", "DAMAGER", 62, { ilvl = 300 }); look()
+  ok(detail():find("-Realm and 1 more do but are skipped", 1, true), "FP-2: ... and how many")
+  s.fill.ilvl.on = false
+  APPLICANTS = { one("Tam", "SHAMAN", "TANK", 262), one("Hol", "PALADIN", "HEALER", 65), one("Rog", "ROGUE", "DAMAGER", 260) }
+  APPLICANTS[1] = { one("Tam", "MONK", "TANK", 268)[1], one("Sha", "SHAMAN", "DAMAGER", 262)[1] }
+  p = look()
+  ok(p.status == "short" and detail():find("Nobody who fits brings Bloodlust: Evoker, Hunter, Mage or Shaman; Tam-Realm", 1, true) and detail():find("has no open slot", 1, true),
+    "FP-2: a premade with a second tank brings it but has no open slot")
+  ok(detail():find("2 DPS: nobody who fits yet", 1, true), "FP-2: best so far: a DPS applies, but not one who fits")
+  APPLICANTS = { one("Rog", "ROGUE", "DAMAGER", 260), one("Dk", "DEATHKNIGHT", "DAMAGER", 252) }
+  look()
+  ok(detail():find("Healer: nobody applying yet", 1, true) and detail():find("Nobody applying brings Bloodlust", 1, true)
+    and clean(UI.ap.context:GetText()):find("Nobody applying brings: Bloodlust", 1, true), "FP-2: nobody at all: as before")
+  ROSTER.player = who("P", "Me", "SHAMAN", 262, "DAMAGER")
+  APPLICANTS = { one("Tay", "WARRIOR", "TANK", 73), one("Enh", "SHAMAN", "DAMAGER", 263), one("Hol", "PALADIN", "HEALER", 65), one("Mag", "MAGE", "DAMAGER", 63) }
+  look()
+  ok(detail():find("DPS: nobody of another class applying yet", 1, true), "FP-11: the class rule's wording")
+  ROSTER.player = me
+
+  -- FP-3: the good line says what the level asks for, not "every need".
+  APPLICANTS = { one("Hol", "PALADIN", "HEALER", 65), one("Mag", "MAGE", "DAMAGER", 63), one("Rog", "ROGUE", "DAMAGER", 260), one("Ret", "PALADIN", "DAMAGER", 70) }
+  look()
+  ok(clean(UI.ap.context:GetText()):find("Pool covers what Relaxed asks for", 1, true), "FP-3: what Relaxed asks for")
+  -- (c) Nothing about a pool before the first applicant, and the whole line on hover.
+  local hover = UI.ap.contextHover
+  ok(hover:IsShown() and clean(hover.tip) == "Your party: 1/5\nOpen: Healer, 3 DPS\nPool covers what Relaxed asks for", "the line's tooltip has all of it")
+  local shown
+  local set0 = GameTooltip.SetText
+  GameTooltip.SetText = function(_, t) shown = t end
+  hover:GetScript("OnEnter")(hover)
+  GameTooltip.SetText = set0
+  ok(shown == hover.tip, "... and shows it on hover")
+  APPLICANTS = {}
+  look()
+  ok(clean(UI.ap.context:GetText()) == "Your party: 1/5   -   Open: Healer, 3 DPS" and T.hosting, "no applicants yet: no list of what nobody brings (" .. clean(UI.ap.context:GetText()) .. ")")
+
+  -- FP-12: the report counts applicants whose role isn't their spec's, by role, without names.
+  APPLICANTS = { one("Ann", "SHAMAN", "HEALER", 262), one("Mag", "MAGE", "DAMAGER", 63) }
+  look()
+  local vt = e.Verify:Build()
+  ok(vt:find("applied in another role than their spec's: 1 of 2 (healer in a DPS spec)", 1, true) and not vt:find("Ann", 1, true), "FP-12: the report counts it, no names")
   fresh()
   UI:Hide(); RunTimers()
   GetTime = clock

@@ -4138,6 +4138,15 @@ function UI:RenderFillPlan(list, plan, ctx)
       if #names == 0 then return nil end
       return HEX.muted .. "With " .. FG.JoinOr(names):gsub(" or ", " and ") .. ".|r"
     end
+    -- "applying", or "who fits" and the applicant who brings it all the same (1.8.0).
+    local function gapWho(g)
+      local first = g.outside[1]
+      if not first then return "applying", "" end
+      local more = 0
+      for _, x in ipairs(g.outside) do if x.skipped == first.skipped then more = more + 1 end end
+      return "who fits", "; " .. self:ApplicantNames(first.ev) .. (more > 1 and " and " .. (more - 1) .. " more do" or " does")
+        .. (first.skipped and " but " .. (more > 1 and "are" or "is") .. " skipped" or " but " .. (more > 1 and "have" or "has") .. " no open slot")
+    end
     local usedGap = {}
     local function gapFor(keys)
       for i, g in ipairs(plan.poolGaps) do
@@ -4165,7 +4174,9 @@ function UI:RenderFillPlan(list, plan, ctx)
           rule = levelName .. ((f.status == "missing") and " needs it" or " wants it not thin")
         end
         local g = gapFor(f.keys)
-        local gapText = g and ("; nobody applying brings it" .. (#g.coverers > 0 and (HEX.muted .. " (" .. FG.JoinOr(g.coverers) .. ")|r") or "")) or ""
+        local who, but = "", ""
+        if g then who, but = gapWho(g) end
+        local gapText = g and ("; nobody " .. who .. " brings it" .. (#g.coverers > 0 and (HEX.muted .. " (" .. FG.JoinOr(g.coverers) .. ")|r") or "") .. but) or ""
         list:Add(TEX_NO .. " " .. what .. ": " .. rule .. gapText, { size = 11, gap = 2, indent = 4 })
       end
       if plan.closest.mustMissing then
@@ -4176,7 +4187,7 @@ function UI:RenderFillPlan(list, plan, ctx)
       for _, ev in ipairs(plan.bestSoFar.picks) do memberRow(ev.roles[1], ev) end
       for _, x in ipairs(plan.bestSoFar.missing) do
         list:Add(TEX_NO .. " " .. (x.n > 1 and (x.n .. " ") or "") .. (ROLE_WORD[x.role] or "?")
-          .. ": nobody applying yet" .. (plan.classBlocked and " of another class" or ""), { size = 11, gap = 2, indent = 4 })
+          .. ": nobody " .. (not x.applying and "applying" or plan.classBlocked and "of another class applying" or "who fits") .. " yet", { size = 11, gap = 2, indent = 4 })
       end
       list:Add(HEX.muted .. "Shown so you can invite by hand; Fill group never invites part of a group.|r", { size = 10, gap = 2, indent = 4 })
     else
@@ -4185,7 +4196,8 @@ function UI:RenderFillPlan(list, plan, ctx)
     -- A gap no closest-group row named (none in the short case).
     for i, g in ipairs(plan.poolGaps) do
       if not usedGap[i] then
-        list:Add(TEX_NO .. " Nobody applying brings " .. g.label .. (#g.coverers > 0 and (HEX.muted .. ": " .. FG.JoinOr(g.coverers) .. "|r") or ""),
+        local who, but = gapWho(g)
+        list:Add(TEX_NO .. " Nobody " .. who .. " brings " .. g.label .. (#g.coverers > 0 and (HEX.muted .. ": " .. FG.JoinOr(g.coverers) .. "|r") or "") .. but,
           { size = 11, gap = 2, indent = 4 })
       end
     end
@@ -4503,6 +4515,15 @@ function UI:BuildApplicantsPage()
   ap.needs.tooltip = "A short line for your listing's description: open roles and what your group still needs, so the right players apply"
   ap.context = Text(page, 12, C.muted)
   ap.context:SetPoint("TOPLEFT", 14, -48); ap.context:SetPoint("RIGHT", ap.needs, "LEFT", -10, 0); ap.context:SetWordWrap(false)
+  -- The whole line on hover: it's cut when the window is narrow or the pool lacks a lot.
+  local hover = CreateFrame("Frame", nil, page)
+  hover:SetPoint("TOPLEFT", ap.context, "TOPLEFT", 0, 3); hover:SetPoint("BOTTOMRIGHT", ap.context, "BOTTOMRIGHT", 0, -3)
+  hover:EnableMouse(true)
+  hover:SetScript("OnEnter", function(self)
+    if self.tip and GameTooltip then GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT"); GameTooltip:SetText(self.tip, 1, 1, 1, 1, true); GameTooltip:Show() end
+  end)
+  hover:SetScript("OnLeave", TooltipHide)
+  ap.contextHover = hover
 
   local top, colH = -72, H - 41 - 72 - 12
   local left = Panel(page)
@@ -4577,7 +4598,7 @@ function UI:BuildApplicantsPage()
   self:BuildApplicantsIdle()
   -- What only means something with applicants; hidden while there's no dungeon listing.
   ap.right = right
-  ap.hostOnly = { ap.legend, ap.context, ap.needs, ap.sortLbl, ap.hidePoor, sf, right }
+  ap.hostOnly = { ap.legend, ap.context, ap.contextHover, ap.needs, ap.sortLbl, ap.hidePoor, sf, right }
   for _, b in pairs(ap.sortBtns) do ap.hostOnly[#ap.hostOnly + 1] = b end
 end
 
@@ -4774,20 +4795,26 @@ function UI:RefreshApplicants()
   -- Fill group: the plan (shared with the docked panel and the pop-up), and the pool check.
   local plan = T.hosting and ns.FillGroup:Current() or nil
   ap.plan = plan
-  local pool = ""
-  if plan and (plan.status == "ready" or plan.status == "none" or plan.status == "short") then
+  -- Nothing about a pool before the first applicant.
+  local pool
+  if plan and #evals > 0 and (plan.status == "ready" or plan.status == "none" or plan.status == "short") then
     if #plan.poolGaps > 0 then
-      local labels = {}
-      for _, g in ipairs(plan.poolGaps) do labels[#labels + 1] = g.label end
-      pool = "   -   " .. HEX.bad .. "Nobody applying brings: " .. table.concat(labels, ", ") .. "|r"
+      local labels, who = {}, "applying"
+      for _, g in ipairs(plan.poolGaps) do
+        labels[#labels + 1] = g.label
+        if #g.outside > 0 then who = "who fits" end
+      end
+      pool = HEX.bad .. "Nobody " .. who .. " brings: " .. table.concat(labels, ", ") .. "|r"
     else
-      pool = "   -   " .. HEX.good .. "Pool covers every need|r"
+      pool = HEX.good .. "Pool covers what " .. ns.FillGroup.LEVEL_LABEL[plan.level] .. " asks for|r"
     end
   end
   local held = 0   -- reserved slots count as members in the ratings, not as players who are here
   for _, m in ipairs(ctx.base.members) do if m.reserved then held = held + 1 end end
-  ap.context:SetText(string.format("Your party: %d/5%s   -   Open: %s", #ctx.base.members - held, held > 0 and (" (" .. held .. " reserved)") or "",
-    #openParts > 0 and table.concat(openParts, ", ") or held > 0 and "none" or "none (group is full)") .. pool)
+  local parts = { string.format("Your party: %d/5%s", #ctx.base.members - held, held > 0 and (" (" .. held .. " reserved)") or ""),
+    "Open: " .. (#openParts > 0 and table.concat(openParts, ", ") or held > 0 and "none" or "none (group is full)"), pool }
+  ap.context:SetText(table.concat(parts, "   -   "))
+  ap.contextHover.tip = table.concat(parts, "\n")
   local showBand = T.hosting and true or false
   ap.band:SetShown(showBand)
   ap.sf:ClearAllPoints()

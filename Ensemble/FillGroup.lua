@@ -700,7 +700,7 @@ FG.JoinOr = JoinOr
 --   open = { role -> slots left after pending invites }, slots, pending = { ev },
 --   picks = { ev } (to invite, tank first), total, sig, judge, after (analysis), groupAfter,
 --   runnerUp = { out = ev, inn = ev, diff } | nil, skipped = { { ev, reason } },
---   poolGaps = { { label, keys, coverers } }, blocking = text, closest = { picks, judge },
+--   poolGaps = { { label, keys, coverers, outside } }, blocking = text, closest = { picks, judge },
 --   checked = full analyses run, leaves = groups counted
 -- }
 -- opts (internal): ignoreClassRule = plan as if "One player per class in each role" were off
@@ -853,14 +853,34 @@ function FG:Plan(ctx, evals, settings, opts)
     for _, m in ipairs(Members(c.ev)) do AddCounts(c.counts, MemberCounts(m, specs, settings)) end
   end
   -- Pool gaps: musts and level needs nobody in the party, invited or applying (past the filters)
-  -- brings from a solid source.
-  local pool = {}
+  -- brings from a solid source. `outside` = who applying would, but is skipped or has no open slot
+  -- (1.8.0): { { ev, skipped = bool } }, the skipped ones first.
+  local pool, outside = {}, nil
   AddCounts(pool, baseCounts)
   for _, c in ipairs(cands) do AddCounts(pool, c.counts) end
+  local function outsiders(i)
+    if not outside then
+      outside = {}
+      local seen = {}
+      for _, c in ipairs(cands) do seen[c.ev] = true end
+      local function add(ev, skipped)
+        if seen[ev] or Status(ev) == "invited" then return end
+        seen[ev] = true
+        local x = { ev = ev, skipped = skipped, counts = {} }
+        for _, m in ipairs(Members(ev)) do AddCounts(x.counts, MemberCounts(m, specs, settings)) end
+        outside[#outside + 1] = x
+      end
+      for _, x in ipairs(plan.skipped) do add(x.ev, true) end
+      for _, ev in ipairs(evals or {}) do add(ev, false) end
+    end
+    local out = {}
+    for _, x in ipairs(outside) do if (x.counts[i] or 0) > 0 then out[#out + 1] = x end end
+    return out
+  end
   for i, sp in ipairs(specs) do
     if sp.notMissing and (pool[i] or 0) == 0 then
       plan.poolGaps[#plan.poolGaps + 1] = { label = sp.label, keys = sp.keys or { "interrupt" }, must = sp.must,
-        coverers = self:Coverers(sp.keys or { "interrupt" }, open, settings) }
+        coverers = self:Coverers(sp.keys or { "interrupt" }, open, settings), outside = outsiders(i) }
     end
   end
 
@@ -1042,7 +1062,15 @@ function FG:Plan(ctx, evals, settings, opts)
       return a.score > b.score
     end)
     local missing = {}
-    for _, r in ipairs(ROLES) do if (left2[r] or 0) > 0 then missing[#missing + 1] = { role = r, n = left2[r] } end end
+    -- `applying`: somebody does apply for it, but doesn't fit (skipped, or part of a premade).
+    local picked, applying = {}, {}
+    for _, ev in ipairs(picks) do picked[ev] = true end
+    for _, ev in ipairs(evals or {}) do
+      if not picked[ev] and Status(ev) ~= "invited" then for _, r in ipairs(ev.roles or {}) do applying[r] = true end end
+    end
+    for _, r in ipairs(ROLES) do
+      if (left2[r] or 0) > 0 then missing[#missing + 1] = { role = r, n = left2[r], applying = applying[r] or false } end
+    end
     plan.bestSoFar = { picks = picks, missing = missing }
     plan.closestIDs = {}
     for _, ev in ipairs(picks) do plan.closestIDs[ev.applicantID] = true end
