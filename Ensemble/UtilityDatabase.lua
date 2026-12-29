@@ -203,13 +203,14 @@ UD.SPELL_IDS = {
 
 ---------------------------------------------------------------------------
 -- Base cooldowns (seconds) for kick, dispel, purge and soothe assignments, without the talents
--- that shorten some of them (Quick Witted on Counterspell, Light of the Sun on Solar Beam).
+-- that shorten some of them.
 -- 0 = no cooldown (global cooldown only). `UD.COOLDOWN_GROUP` maps abilities that share one
 -- cooldown; UD.SPEC_COOLDOWNS holds the ones that differ in one spec.
--- Checked in December 2026 (12.1.7) against each ability's Wowhead spell page. Where sources
--- disagree: Counterspell 25 (Warcraft Wiki's interrupt table still says 24), Silence 30 (that
--- table: 45) and Quell 20 (that table: 40); its lockouts are from before 12.0 too, so Wowhead's
--- current pages win. Mass Dispel's 2 min is also on Icy Veins' Shadow Mythic+ page.
+-- Checked in December 2026 (12.1.7) against each ability's Wowhead spell page (Consume Magic:
+-- Icy Veins' Vengeance Mythic+ page). Where sources disagree: Counterspell 25 (Warcraft Wiki's
+-- interrupt table still says 24), Silence 30 (that table: 45) and Quell 20 (that table: 40);
+-- its lockouts are from before 12.0 too, so Wowhead's current pages win. Mass Dispel's 2 min is
+-- also on Icy Veins' Shadow Mythic+ page.
 ---------------------------------------------------------------------------
 UD.COOLDOWNS = {
   -- interrupts
