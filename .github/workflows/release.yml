@@ -13,7 +13,14 @@ permissions:
   contents: write
 
 jobs:
+  # Nothing is packaged or uploaded unless every test passes.
+  tests:
+    uses: ./.github/workflows/tests.yml
+    permissions:
+      contents: read
+
   release:
+    needs: tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

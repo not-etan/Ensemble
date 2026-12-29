@@ -1,0 +1,32 @@
+# Run the headless tests on every pull request and every push to main. The release workflow
+# calls this file too, so a version that fails its tests is never packaged.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # The tests run the addon's Lua inside Python; the version is pinned so a new one can't
+      # change the results on its own.
+      - name: Install the Lua runtime
+        run: python3 -m pip install lupa==2.9
+
+      # LuaJIT and Lua 5.1 (the game's Lua). Exits with an error when any test fails.
+      - name: Run the tests
+        run: python3 tests/run_tests.py

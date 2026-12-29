@@ -9274,5 +9274,69 @@ do
   EnsembleDB = nil
 end
 
+-- 93. History: early wipes and resumed keys
+-- (slot 93 start)
+-- (slot 93 end)
+
+-- 94. Class data: cooldowns per spec
+-- (slot 94 start)
+-- (slot 94 end)
+
+-- 95. Dungeon needs: dispels nothing asks for
+-- (slot 95 start)
+-- (slot 95 end)
+
+-- 96. Key level and assignments
+-- (slot 96 start)
+-- (slot 96 end)
+
+-- 97. Applicants: steady list and compare
+-- (slot 97 start)
+-- (slot 97 end)
+
+-- 98. Small fixes
+-- (slot 98 start)
+-- (slot 98 end)
+
+-- 99. Key level control and what changes
+-- (slot 99 start)
+-- (slot 99 end)
+
+-- 100. Last time here
+-- (slot 100 start)
+-- (slot 100 end)
+
+-- 101. Gaps opened in place, first-run choice
+-- (slot 101 start)
+-- (slot 101 end)
+
+-- 102. Fill group settings: Simple and Advanced
+-- (slot 102 start)
+-- (slot 102 end)
+
+-- 103. Boss window: fade and trash posts
+-- (slot 103 start)
+-- (slot 103 end)
+
+-- 104. Report: cooldown check
+-- (slot 104 start)
+-- (slot 104 end)
+
+-- 105. Review fixes A
+-- (slot 105 start)
+-- (slot 105 end)
+
+-- 106. Review fixes B
+-- (slot 106 start)
+-- (slot 106 end)
+
+-- 107. Review fixes C
+-- (slot 107 start)
+-- (slot 107 end)
+
+-- 108. Review fixes D
+-- (slot 108 start)
+-- (slot 108 end)
+
 print(string.format("%d passed, %d failed", passes, fails))
 return fails
