@@ -148,14 +148,15 @@ function BC:Members()
   return {}
 end
 
--- The plan is cached on everything it depends on (dungeon, group, affixes, key level), so
+-- The plan is cached on everything it depends on (dungeon, group, affixes, key level; who the
+-- players are, since it names them and your own assignment changes follow the player), so
 -- paging, text size and the combat fade don't re-run the analysis; settings clear it.
 local planCache = {}
 local function PlanSig(dk, members)
   local t = { dk }
   for _, m in ipairs(members) do
     t[#t + 1] = tostring(m.specID or m.classFile) .. ":" .. tostring(m.role) .. ":" .. (m.pending and "p" or "")
-      .. (m.isPlayer and "me" or "")
+      .. (m.isPlayer and "me" or "") .. ":" .. tostring(m.guid or m.full) .. ":" .. tostring(m.label)
   end
   local AF = ns.Affixes
   if AF then t[#t + 1] = AF:Signature() .. "@" .. tostring(AF:KeyLevel(dk)) end
@@ -258,9 +259,8 @@ end
 
 -- A boss fight is running right now (guarded; a secret or missing answer counts as no).
 local function EncounterRunning()
-  if not IsEncounterInProgress then return false end
-  local ok, on = pcall(IsEncounterInProgress)
-  if not ok or on == nil then return false end
+  local on = ns.API.EncounterInProgress()
+  if on == nil then return false end
   if issecretvalue then
     local okS, secret = pcall(issecretvalue, on)
     if not okS or secret then return false end
@@ -641,7 +641,7 @@ function BC:OnEncounterStart(encounterID, name)
   local dk = self.state.dk
   if not dk then return end
   local idx = self:IndexForEncounter(dk, encounterID, name)
-  if idx then self:Show(idx) end
+  if idx then self:Show(idx); ns:Fire("BOSS_PULLED") end
 end
 
 -- How kills were matched this session (for /ens report): by encounter ID, by name, by the
@@ -668,10 +668,12 @@ end
 -- matched by its encounter ID (then the objective's name), so the window catches up after a
 -- /reload or a kill whose ENCOUNTER_END was hidden. Reads through History:BossCriteria (every
 -- value checked with issecretvalue).
-function BC:SyncObjectives()
+-- list: the objectives History already read for this event (false when they couldn't be);
+-- left out, they're read here. History's SCENARIO_CRITERIA_UPDATE handler calls this (1.7.2).
+function BC:SyncObjectives(list)
   local dk = self.state.dk
   if not dk or not (ns.History and ns.History.BossCriteria) then return false end
-  local list = ns.History:BossCriteria()
+  if list == nil then list = ns.History:BossCriteria() end
   local changed, shownDied = false, false
   for _, c in ipairs(list or {}) do
     if c.completed then
@@ -708,8 +710,9 @@ end
 local frame = CreateFrame("Frame")
 BC.frame = frame
 local EVENTS = { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ENCOUNTER_START", "ENCOUNTER_END",
-                 "CHALLENGE_MODE_START", "CHALLENGE_MODE_COMPLETED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
-                 "SCENARIO_CRITERIA_UPDATE" }
+                 "CHALLENGE_MODE_START", "CHALLENGE_MODE_COMPLETED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED" }
+-- SCENARIO_CRITERIA_UPDATE (the key's objectives) is History's: it reads them once and calls
+-- BC:SyncObjectives with them.
 BC.eventsOK = {}
 function BC:RegisterEvents()
   for _, ev in ipairs(EVENTS) do
@@ -747,8 +750,6 @@ frame:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
     BC:OnEncounterStart(a1, a2)
   elseif event == "ENCOUNTER_END" then
     BC:OnEncounterEnd(a1, a2, a3, a4, a5)
-  elseif event == "SCENARIO_CRITERIA_UPDATE" then
-    if BC.state.dk then pcall(BC.SyncObjectives, BC) end
   elseif event == "CHALLENGE_MODE_START" then
     BC:CheckZone(); BC:NewRun(); ns:Fire("BOSS_CARD_CHANGED")
   elseif event == "CHALLENGE_MODE_COMPLETED" then

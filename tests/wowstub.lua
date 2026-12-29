@@ -174,7 +174,7 @@ function Frame:StopMovingOrSizing() self._moving = false end
 OWNED_KEY = nil   -- challenge mapID of the keystone in your bags
 OWNED_LEVEL = nil
 ACTIVE_CHALLENGE = nil
-INSTANCE = nil    -- { name, type }
+INSTANCE = nil    -- { name, type, difficulty ID, instance map ID }; nil with a key running = inside that key
 C_MythicPlus = {
   GetOwnedKeystoneChallengeMapID = function() return OWNED_KEY end,
   GetOwnedKeystoneLevel = function() return OWNED_LEVEL end,
@@ -183,7 +183,11 @@ C_ChallengeMode.GetActiveChallengeMapID = function() return ACTIVE_CHALLENGE end
 ENCOUNTER_IN_PROGRESS = nil
 function IsEncounterInProgress() return ENCOUNTER_IN_PROGRESS and true or false end
 function GetInstanceInfo()
-  if INSTANCE then return INSTANCE[1], INSTANCE[2] end
+  if INSTANCE then return INSTANCE[1], INSTANCE[2], INSTANCE[3], nil, nil, nil, nil, INSTANCE[4] end
+  if ACTIVE_CHALLENGE then
+    local m = DUNGEON_MAPS[ACTIVE_CHALLENGE] or {}
+    return m[1] or "A dungeon", "party", 8, "Mythic Keystone", 5, 0, false, m[3]
+  end
   return "Dornogal", "none"
 end
 SENT = {}

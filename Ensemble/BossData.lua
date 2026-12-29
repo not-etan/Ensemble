@@ -11,6 +11,12 @@
 -- Rechecked against patch 12.1.5's dungeon tuning (October 13, 2026): no line needed
 -- changing (damage, health and cooldown numbers; Living Bomb is trash, in DungeonData).
 -- Patch 12.1.7 (December 1, 2026) and the hotfixes through November 24 change no dungeon.
+-- Altar of Fangs, Murder Row, Voidscar Arena and The Blinding Vale rechecked December 29, 2026
+-- against Method.gg, Icy Veins, Raider.IO and the hotfixes through December 21: Xathuux's tank line
+-- now asks for a defensive on Legion Strike (Icy Veins and Raider.IO); nothing else needed changing.
+-- Den of Nalorakk, Kings' Rest, Ruby Life Pools and Temple of Sethraliss rechecked line by line on
+-- December 29, 2026: Vile Charge (Avatar) hits a random player, not the tank (Method.gg,
+-- Raider.IO, Wowhead); a line for Chillstorm's target (Method.gg, Raider.IO).
 --
 -- Card fields
 --   name     boss name as the game shows it (also used to match encounters by name)
@@ -74,12 +80,12 @@ BD.list.MurderRow = {
   { name = "Xathuux the Annihilator", reqs = {}, lines = {
     L("ALL", "Spread loosely for Infernal Crush."),
     L("ALL", "Axe Toss on you: bring it to the boss."),
-    L("TANK", "Tank at the edge, facing out."),
+    L("TANK", "Defensive for Legion Strike; tank at the edge, facing out."),
     L("TANK", "Demonic Rage: kite slowly along the edge."),
     L("HEAL", "Cooldown for Demonic Rage plus Infernal Crush."),
     L("DPS", "Kill the Legion Axe fast; burst during Demonic Rage."),
   } },
-  { name = "Lithiel Cinderfury", reqs = { "MR_SPARE" }, lines = {
+  { name = "Lithiel Cinderfury", reqs = { "MR_CHAOS_BOLT", "MR_SPARE" }, lines = {
     L("ALL", "Malefic Wave: after the cast, take the gateway to the safe side."),
     L("ALL", "Fingers of Gul'dan: stay close, circles overlapping."),
     L("TANK", "Kite the Infernal away; pick up the Vilefiends."),
@@ -114,7 +120,7 @@ BD.list.DenOfNalorakk = {
 }
 
 BD.list.TheBlindingVale = {
-  { name = "Lightblossom Trinity", reqs = { "BV_SPARE", "BV_BLEEDS" }, lines = {
+  { name = "Lightblossom Trinity", reqs = { "BV_LIGHT_BOLT", "BV_BLEEDS" }, lines = {
     L("ALL", "Soak every Lightblossom Beam blossom right away."),
     L("ALL", "Thornblade on you: step out of the group."),
     L("ALL", "Kick Kezkitt's Light Bolt on a rotation."),
@@ -128,7 +134,7 @@ BD.list.TheBlindingVale = {
     L("TANK", "Keep Ikuzz near rooted players."),
     L("HEAL", "Save cooldowns for 50%; external a caught Gaze target."),
   } },
-  { name = "Lightwarden Ruia", reqs = { "BV_WARDENS_WRATH" }, lines = {
+  { name = "Lightwarden Ruia", reqs = { "BV_WARDENS_WRATH", "BV_BLEEDS" }, lines = {
     L("ALL", "Moonkin: dodge Lightfall; Lightfire players stack away."),
     L("ALL", "Bear: marked players hold still; others spread."),
     L("ALL", "Below 40%: expect every ability, fast."),
@@ -136,7 +142,7 @@ BD.list.TheBlindingVale = {
     L("HEAL", "Heal Grievous Thrash targets to full."),
     L("DPS", "Kick Warden's Wrath."),
   } },
-  { name = "Ziekket", reqs = { "BV_LIGHTSPORE" }, lines = {
+  { name = "Ziekket", reqs = { "BV_LIGHTSPORE", "BV_BLEEDS" }, lines = {
     L("ALL", "Soak Lightbloom's Essence orbs; spread the stacks."),
     L("ALL", "Fight at the platform edge."),
     L("TANK", "Defensive for Thornspike; group the Lashers."),
@@ -153,7 +159,7 @@ BD.list.VoidscarArena = {
     L("TANK", "Defensive for Void Blast; don't land in puddles."),
     L("HEAL", "Cooldown for Dark Bloom; heal Nether Dash targets."),
   } },
-  { name = "Atroxus", reqs = {}, lines = {
+  { name = "Atroxus", reqs = { "VA_HULKING_CLAW" }, lines = {
     L("ALL", "Stay close to the boss; sidestep Noxious Breath."),
     L("ALL", "Avoid Poison Splash pools."),
     L("TANK", "Kite the Toxic Creeper; defensive for Hulking Claw."),
@@ -173,17 +179,20 @@ BD.list.RubyLifePools = {
   { name = "Melidrussa Chillworn", reqs = { "RLP_FRIGID_SHARD", "RLP_COLD_CLAWS", "RLP_GROUP_DAMAGE" }, lines = {
     L("ALL", "Stack on the boss for Hailburst; move as ice fills."),
     L("ALL", "Chillstorm: leave the center; avoid Hailbombs."),
+    L("ALL", "Chillstorm on you: drop it away from the group."),
     L("TANK", "Pick up the Infused Whelps."),
     L("HEAL", "Dispel Cold Claws off the tank; cooldown for Frost Overload."),
     L("DPS", "Kick Frigid Shard; break Ice Bulwark fast."),
   } },
-  { name = "Kokia Blazehoof", reqs = { "RLP_BLAZE_VOLLEY" }, lines = {
+  { name = "Kokia Blazehoof", reqs = { "RLP_BLAZE_VOLLEY", "RLP_TANK" }, lines = {
     L("ALL", "Ritual on you: 12 yards from others, near the boss."),
     L("ALL", "Dodge Molten Boulders; leave when the Firestorm dies."),
     L("TANK", "Defensive for every Searing Blows."),
     L("HEAL", "Cooldown for Inferno while the Firestorm lives."),
     L("DPS", "Kill the Firestorm fast; kick Blaze Volley."),
   } },
+  -- 40%: Wowhead's overview, Raider.IO's boss guide and the encounter text WoWCarry quotes. Method.gg
+  -- and Icy Veins say 50% (checked December 29, 2026): look at it in game.
   { name = "Kyrakka and Erkhart Stormvein", reqs = { "RLP_STORMSLAM" }, lines = {
     L("ALL", "Inferno Spit on you: drop it away from the group."),
     L("ALL", "Winds go NW, SW, SE, NE: place fire accordingly."),
@@ -231,7 +240,7 @@ BD.list.TempleOfSethraliss = {
     L("TANK", "Defensive for Overload."),
     L("HEAL", "Spot-heal Gust targets."),
   } },
-  { name = "Merektha", reqs = { "TOS_POISON_SPIT", "TOS_KNOT_OF_SNAKES" }, lines = {
+  { name = "Merektha", reqs = { "TOS_POISON_SPIT", "TOS_KNOT_OF_SNAKES", "TOS_TANK" }, lines = {
     L("ALL", "Knot of Snakes: stack in melee for one AoE CC."),
     L("ALL", "Thunder Spit on you: drop it at the edge; dodge Burrow."),
     L("TANK", "Defensive for Lightning Bite; park Storm Serpents by the edge."),
@@ -244,10 +253,11 @@ BD.list.TempleOfSethraliss = {
     L("TANK", "Move him off Induction fields; let others soak."),
     L("HEAL", "Heal the spire soakers."),
   } },
-  { name = "Avatar of Sethraliss", reqs = { "TOS_FLAME_SHOCK", "TOS_TORMENTORS" }, lines = {
+  { name = "Avatar of Sethraliss", reqs = { "TOS_FLAME_SHOCK", "TOS_TORMENTORS", "TOS_TANK" }, lines = {
     L("ALL", "Kill every Essence Defiler first."),
     L("ALL", "Latent Hex on you: drop it at the room's edge."),
-    L("TANK", "Defensive for Tainted Strike and Vile Charge."),
+    L("ALL", "Vile Charge on you: use a defensive."),
+    L("TANK", "Defensive for every Tainted Strike."),
     L("HEAL", "Heal the Avatar after each Defiler dies; kite Tormentors."),
     L("DPS", "Soak Lifeforce orbs; kick Flame Shock; AoE Tormentors."),
   } },

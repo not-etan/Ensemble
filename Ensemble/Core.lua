@@ -182,6 +182,25 @@ function API.GetPlayerSpecID()
   return nil
 end
 
+-- An inspected player's spec ID, and whether a boss fight is running. 12.1.0 and 12.0.0 moved both
+-- into C_ tables; the old globals are deprecated and used only where the new function is missing.
+-- The answer can be a secret value: callers check it. nil when neither function is there.
+function API.GetInspectSpec(unit)
+  local fn = C_SpecializationInfo and C_SpecializationInfo.GetInspectSpecialization or GetInspectSpecialization
+  if not fn then return nil end
+  local ok, id = pcall(fn, unit)
+  if ok then return id end
+  return nil
+end
+
+function API.EncounterInProgress()
+  local fn = C_InstanceEncounter and C_InstanceEncounter.IsEncounterInProgress or IsEncounterInProgress
+  if not fn then return nil end
+  local ok, on = pcall(fn)
+  if ok then return on end
+  return nil
+end
+
 function API.InCombat()
   return InCombatLockdown and InCombatLockdown() or false
 end
@@ -273,8 +292,9 @@ ns.DEFAULTS = {
     window = { point = "CENTER", relPoint = "CENTER", x = 0, y = 0, width = 952, height = 630, locked = false },
     -- Text size in percent (80-125), independent of the window size.
     textSize = 100,
-    -- Boss-card window: opens in Season dungeons, follows the current boss.
-    bossWindow = { autoOpen = true, showAll = false, fadeInCombat = true, locked = false, fontSize = 12 },
+    -- Boss-card window: opens in Season dungeons, follows the current boss. combatAlpha: how
+    -- visible it stays in combat, in percent, while fadeInCombat is on (up to 1.7.2 a fixed 35).
+    bossWindow = { autoOpen = true, showAll = false, fadeInCombat = true, combatAlpha = 80, locked = false, fontSize = 12 },
     -- Composition and Plan: "auto" (your party when grouped or listed, else the planner),
     -- "planner" or "party".
     compMode = "auto",
@@ -304,6 +324,8 @@ ns.DEFAULTS = {
       failedWith = "off",      -- players you've failed with: "off", "lower" (priority) or "skip"
       oneClassPerRole = true,  -- 1.5.1: never plan two players of one class in the same role
     },
+    -- `fillView` ("simple" / "advanced", 1.8.0) has no default on purpose: UI:FillView() decides
+    -- it the first time it's read, by whether an advanced setting was changed already.
     -- Past keys together (1.5.0): what counts as a failed key with someone, and whether pick
     -- ratings show it. failed: "overtime", "abandoned" (over time and abandoned) or "abandonedHigh"
     -- (over time, and abandoned keys from the Strict threshold, +12, up).
@@ -363,9 +385,42 @@ local function FixSettingTypes(cur, def)
   end
 end
 
+-- Where a window was left. The game errors on a point it doesn't know, and a window that errors
+-- while it's built never opens again: a place with anything wrong in it goes back to the default.
+local POINTS = { TOPLEFT = true, TOP = true, TOPRIGHT = true, LEFT = true, CENTER = true, RIGHT = true,
+  BOTTOMLEFT = true, BOTTOM = true, BOTTOMRIGHT = true }
+local function CleanPlace(cur, def)
+  local good = true
+  for _, k in ipairs({ "point", "relPoint" }) do good = good and (cur[k] == nil or POINTS[cur[k]] ~= nil) end
+  for _, k in ipairs({ "x", "y", "left", "top" }) do good = good and (cur[k] == nil or type(cur[k]) == "number") end
+  if not good then
+    for _, k in ipairs({ "point", "relPoint", "x", "y", "left", "top" }) do cur[k] = def[k] end
+  end
+  for _, k in ipairs({ "width", "height" }) do if type(cur[k]) ~= "number" then cur[k] = def[k] end end
+  return good
+end
+
+local function Within(v, low, high) return math.max(low, math.min(high, v)) end
+
+-- A list without the entries that aren't `good`; nil when it isn't a list at all.
+local function KeepGood(list, good)
+  if type(list) ~= "table" then return nil end
+  for i = #list, 1, -1 do if not good(list[i]) then table.remove(list, i) end end
+  return list
+end
+local function ClearUnless(t, kind, keys)
+  for _, k in ipairs(keys) do if type(t[k]) ~= kind then t[k] = nil end end
+end
+
 local function SanitizeDB(db)
   if type(db.settings) ~= "table" then db.settings = Util.DeepCopy(ns.DEFAULTS.settings) end
   FixSettingTypes(db.settings, ns.DEFAULTS.settings)
+  local set, def = db.settings, ns.DEFAULTS.settings
+  set.textSize = Within(set.textSize, ns.UI.TEXT_MIN, ns.UI.TEXT_MAX)
+  set.bossWindow.fontSize = Within(set.bossWindow.fontSize, ns.BossWindow.FONT_MIN, ns.BossWindow.FONT_MAX)
+  CleanPlace(set.window, def.window)
+  CleanPlace(set.bossWindow, def.bossWindow)
+  if not CleanPlace(set.finderPanel, def.finderPanel) then set.finderPanel.docked = true end
   -- The control-less check switches (1.6.5, S10): only `buffs` is left.
   for k in pairs(db.settings.checks) do if k ~= "buffs" then db.settings.checks[k] = nil end end
   -- 1.7.0: Composition's "Summary view" switch became the Essentials / Everything switch.
@@ -396,13 +451,24 @@ local function SanitizeDB(db)
       table.remove(db.savedComps, i)
     else
       c.name = tostring(c.name or ("Comp " .. i))
+      -- A comp imported before 1.7.2 could carry escape codes in its name: clean it once.
+      if c.name:find("[|%c]") or #c.name > 64 then
+        c.name = ns.Share and ns.Share.CleanName(c.name) or c.name
+        if c.name == "" then c.name = "Comp " .. i end
+      end
       for s = 1, ns.NUM_SLOTS do
         if type(c.slots[s]) ~= "number" then c.slots[s] = 0 end
       end
       if c.people ~= nil then c.people = CleanPeople(c.people) end
+      ClearUnless(c, "number", { "created" })
+      ClearUnless(c, "string", { "dungeon" })
     end
   end
-  if type(db.selectedDungeon) ~= "string" then db.selectedDungeon = "AUTO" end
+  -- A dungeon picked in a season that is over isn't in the data anymore: follow your key again.
+  local pick = db.selectedDungeon
+  if type(pick) ~= "string" or (pick ~= "AUTO" and pick ~= "NONE" and ns.Dungeons and not ns.Dungeons.list[pick]) then
+    db.selectedDungeon = "AUTO"
+  end
   if type(db.lust) ~= "table" then db.lust = {} end
   for dk, uses in pairs(db.lust) do
     if type(uses) ~= "table" then db.lust[dk] = nil
@@ -553,22 +619,44 @@ local function SanitizeDB(db)
         elseif w.best ~= nil and type(w.best) ~= "number" then w.best = nil end
       end
     elseif run.wipes ~= nil then run.wipes = nil end
-    if type(run.comp) == "table" then
-      for _, m in ipairs(run.comp) do
-        if type(m) == "table" and m.full ~= nil and type(m.full) ~= "string" then m.full = nil end
-      end
-    end
+    -- The rest of a run: only the part that's damaged goes (one bad value used to keep the
+    -- whole History tab from drawing).
+    run.comp = KeepGood(run.comp, function(m) return type(m) == "table" end)
+    for _, m in ipairs(run.comp or {}) do ClearUnless(m, "string", { "full", "classFile" }); ClearUnless(m, "number", { "specID" }) end
+    run.gaps = KeepGood(run.gaps, function(g) return type(g) == "table" and type(g.title) == "string" end)
+    for _, g in ipairs(run.gaps or {}) do ClearUnless(g, "string", { "key", "source", "severity" }) end
+    run.affixes = KeepGood(run.affixes, function(id) return type(id) == "number" end)
+    ClearUnless(run, "string", { "key" })
+    ClearUnless(run, "number", { "mapID", "level", "time", "timeLimit", "upgrade", "deaths", "started", "ended", "left", "restart", "seq" })
   end
   for i = #db.history, 1, -1 do
     if type(db.history[i]) ~= "table" then table.remove(db.history, i) else CleanRun(db.history[i]) end
   end
   if type(db.activeRun) == "table" then CleanRun(db.activeRun) elseif db.activeRun ~= nil then db.activeRun = nil end
+  -- Keys a character stepped out of before they ended, by GUID (1.7.2).
+  if type(db.awayRuns) ~= "table" then db.awayRuns = nil end
+  for who, run in pairs(db.awayRuns or {}) do
+    if type(run) ~= "table" or type(run.left) ~= "number" then db.awayRuns[who] = nil else CleanRun(run) end
+  end
+  -- Your boss-card edits ({ text, base } by boss) and the errors kept for /ens report.
+  if type(db.bossNotes) ~= "table" then db.bossNotes = nil end
+  for dk, byBoss in pairs(db.bossNotes or {}) do
+    if type(byBoss) ~= "table" then db.bossNotes[dk] = nil
+    else
+      for boss, e in pairs(byBoss) do
+        if type(e) ~= "table" or type(e.text) ~= "string" then byBoss[boss] = nil else ClearUnless(e, "string", { "base" }) end
+      end
+    end
+  end
+  db.errors = KeepGood(db.errors, function(e) return type(e) == "table" and type(e.msg) == "string" end)
+  for _, e in ipairs(db.errors or {}) do ClearUnless(e, "number", { "count", "time" }); ClearUnless(e, "string", { "version", "stack", "tab" }) end
   -- Tour, tips and What's new (1.6.0): tips seen (id -> true), the last version whose
   -- highlights were shown.
   if type(db.tipsSeen) ~= "table" then db.tipsSeen = {} end
   for id, v in pairs(db.tipsSeen) do if type(id) ~= "string" or v ~= true then db.tipsSeen[id] = nil end end
   if db.lastSeenVersion ~= nil and type(db.lastSeenVersion) ~= "string" then db.lastSeenVersion = nil end
   if db.tourSeen ~= nil and db.tourSeen ~= true then db.tourSeen = nil end
+  if db.levelAsked ~= nil and db.levelAsked ~= true then db.levelAsked = nil end   -- Learning or Expert, asked before the tour (1.8.0)
   if db.tipsBaseline ~= nil and db.tipsBaseline ~= true then db.tipsBaseline = nil end
   if type(db.settings) == "table" and type(db.settings.tips) ~= "boolean" then db.settings.tips = true end
   -- Settings that no longer exist (1.3.0: the Mythic Dungeon Tools route switch).
@@ -608,9 +696,14 @@ function ns:ResetDB()
   -- What's new stays seen (a reset isn't an update); the tour and tips start over.
   if ns.WhatsNew and ns.WhatsNew.Parse(ns.VERSION) then EnsembleDB.lastSeenVersion = ns.VERSION end
   EnsembleDB.tipsBaseline = true   -- History is empty now, so the first-key tip stays for the next key
-  -- Session state that would otherwise outlive the reset: assignments chosen by hand and the
-  -- boss window's progress through the current key.
+  -- Session state that would otherwise outlive the reset: assignments, key levels and the party's
+  -- dungeon set by hand, a deleted comp, and the boss window's progress through the current key.
   if ns.Assignments and ns.Assignments.ClearOverrides then ns.Assignments:ClearOverrides() end
+  self:ClearKeyLevels()
+  self.state.liveDungeon, self.state.deletedComp = "AUTO", nil
+  -- The key being recorded is gone with the old data, so History will never finish it:
+  -- let go of the roster tracker it held (1.7.2; it kept its events and inspects until /reload).
+  if ns.Tracker and ns.Tracker.IsHeldBy and ns.Tracker:IsHeldBy("history") then ns.Tracker:Release("history") end
   local BC = ns.BossCards
   if BC and BC.state then
     BC.state.killed = {}
@@ -627,9 +720,11 @@ end
 ns.state = {
   mode = "builder",     -- "builder" | "live"
   autoDungeon = nil,    -- key detected from the Group Finder listing or the dungeon you're in (live only)
-  autoSource = nil,     -- "listing" | "zone"
+  autoSource = nil,     -- "listing" | "zone" | "listed" (your group was listed for it)
   liveDungeon = "AUTO", -- Live/Applicants pick for this session: "AUTO", "NONE" or a key
-  keyLevelOverride = nil, -- session-only keystone level set on the Applicants tab
+  livePickDetected = nil, -- the dungeon that was detected when it was picked (the pick holds until another one is)
+  keySig = nil,         -- your keystone and the running key as last seen (ns:CheckKeystoneChange)
+  handLevels = {},      -- key levels set by hand: dungeon key or "NONE" -> { level, places } (ns:SetKeyLevel)
 }
 
 ---------------------------------------------------------------------------
@@ -667,27 +762,43 @@ function ns:OwnKeystoneDungeon()
   return key, level
 end
 
--- The Season dungeon you're standing in (an active key first, then the instance name).
+-- The instance you're standing in (1.7.2): whether it's a dungeon (nil when the game won't say),
+-- whether it's a Mythic Keystone one (difficulty 8), and its Season dungeon by the instance's map
+-- and by its name. A key keeps running after you step out of it, and what the game answers for the
+-- active key out there isn't documented: ask this first.
+function ns:InstanceHere()
+  if not GetInstanceInfo then return nil, false end
+  local ok, name, instanceType, difficultyID, _, _, _, _, instanceMapID = pcall(GetInstanceInfo)  -- 8th return = instanceID
+  if not ok or type(instanceType) ~= "string" then return nil, false end
+  if issecretvalue then
+    local okS, secret = pcall(issecretvalue, instanceType)
+    if not okS or secret then return nil, false end
+  end
+  if instanceType ~= "party" then return false, false end
+  return true, difficultyID == 8, ns.Dungeons:KeyForInstanceMap(instanceMapID), name and ns.Dungeons:FindKey(name) or nil
+end
+
+-- The Season dungeon you're standing in: the active key in a keystone instance, else the
+-- instance's map or name. nil outside a dungeon, whatever the game still says about a key you
+-- stepped out of.
 function ns:CurrentInstanceDungeon()
-  if C_ChallengeMode and C_ChallengeMode.GetActiveChallengeMapID then
+  local inside, keystone, byMap, byName = self:InstanceHere()
+  if (keystone or inside == nil) and C_ChallengeMode and C_ChallengeMode.GetActiveChallengeMapID then
     local ok, mapID = pcall(C_ChallengeMode.GetActiveChallengeMapID)
     local key = ok and self:DungeonFromMapID(mapID)
     if key then return key end
   end
-  if GetInstanceInfo then
-    local ok, name, instanceType, _, _, _, _, _, instanceMapID = pcall(GetInstanceInfo)  -- 8th return = instanceID
-    if ok and instanceType == "party" then
-      return ns.Dungeons:KeyForInstanceMap(instanceMapID) or (name and ns.Dungeons:FindKey(name))
-    end
-  end
-  return nil
+  return byMap or byName
 end
 
 -- The key that is running right now: dungeon key, level, affix IDs (1.6.5, B1). Inside
 -- another player's key the keystone in your bags says nothing about this run, so the level
 -- comes from the game's own "active keystone". nil outside a key, when the map isn't a Season
 -- dungeon, or when the game hides the values (secret values inside an instance).
+-- Outside a dungeon there's none, whatever the game still says about one you stepped out of: a new
+-- group you build out there isn't for that key.
 function ns:ActiveKey()
+  if (self:InstanceHere()) == false then return nil end
   local CM = C_ChallengeMode
   if not (CM and CM.GetActiveChallengeMapID and CM.GetActiveKeystoneInfo) then return nil end
   local function plain(v)
@@ -725,6 +836,100 @@ function ns:ActiveKeyLevel(dungeonKey)
   if key == dungeonKey then return level end
   return nil
 end
+
+---------------------------------------------------------------------------
+-- Key level: what the affixes, pick ratings, Fill group and the plan go by. Every reader asks
+-- ns:KeyLevel; the only way to change it is ns:SetKeyLevel / ns:ClearKeyLevel.
+--
+-- A level set by hand belongs to one dungeon and to the place it was set in: "live" (Applicants,
+-- and Composition and Plan on your party), "planner" or "dungeons" (the Dungeon tab). It is
+-- forgotten when that place moves to another dungeon, picked or detected; when a listing is
+-- made or changed, or ends without a group; and when a key starts. So it never reaches a dungeon it wasn't set for,
+-- and going back to a dungeon starts from the automatic level again. Session only.
+---------------------------------------------------------------------------
+ns.KEY_LEVEL_MIN, ns.KEY_LEVEL_MAX = 2, 30
+-- What the note beside the level says, by where the level comes from.
+ns.KEY_LEVEL_SOURCE = { running = "the running key", hand = "set by hand", keystone = "your keystone" }
+
+-- The level for a dungeon, best answer first: the key running in it (yours or someone else's),
+-- the level you set by hand for it, your own keystone when it's for it. nil when none of them
+-- knows (the affix list then assumes +10). dungeonKey nil = no dungeon picked.
+-- Returns level, the source in words, and its kind ("running" | "hand" | "keystone").
+function ns:KeyLevel(dungeonKey)
+  local running = self:ActiveKeyLevel(dungeonKey)
+  if running then return running, self.KEY_LEVEL_SOURCE.running, "running" end
+  local hand = self.state.handLevels[dungeonKey or "NONE"]
+  if hand then return hand.level, self.KEY_LEVEL_SOURCE.hand, "hand" end
+  if not dungeonKey then return nil end
+  local key, level = self:OwnKeystoneDungeon()
+  if key == dungeonKey and level then return level, self.KEY_LEVEL_SOURCE.keystone, "keystone" end
+  return nil
+end
+
+-- The dungeon each place is on right now (nil = none). Read from the game, not from the roster
+-- tracker's last answer: that one is empty while nothing holds the tracker. UI.lua adds "dungeons".
+ns.keyLevelPlaces = {
+  live = function()
+    local pick = ns.state.liveDungeon or "AUTO"
+    if pick == "NONE" then return nil elseif pick ~= "AUTO" then return pick end
+    return (ns.Tracker:DetectDungeon())
+  end,
+  planner = function() return (ns:GetEffectiveDungeon(false)) end,
+}
+
+-- Set the level by hand for a dungeon (nil = no dungeon picked). `place`: where it was set (see
+-- above; left out = the window's current mode). Returns false when it changes nothing: not a
+-- number, or a key is running in that dungeon and the game gives its level, which always wins.
+function ns:SetKeyLevel(dungeonKey, level, place)
+  level = tonumber(level)
+  if not level or self:ActiveKeyLevel(dungeonKey) then return false end
+  if not self.keyLevelPlaces[place] then place = self.state.mode == "live" and "live" or "planner" end
+  local at = dungeonKey or "NONE"
+  local hand = self.state.handLevels[at] or { places = {} }
+  hand.level = math.max(self.KEY_LEVEL_MIN, math.min(self.KEY_LEVEL_MAX, math.floor(level)))
+  hand.places[place] = true
+  self.state.handLevels[at] = hand
+  self:Fire("DUNGEON_CHANGED")
+  return true
+end
+
+-- Back to the automatic level for a dungeon (nil = no dungeon picked).
+function ns:ClearKeyLevel(dungeonKey)
+  local at = dungeonKey or "NONE"
+  if not self.state.handLevels[at] then return false end
+  self.state.handLevels[at] = nil
+  self:Fire("DUNGEON_CHANGED")
+  return true
+end
+
+-- Every level set by hand goes: the listing or the key changed.
+function ns:ClearKeyLevels()
+  if next(self.state.handLevels) == nil then return false end
+  self.state.handLevels = {}
+  self:Fire("DUNGEON_CHANGED")
+  return true
+end
+
+-- Forget the levels whose place is on another dungeon now.
+function ns:DropStaleKeyLevels()
+  if not self.db then return end
+  for at, hand in pairs(self.state.handLevels) do
+    for place in pairs(hand.places) do
+      local ok, now = pcall(self.keyLevelPlaces[place])
+      if ok and (now or "NONE") ~= at then hand.places[place] = nil end
+    end
+    if next(hand.places) == nil then self.state.handLevels[at] = nil end
+  end
+end
+-- Core's listeners run first, so nothing redraws with a level that no longer counts.
+for _, ev in ipairs({ "DUNGEON_CHANGED", "SETTINGS_CHANGED", "BOSS_DUNGEON_ENTERED", "BOSS_DUNGEON_LEFT" }) do
+  ns:On(ev, function() ns:DropStaleKeyLevels() end)
+end
+-- (A listing that ended because your group is full leaves its dungeon, and so its level.)
+ns:On("LISTING_CHANGED", function()
+  local ok, _, from = pcall(ns.Tracker.DetectDungeon, ns.Tracker)
+  if ok and from == "listed" then ns:DropStaleKeyLevels() else ns:ClearKeyLevels() end
+end)
 
 -- live: true = Live/Applicants context, false = Builder context, nil = the window's current mode.
 local function IsLive(self, live)
@@ -772,7 +977,10 @@ end
 function ns:SetManualDungeon(key, live)
   if key ~= "NONE" and key ~= "AUTO" and not (ns.Dungeons and ns.Dungeons.list[key]) then key = "NONE" end
   live = IsLive(self, live)
-  if live then self.state.liveDungeon = key else self.db.selectedDungeon = key end
+  if live then
+    self.state.liveDungeon = key
+    self.state.livePickDetected = key ~= "AUTO" and (self.Tracker:DetectDungeon()) or nil
+  else self.db.selectedDungeon = key end
   self:Fire("DUNGEON_CHANGED")
 end
 
@@ -781,22 +989,30 @@ function ns:GetDungeonPick(live)
   return self.db.selectedDungeon or "AUTO"
 end
 
--- Keystone watcher: when the key in your bags changes dungeon (new key after a run,
--- a reroll), the Builder goes back to following it.
+-- Keystone watcher. When the key in your bags changes dungeon (new key after a run, a reroll),
+-- the Builder goes back to following it. Any other change to it (up or down a level, gone), and
+-- a key starting or ending, redraws what shows the level (1.7.2; only the dungeon used to count).
 local keyWatcher = CreateFrame("Frame")
-for _, ev in ipairs({ "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "CHALLENGE_MODE_COMPLETED", "CHALLENGE_MODE_MAPS_UPDATE" }) do
+for _, ev in ipairs({ "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "CHALLENGE_MODE_START", "CHALLENGE_MODE_COMPLETED",
+  "CHALLENGE_MODE_RESET", "CHALLENGE_MODE_MAPS_UPDATE" }) do
   pcall(keyWatcher.RegisterEvent, keyWatcher, ev)
 end
 function ns:CheckKeystoneChange()
   if not self.db then return end
-  local key = self:OwnKeystoneDungeon()
-  if not key or key == self.db.lastKeystoneDungeon then return end
-  local had = self.db.lastKeystoneDungeon
-  self.db.lastKeystoneDungeon = key
-  if had then self.db.selectedDungeon = "AUTO" end   -- a NEW key: follow it again
-  self:Fire("DUNGEON_CHANGED")
+  local key, level = self:OwnKeystoneDungeon()
+  local running, runningLevel = self:ActiveKey()
+  local sig = tostring(key) .. "+" .. tostring(level) .. "|" .. tostring(running) .. "+" .. tostring(runningLevel)
+  local changed = sig ~= self.state.keySig
+  self.state.keySig = sig
+  if key and key ~= self.db.lastKeystoneDungeon then
+    if self.db.lastKeystoneDungeon then self.db.selectedDungeon = "AUTO" end   -- a NEW key: follow it again
+    self.db.lastKeystoneDungeon = key
+    changed = true
+  end
+  if changed then self:Fire("DUNGEON_CHANGED") end
 end
 keyWatcher:SetScript("OnEvent", function(_, event)
+  if event == "CHALLENGE_MODE_START" then ns:ClearKeyLevels() end   -- the running key's own level counts from here
   ns:CheckKeystoneChange()
   if event == "PLAYER_ENTERING_WORLD" or event == "CHALLENGE_MODE_MAPS_UPDATE" then ns:CheckSeason() end
 end)
@@ -832,18 +1048,28 @@ function ns:CheckSeason()
     if not inGame[DD.CHALLENGE_MAP_IDS[key]] then gone[#gone + 1] = DD.list[key].name end
   end
   if #newMaps == 0 and #gone == 0 then
+    local was = self.state.seasonMismatch ~= nil
     self.state.seasonMismatch = nil
+    self.state.seasonSig = nil
     self.db.seasonWarnedSig = nil
+    if was then self:Fire("DUNGEON_CHANGED") end   -- the banner goes
     return
   end
-  table.sort(maps)
-  local sig = table.concat(maps, ",")
+  local sorted = {}
+  for i, id in ipairs(maps) do sorted[i] = id end
+  table.sort(sorted)
+  local sig = table.concat(sorted, ",")
   self.state.seasonMismatch = { newMaps = newMaps, gone = gone }
   if self.db.seasonWarnedSig ~= sig then
     self.db.seasonWarnedSig = sig
     self:Print(self:SeasonWarningText())
   end
-  self:Fire("DUNGEON_CHANGED")
+  -- Refresh only when the mismatch is new this session or changed: this runs on every
+  -- loading screen (1.7.2; it used to redraw the open tab and the finder panel each time).
+  if self.state.seasonSig ~= sig then
+    self.state.seasonSig = sig
+    self:Fire("DUNGEON_CHANGED")
+  end
 end
 
 function ns:SeasonWarningText()
@@ -869,8 +1095,28 @@ local function Checksum(s)
   return sum
 end
 
+-- A comp name as it may be shown or saved: no UI escape codes ("|" starts textures, links and
+-- colors), no field separator, no line breaks, at most NAME_MAX characters. A pasted string
+-- comes from anywhere (Discord, a website), so Decode cleans its name the same way (1.7.2).
+Share.NAME_MAX = 40
+function Share.CleanName(name)
+  name = Util.Trim((tostring(name or ""):gsub("[:|%c]", " ")))
+  if #name > Share.NAME_MAX then
+    -- Cut at NAME_MAX characters, never inside one (names can hold accented letters).
+    local out, n = {}, 0
+    for ch in name:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+      n = n + 1
+      if n > Share.NAME_MAX then break end
+      out[n] = ch
+    end
+    name = Util.Trim(table.concat(out))
+  end
+  return name
+end
+
 function Share.Encode(name, slots, dungeonKey)
-  name = Util.Trim(tostring(name or "Comp")):gsub("[:|\n\r]", " ")
+  name = Share.CleanName(name)
+  if name == "" then name = "Comp" end
   local ids = {}
   for i = 1, ns.NUM_SLOTS do ids[i] = tostring(tonumber(slots and slots[i]) or 0) end
   local body = string.format("ENS1:%s:%s:%s", name, dungeonKey or "NONE", table.concat(ids, ","))
@@ -893,6 +1139,7 @@ function Share.Decode(str)
   end
   for s = i + 1, ns.NUM_SLOTS do slots[s] = 0 end
   if dungeon ~= "NONE" and not (ns.Dungeons and ns.Dungeons.list[dungeon]) then dungeon = "NONE" end
+  name = Share.CleanName(name)
   return { name = name ~= "" and name or "Imported", slots = slots, dungeon = dungeon }
 end
 

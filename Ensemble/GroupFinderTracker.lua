@@ -4,8 +4,8 @@
 -- protected or secure, so it works in combat (inspects are simply deferred).
 --
 -- Lifecycle: owners call Tracker:Acquire(owner) / Tracker:Release(owner): the main window
--- while its Live or Applicants tab is visible, and the applicant panel while the Group
--- Finder is open. Events are only registered while someone holds it, so a closed window
+-- while its open tab shows your party or you host (UI:HoldTracker), and the applicant panel
+-- while the Group Finder is open. Events are only registered while someone holds it, so a closed window
 -- with the Group Finder shut costs nothing.
 --
 -- Midnight "Secret Values": nothing here uses combat-log data. Class/spec/role queries on
@@ -27,6 +27,7 @@ ns.Tracker = Tracker
 local DEBOUNCE_SECONDS = 0.35   -- GROUP_ROSTER_UPDATE arrives in bursts; coalesce them
 local INSPECT_INTERVAL = 1.5    -- seconds between NotifyInspect calls (server throttles)
 local INSPECT_TIMEOUT = 6       -- give up waiting on one INSPECT_READY after this
+local RETRY_SECONDS = 12        -- between rounds of asking again about members whose spec is unknown
 
 local specByGUID = {}           -- guid -> specID (from inspect)
 local specByName = {}           -- "Name-Realm" -> specID (from applicant data)
@@ -39,6 +40,8 @@ local inspectQueue = {}         -- guids waiting for inspection
 local inspectPending = nil      -- { guid, unit, started }
 local updateTimer = nil
 local inspectTimer = nil
+local retryTimer = nil
+local hiddenSpec = {}           -- guid -> true: inspected, but the game hid the answer (don't keep asking)
 
 local frame = CreateFrame("Frame")
 
@@ -82,7 +85,7 @@ local function FullName(unit)
     local okR, sr = pcall(issecretvalue, realm)
     if not okN or sn or not okR or sr then return nil end
   end
-  if type(name) ~= "string" or name == "" then return nil end
+  if type(name) ~= "string" or name == "" or name == (UNKNOWNOBJECT or "Unknown") then return nil end
   realm = CleanRealm(realm) or MyRealm()
   return realm and (name .. "-" .. realm) or name
 end
@@ -131,10 +134,12 @@ function Tracker:Release(owner)
   frame:UnregisterAllEvents()
   if updateTimer then updateTimer:Cancel(); updateTimer = nil end
   if inspectTimer then inspectTimer:Cancel(); inspectTimer = nil end
+  if retryTimer then retryTimer:Cancel(); retryTimer = nil end
+  wipe(hiddenSpec)
   inspectPending = nil
   wipe(inspectQueue)
   wipe(forceInspect); wipe(roleRecheck)
-  ns.state.autoDungeon = nil
+  ns.state.autoDungeon, ns.state.autoSource = nil, nil
   -- Nothing is listening anymore, so the roster would go stale: the next owner starts from an
   -- empty one instead of the previous group's (1.6.5, B3: a key could be saved with it).
   self.members, self.applicants, self.hosting, self.listedOther = {}, {}, false, false
@@ -143,7 +148,7 @@ end
 
 function Tracker:IsHeldBy(owner) return owners[owner] == true end
 
--- The main window's hold (Live and Applicants tabs).
+-- The main window's hold (UI:HoldTracker decides).
 function Tracker:Enable() self:Acquire("window") end
 function Tracker:Disable() self:Release("window") end
 
@@ -232,7 +237,7 @@ function Tracker:ProcessInspectQueue()
     local unit = UnitForGUID(guid)
     if unit and (not specByGUID[guid] or forceInspect[guid]) and CanInspect and CanInspect(unit) then
       forceInspect[guid] = nil
-      -- NotifyInspect / GetInspectSpecialization: long-standing, not protected.
+      -- NotifyInspect, then ns.API.GetInspectSpec on INSPECT_READY: not protected.
       -- Confirmed working in 12.1.0 (build 69933): party specs read via inspect.
       NotifyInspect(unit)
       inspectSerial = inspectSerial + 1
@@ -254,6 +259,40 @@ local function QueueInspect(guid, force)
   ScheduleInspect()
 end
 
+-- Ask again about members whose spec is still unknown: out of range or in another zone when their
+-- turn came, or an inspect that got no answer (API-3). One round every RETRY_SECONDS, up to four
+-- inspects INSPECT_INTERVAL apart; no timer runs once everyone is known, in combat (its end
+-- starts it again), or while nobody holds the tracker. With the Inspect window open a round is
+-- skipped.
+local function UnknownSpecs()
+  local out = {}
+  for _, m in ipairs(Tracker.members) do
+    if m.guid and not m.isPlayer and not specByGUID[m.guid] and not hiddenSpec[m.guid] then out[#out + 1] = m.guid end
+  end
+  return out
+end
+
+local ScheduleRetry
+function Tracker:RetryInspects()
+  if not self.enabled or ns.API.InCombat() then return end
+  if not InspectFrameOpen() then
+    for _, guid in ipairs(UnknownSpecs()) do QueueInspect(guid) end
+  end
+  ScheduleRetry()
+end
+
+function ScheduleRetry()
+  if retryTimer or not Tracker.enabled or #UnknownSpecs() == 0 then return end
+  retryTimer = C_Timer.NewTimer(RETRY_SECONDS, function()
+    retryTimer = nil
+    local ok, err = pcall(Tracker.RetryInspects, Tracker)   -- contained, as the timers above
+    if not ok then
+      Tracker.rescanErrors = (Tracker.rescanErrors or 0) + 1
+      Tracker.lastRescanError = tostring(err)
+    end
+  end)
+end
+
 ---------------------------------------------------------------------------
 -- Listing / applicants
 ---------------------------------------------------------------------------
@@ -261,6 +300,8 @@ end
 -- Confirmed working in 12.1.0 (build 69933): listing activity detected and matched. C_LFGList.HasActiveEntryInfo,
 -- C_LFGList.GetActiveEntryInfo (entry.activityIDs table since 10.2, activityID before),
 -- C_LFGList.GetActivityInfoTable(activityID).fullName.
+-- Kept after the listing ends (it does when your group fills, right before the key): see DetectDungeon.
+local lastListed
 local function DetectListingDungeon()
   if not (C_LFGList and C_LFGList.HasActiveEntryInfo) then return nil end
   local okHas, has = pcall(C_LFGList.HasActiveEntryInfo)
@@ -271,12 +312,35 @@ local function DetectListingDungeon()
   for _, id in ipairs(ids) do
     local okInfo, info = pcall(C_LFGList.GetActivityInfoTable, id)
     local key = ns.Dungeons:KeyForActivity(id, okInfo and info or nil)
-    if key then return key end
+    if key then lastListed = key; return key end
   end
+  lastListed = nil   -- a listing for something else
   return nil
 end
 
 function Tracker:DetectListingDungeon() return DetectListingDungeon() end
+
+-- The dungeon your group is on, as the game says it: your listing's first, else the one you're
+-- in, else the one your group was listed for until you leave it, list something else or enter
+-- another dungeon (1.8.0: the plan was gone the moment the group filled and the listing ended).
+-- Returns key, "listing" | "zone" | "listed"; nil with nothing detected or "auto dungeon" off in Settings.
+-- ns.state.autoDungeon is this answer, kept while somebody holds the tracker.
+function Tracker:DetectDungeon()
+  if ns.db.settings.liveAutoDungeon == false then return nil end
+  local key = DetectListingDungeon()
+  if key then return key, "listing" end
+  key = ns:CurrentInstanceDungeon()
+  if key then
+    if key ~= lastListed then lastListed = nil end
+    return key, "zone"
+  end
+  if lastListed and not (IsInGroup and IsInGroup()) then lastListed = nil end
+  if lastListed then return lastListed, "listed" end
+  return nil
+end
+local leftGroup = CreateFrame("Frame")
+leftGroup:RegisterEvent("GROUP_LEFT")
+leftGroup:SetScript("OnEvent", function() lastListed = nil end)
 
 -- What kind of listing you have (1.7.1): nil (none), "dungeon" (a Season dungeon, or an
 -- activity the game marks Mythic+) or "other" (a raid, quest, PvP or custom listing). Only a
@@ -317,6 +381,13 @@ function Tracker:ListingKind() return ListingKind() end
 -- A listing the host features work on (see ListingKind).
 function Tracker:HostingDungeon() return ListingKind() == "dungeon" end
 
+-- Whether an active listing is yours to run: you're alone, or you lead the group. (Only the leader
+-- lists a group; assistants exist in raids only.)
+function Tracker:LeadsListing()
+  if not (IsInGroup and IsInGroup()) or not UnitIsGroupLeader then return true end
+  return Readable(UnitIsGroupLeader("player")) == true
+end
+
 -- Confirmed working in 12.1.0 (build 69933), specID is the 16th return (a 17th boolean follows): C_LFGList.GetApplicants,
 -- C_LFGList.GetApplicantInfo(id) -> table{numMembers, applicationStatus,...},
 -- C_LFGList.GetApplicantMemberInfo(id, i) -> name, class, localizedClass, level, itemLevel,
@@ -329,6 +400,7 @@ local function ListingActivity()
   if not ok or type(entry) ~= "table" then return nil end
   return (entry.activityIDs and entry.activityIDs[1]) or entry.activityID
 end
+Tracker.ListingActivity = ListingActivity
 
 -- An applicant's best run of the listed dungeon this season (Blizzard's own data):
 -- C_LFGList.GetApplicantDungeonScoreForListing(applicantID, memberIndex, activityID) ->
@@ -416,8 +488,8 @@ function Tracker:Rescan()
         specID = Readable(ns.API.GetPlayerSpecID())
       else
         specID = guid and specByGUID[guid]
-        if not specID and GetInspectSpecialization then
-          local s = Readable(GetInspectSpecialization(unit))
+        if not specID then
+          local s = Readable(ns.API.GetInspectSpec(unit))
           if type(s) == "number" and s > 0 then specID = s end
         end
         if not specID then
@@ -472,6 +544,7 @@ function Tracker:Rescan()
     return (a.name or "") < (b.name or "")
   end)
   self.members = members
+  ScheduleRetry()
 
   -- Hosting = a dungeon listing; a raid, quest, PvP or custom listing is "listedOther" (1.7.1).
   local kind = ListingKind()
@@ -488,22 +561,15 @@ function Tracker:Rescan()
   end
   for id in pairs(firstSeen) do if not listed[id] then firstSeen[id] = nil end end
 
-  -- Auto dungeon for Live/Applicants: the listing first, else the dungeon you're in.
-  local auto, autoSource = nil, nil
-  if ns.db.settings.liveAutoDungeon ~= false then
-    auto = DetectListingDungeon()
-    if auto then autoSource = "listing"
-    else
-      auto = ns:CurrentInstanceDungeon()
-      if auto then autoSource = "zone" end
-    end
-  end
+  -- Auto dungeon for Live/Applicants.
+  local auto, autoSource = self:DetectDungeon()
   if auto ~= ns.state.autoDungeon or autoSource ~= ns.state.autoSource then
-    local changedKey = auto ~= ns.state.autoDungeon
     ns.state.autoDungeon, ns.state.autoSource = auto, autoSource
-    -- A new listing or a new dungeon: drop this session's manual Live pick so the
-    -- default follows the group again. Never touches the Builder pick.
-    if changedKey and auto then ns.state.liveDungeon = "AUTO" end
+    -- A new listing or a new dungeon: drop this session's manual Live pick so the default
+    -- follows the group again. New = not the one detected when it was picked: this also runs
+    -- when a tab or the window opens again, and the same dungeon found again isn't a change
+    -- (1.7.2, API-1). Never touches the Builder pick.
+    if auto and auto ~= ns.state.livePickDetected then ns.state.liveDungeon = "AUTO" end
     ns:Fire("DUNGEON_CHANGED")
   end
 
@@ -552,13 +618,13 @@ function Tracker:GetApplicantGroups()
   return groups
 end
 
--- Members as analysis input: { specID?, classFile, pending, label }
+-- Members as analysis input: { specID?, classFile, pending, label, guid?, full? }
 function Tracker:GetComp()
   local out = {}
   for i = 1, math.min(#self.members, ns.NUM_SLOTS) do
     local m = self.members[i]
     out[#out + 1] = { specID = m.specID, classFile = m.classFile, pending = m.pending, label = m.name, role = m.role,
-                      isPlayer = m.isPlayer, full = m.full }
+                      isPlayer = m.isPlayer, full = m.full, guid = m.guid }
   end
   return out
 end
@@ -573,8 +639,10 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     local unit = guid and UnitForGUID(guid)
     -- Another addon (or the Inspect window) inspected someone outside the group: nothing to do.
     if not unit and not (inspectPending and inspectPending.guid == guid) then return end
-    if unit and GetInspectSpecialization then
-      local s = Readable(GetInspectSpecialization(unit))
+    if unit then
+      local reads = Tracker.secretReads
+      local s = Readable(ns.API.GetInspectSpec(unit))
+      hiddenSpec[guid] = Tracker.secretReads ~= reads or nil   -- Readable counts what the game hides
       if type(s) == "number" and s > 0 then
         specByGUID[guid] = s
         if roleRecheck[guid] then roleRecheck[guid] = nil; roleChecked[guid] = s end
@@ -600,7 +668,9 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     Tracker:RequestUpdate()
   elseif event == "PLAYER_REGEN_ENABLED" then
     if #inspectQueue > 0 then ScheduleInspect() end
+    ScheduleRetry()
   else
+    if event == "PLAYER_ENTERING_WORLD" then wipe(hiddenSpec) end   -- another place, another answer
     Tracker:RequestUpdate()
   end
 end)
@@ -624,6 +694,7 @@ local specWatch = CreateFrame("Frame")
 Tracker.specWatch = specWatch
 Tracker.specWatchOK = pcall(specWatch.RegisterEvent, specWatch, "PLAYER_SPECIALIZATION_CHANGED") and true or false
 specWatch:SetScript("OnEvent", function(_, _, unit)
+  if Readable(unit) == "player" then ns:Fire("MY_SPEC_CHANGED"); return end
   local ok, err = pcall(Tracker.ForgetSpec, Tracker, unit)
   if not ok then
     Tracker.rescanErrors = (Tracker.rescanErrors or 0) + 1

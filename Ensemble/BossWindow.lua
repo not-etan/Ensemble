@@ -20,6 +20,8 @@ ns.BossWindow = BW
 local MIN_W, MIN_H, MAX_W, MAX_H = 250, 120, 760, 640
 BW.MIN_W, BW.MIN_H = MIN_W, MIN_H
 BW.FONT_MIN, BW.FONT_MAX = 9, 20
+-- How visible the window stays in combat, in percent: never low enough to disappear.
+BW.FADE_MIN, BW.FADE_MAX = 30, 95
 
 local ROLE_TAG = {
   ALL = "|cffb4b8c4ALL|r", TANK = "|cff6fa8ffTANK|r", HEAL = "|cff61cc78HEAL|r", DPS = "|cffee6161DPS|r",
@@ -124,6 +126,15 @@ local function ShortNames(owners, me)
   return t
 end
 
+-- The group's plan for a dungeon and your place in it; nil alone or before specs are read:
+-- nothing is "yours" then, and there are no names.
+local function GroupPlan(dk)
+  local plan, r = ns.BossCards:Plan(dk)
+  if not (plan and r and #r.members > 1) then return nil end
+  for idx, m in ipairs(r.members) do if m.isPlayer then return plan, idx end end
+  return nil
+end
+
 function BW:TrashRows(dk, i, role, all)
   local WT, BC, AS = ns.Walkthrough, ns.BossCards, ns.Assignments
   local HEX = Kit().HEX
@@ -133,11 +144,8 @@ function BW:TrashRows(dk, i, role, all)
   for _, x in ipairs(WT:LustAt(dk, st)) do
     rows[#rows + 1] = { kind = "lust", text = "Bloodlust" .. (x.use.note and (": " .. x.use.note) or " here") }
   end
-  -- The group's plan (your party, or just you). Alone, nothing is "yours": no names.
-  local plan, r = BC:Plan(dk)
-  local me
-  for idx, m in ipairs(r and r.members or {}) do if m.isPlayer then me = idx end end
-  local grouped = plan and r and #r.members > 1 and me ~= nil
+  local plan, me = GroupPlan(dk)
+  local grouped = plan ~= nil
   local rowOf = {}
   if grouped then
     for _, e in ipairs(AS:Rows(plan)) do rowOf[e.row.req.id] = e end
@@ -200,7 +208,7 @@ function BW:TrashRows(dk, i, role, all)
         local names = AS:OwnerNames(e, function(l) return UI.ShortLabel(AS.ShortName(l)) end)
         who = names and (" (" .. names .. (instead and (", instead of " .. AS.InsteadOf(e.kind, e.kind == "dispel" and e.row.type or nil)) or "") .. ")") or " (nobody)"
       end
-      more[#more + 1] = tag:lower() .. " " .. UI.ReqNames(q) .. who .. (isBackup and " [you back it up]" or "") .. (youCan and " [you can answer it]" or "")
+      more[#more + 1] = (tag:lower():gsub("^aoe", "AoE")) .. " " .. UI.ReqNames(q) .. who .. (isBackup and " [you back it up]" or "") .. (youCan and " [you can answer it]" or "")
     end
   end
   for _, x in ipairs(mine) do rows[#rows + 1] = x end
@@ -225,6 +233,19 @@ function BW:TrashRows(dk, i, role, all)
   rows[#rows + 1] = { kind = "next", text = HEX.muted .. "Next: |r" .. (boss and boss.name or "?") .. HEX.muted .. " \194\183 "
     .. (lust[1] and (lust[1].text:gsub("^Bloodlust: ", "Bloodlust ")) or "no Bloodlust planned") .. "|r" }
   return rows
+end
+
+-- That section for party chat: its critical and high casts with who takes each and what nobody
+-- covers (every role's, as a boss card's post), in your chat style. The rows are the page's own,
+-- so what you hid or moved is out or in here too. {} when there's nothing big to say.
+function BW:TrashLines(dk, i)
+  local WT = ns.Walkthrough
+  local st = WT and WT:TrashStep(dk, i)
+  local boss = ns.BossCards:Boss(dk, i)
+  if not (st and boss) then return {} end
+  local lust = {}
+  for _, x in ipairs(WT:LustAt(dk, st)) do lust[#lust + 1] = "Lust here" .. (x.use.note and (" (" .. x.use.note .. ")") or "") .. "." end
+  return ns.Assignments:SectionLines((GroupPlan(dk)), st.reqs, "[Ensemble] On the way to " .. boss.name .. " - ", ns.db.settings.chatStyle, lust)
 end
 
 ---------------------------------------------------------------------------
@@ -285,16 +306,27 @@ function BW:Build()
   self.next:SetPoint("LEFT", self.prev, "RIGHT", 2, 0)
   self.close = SmallBtn(head, "x", 20, "Close (reopen from the Dungeon tab or Settings > Boss cards)", function() BW:Hide(true) end)
   self.close:SetPoint("RIGHT", -4, 0)
+  -- The place in the order ("3/3") has its own text on the right, so a long name can't push it out.
+  self.page = head:CreateFontString(nil, "OVERLAY")
+  self.page:SetPoint("RIGHT", self.close, "LEFT", -6, 0)
+  self.page:SetJustifyH("RIGHT"); self.page:SetWordWrap(false)
   self.title = head:CreateFontString(nil, "OVERLAY")
-  self.title:SetPoint("LEFT", self.next, "RIGHT", 6, 0); self.title:SetPoint("RIGHT", self.close, "LEFT", -6, 0)
+  self.title:SetPoint("LEFT", self.next, "RIGHT", 6, 0); self.title:SetPoint("RIGHT", self.page, "LEFT", -6, 0)
   self.title:SetJustifyH("LEFT"); self.title:SetWordWrap(false)
+  -- A title without room is shortened or cut; the mouse on it shows it whole.
+  head:SetScript("OnEnter", function()
+    if BW.titleCut and GameTooltip then
+      GameTooltip:SetOwner(head, "ANCHOR_TOP"); GameTooltip:SetText(BW.titleFull, 1, 1, 1, 1, true); GameTooltip:Show()
+    end
+  end)
+  head:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
   self.head = head
 
   -- Footer: role filter, text size, edit, post, lock.
   local foot = CreateFrame("Frame", nil, f)
   foot:SetPoint("BOTTOMLEFT", 1, 1); foot:SetPoint("BOTTOMRIGHT", -1, 1); foot:SetHeight(20)
   self.roleBtn = SmallBtn(foot, "", 64, "Show only your role (and everyone's) lines, or every role", function()
-    local s = S(); s.showAll = not s.showAll; BW:Refresh()
+    local s = S(); s.showAll = not s.showAll; BW:Refresh(); BW:SyncSettings()
   end)
   self.roleBtn:SetPoint("LEFT", 4, 0)
   self.smaller = SmallBtn(foot, "A-", 24, "Smaller text", function() BW:SetFontSize((S().fontSize or 12) - 1) end)
@@ -356,12 +388,41 @@ function BW:SetFontSize(px)
   local s = S()
   s.fontSize = math.max(self.FONT_MIN, math.min(self.FONT_MAX, math.floor(tonumber(px) or 12)))
   self:Refresh()
+  self:SyncSettings()
+end
+
+-- The footer's role and text size buttons change settings that Settings > Boss cards shows too.
+function BW:SyncSettings()
+  if UI.currentTab == "settings" and UI.frame and UI.frame:IsShown() then UI:RefreshSettings() end
+end
+
+-- The title: `lead` .. `name` .. `tail`, `short` instead of `lead` when it doesn't fit. Drawn by
+-- the Layout that follows, and again whenever the window's width changes.
+function BW:SetTitle(lead, short, name, tail, page)
+  self.titleParts = { lead = lead, short = short, name = name, tail = tail }
+  self.titleFull = lead .. name .. tail .. (page and ("  " .. page) or "")
+  self.page:SetText(page and (Kit().HEX.muted .. page .. "|r") or "")
+end
+
+function BW:FitTitle()
+  local t = self.titleParts
+  if not t then return end
+  local muted = Kit().HEX.muted
+  local function fits(lead)
+    self.title:SetText((lead ~= "" and (muted .. lead .. "|r") or "") .. t.name .. (t.tail ~= "" and (muted .. t.tail .. "|r") or ""))
+    local okW, w = pcall(self.title.GetUnboundedStringWidth, self.title)
+    local room = self.title:GetWidth()
+    return not (okW and type(w) == "number" and type(room) == "number" and room > 0) or w <= room + 0.5
+  end
+  self.titleCut = not fits(t.lead)
+  if self.titleCut and t.short ~= t.lead then fits(t.short) end
 end
 
 -- Place rows top to bottom at the current width and text size.
 function BW:Layout()
   if not self.frame or not self.items then return end
   local K = Kit()
+  self:FitTitle()
   local px = (S() and S().fontSize) or 12
   local width = math.max(100, (self.scroll:GetWidth() or 300) - 4)
   local tagW = math.floor(px * 3.3 + 0.5)
@@ -400,6 +461,9 @@ function BW:Layout()
     row.tag:Hide(); row.text:Hide(); row.bar:Hide(); row.edge:Hide()
   end
   self.content:SetSize(width, math.max(1, y))
+  -- The scroll frame keeps its position when the rows get shorter or the window taller.
+  local max = math.max(0, y - (self.scroll:GetHeight() or 0))
+  if (self.scroll:GetVerticalScroll() or 0) > max then self.scroll:SetVerticalScroll(max) end
 end
 
 function BW:Refresh()
@@ -412,9 +476,13 @@ function BW:Refresh()
   local bosses = BC:Bosses(dk)
   local boss = bosses[i]
   local px = s.fontSize or 12
-  self.title:SetFont(K.FONT, px + 1, "")
+  -- Every page starts at its top: all of them share one scroll frame. A redraw of the same page
+  -- (someone joined, a kick changed hands) keeps your place.
+  local page = tostring(dk) .. ":" .. tostring(i) .. ":" .. phase
+  if page ~= self.pageShown then self.pageShown = page; self.scroll:SetVerticalScroll(0) end
+  self.title:SetFont(K.FONT, px + 1, ""); self.page:SetFont(K.FONT, px + 1, "")
   if not boss then
-    self.title:SetText(HEX.muted .. "No boss cards for this dungeon|r")
+    self:SetTitle("", "", "No boss cards for this dungeon", "")
     self.items = {}
     self.shownPhase = nil
     self:Layout()
@@ -425,13 +493,17 @@ function BW:Refresh()
   self.roleBtn:SetWidth(s.showAll and 64 or 92)
   self.shownPhase = phase
   local trash = phase == "trash"
-  -- Posting a trash section isn't offered (the Plan tab's posts cover the trash); Edit opens
-  -- the section's editor instead of the card's.
-  self.post:SetShown(not trash)
+  -- On a trash page Post sends that section (its hover text shows the exact lines; no button
+  -- when nothing there is critical or high) and Edit opens the section's editor.
+  local lines = trash and self:TrashLines(dk, i)
+  self.post:SetShown(not trash or #lines > 0)
+  self.post.tooltip = not trash and "Post this boss card to party chat"
+    or ("Post this section's critical and high casts, who takes each and what nobody covers.\n"
+      .. ((IsInGroup and IsInGroup()) and "Sends to party chat:\n" or "Not in a group, so this only prints it for you:\n") .. table.concat(lines, "\n"))
   self.edit.tooltip = trash and "Hide the trash your group skips, or move a row to another boss's section" or "Edit this boss card"
   self.prev.tooltip, self.next.tooltip = "Previous page (the trash before a boss, then the boss)", "Next page (the trash before a boss, then the boss)"
   if trash then
-    self.title:SetText(HEX.muted .. "On the way to |r" .. boss.name .. HEX.muted .. "  " .. BC:Position(dk, i) .. "/" .. #bosses .. "|r")
+    self:SetTitle("On the way to ", "To ", boss.name, "", BC:Position(dk, i) .. "/" .. #bosses)
     local items = {}
     for _, r in ipairs(self:TrashRows(dk, i, role, s.showAll)) do
       if r.kind == "lust" then
@@ -450,8 +522,8 @@ function BW:Refresh()
     return
   end
   local killed = inside and BC.state.killed and BC.state.killed[i]
-  self.title:SetText(boss.name .. HEX.muted .. "  " .. BC:Position(dk, i) .. "/" .. #bosses
-    .. (killed and "  (defeated)" or "") .. (BC:IsEdited(dk, i) and "  (edited)" or "") .. "|r")
+  self:SetTitle("", "", boss.name, (killed and "  (defeated)" or "") .. (BC:IsEdited(dk, i) and "  (edited)" or ""),
+    BC:Position(dk, i) .. "/" .. #bosses)
   local items = {}
   local firstJob, firstLine = true, true
   for _, r in ipairs(self:Rows(dk, i, role, s.showAll, inside)) do
@@ -472,20 +544,38 @@ function BW:Refresh()
   self:ApplyCombatFade()
 end
 
+-- The percent "Fade in combat" fades to (Settings > Boss cards), kept inside the slider's range.
+function BW:CombatAlpha()
+  local v = S() and S().combatAlpha or ns.DEFAULTS.settings.bossWindow.combatAlpha
+  return math.max(self.FADE_MIN, math.min(self.FADE_MAX, v))
+end
+
+-- `preview`: the mouse is on the setting's slider, so the open window shows what it does.
 function BW:ApplyCombatFade()
   if not self.frame then return end
   local s = S()
-  local fade = s and s.fadeInCombat ~= false and self.inCombat
-  self.frame:SetAlpha(fade and 0.35 or 1)
+  local fade = s and s.fadeInCombat ~= false and (self.inCombat or self.preview)
+  self.frame:SetAlpha(fade and self:CombatAlpha() / 100 or 1)
 end
 
 function BW:Post()
-  local dk, i = self:Current()
-  UI:SendLines(ns.BossCards:ChatLines(dk, i), "Boss card")
+  local dk, i, _, phase = self:Current()
+  if phase == "trash" then UI:SendLines(self:TrashLines(dk, i), "Trash section")
+  else UI:SendLines(ns.BossCards:ChatLines(dk, i), "Boss card") end
+end
+
+-- In combat right now, as the game says it: BOSS_COMBAT only tells when a fight starts or ends,
+-- and after a /reload in the middle of one it has already started.
+local function FightingNow()
+  if ns.API.InCombat() then return true end
+  if not UnitAffectingCombat then return false end
+  local ok, on = pcall(UnitAffectingCombat, "player")
+  return ok and ns.Tracker.Readable(on) == true
 end
 
 function BW:Show()
   self:Build()
+  self.inCombat = FightingNow()
   if ns.Tracker then ns.Tracker:Acquire("bosswindow") end
   self.frame:Show()
   self:Refresh()
@@ -507,6 +597,23 @@ function BW:IsShown() return self.frame and self.frame:IsShown() or false end
 function BW:Open(dk)
   if dk then self.view = { dk = dk } end   -- index unset: the first boss in your order
   self:Show()
+end
+
+-- Open it on one boss's card (the Dungeon tab's "> Open in the boss window"). In that dungeon
+-- the window turns to it; in another one it stays on the dungeon you're in, as OpenBossTip says.
+function BW:OpenBoss(dk, i)
+  local BC = ns.BossCards
+  self.view = { dk = dk, index = i }
+  if BC.state.dk == dk then BC:Show(i) end
+  self:Show()
+end
+
+function BW:OpenBossTip(dk)
+  local here = ns.BossCards.state.dk
+  if here and here ~= dk then
+    return "You're in " .. ns.Dungeons.list[here].name .. ", so the window shows that dungeon until you leave it."
+  end
+  return "Shows this card in the boss window."
 end
 
 ---------------------------------------------------------------------------
@@ -532,12 +639,15 @@ function BW:QueueRefresh()
   end)
 end
 ns:On("BOSS_CARD_CHANGED", function() BW:QueueRefresh() end)
+-- The pull starts the card at its top, also when you had read it to the end before.
+ns:On("BOSS_PULLED", function() BW.pageShown = nil; BW:QueueRefresh() end)
 ns:On("BOSS_NOTES_CHANGED", function()
   BW:QueueRefresh()
   if UI.currentTab == "dungeons" and UI.QueueRefresh then UI:QueueRefresh() end
 end)
 ns:On("LIVE_ROSTER_CHANGED", function() BW:QueueRefresh() end)
-ns:On("SETTINGS_CHANGED", function() BW:QueueRefresh() end)
+ns:On("SETTINGS_CHANGED", function() BW:ApplyGeometry(); BW:QueueRefresh() end)   -- a reset also moves it back
+ns:On("DUNGEON_CHANGED", function() BW:QueueRefresh() end)   -- the key level, and your key's dungeon outside one
 ns:On("BOSS_COMBAT", function(on) BW.inCombat = on; BW:ApplyCombatFade() end)
 ns:On("LUST_CHANGED", function() BW:QueueRefresh() end)
 ns:On("BOSS_ORDER_CHANGED", function() BW:QueueRefresh() end)
@@ -545,7 +655,7 @@ ns:On("ASSIGNMENTS_CHANGED", function() BW:QueueRefresh() end)
 ns:On("TRASH_CHANGED", function() BW:QueueRefresh() end)
 
 ---------------------------------------------------------------------------
--- Editor (shared by the window and the Dungeons tab)
+-- Editor (shared by the window and the Dungeon tab)
 ---------------------------------------------------------------------------
 function UI:OpenBossEditor(dk, i)
   local BC = ns.BossCards
@@ -560,6 +670,17 @@ function UI:OpenBossEditor(dk, i)
     e:SetSize(520, 330); e:SetPoint("CENTER"); e:SetFrameStrata("DIALOG")
     e:SetMovable(true); e:EnableMouse(true); e:RegisterForDrag("LeftButton")
     e:SetScript("OnDragStart", e.StartMoving); e:SetScript("OnDragStop", e.StopMovingOrSizing)
+    -- Text you typed is never thrown away without your say: closed with Escape or turned to another
+    -- boss, the card keeps it for this session. Save and Cancel settle it.
+    e.drafts, e.dk = {}, false
+    function e:KeepDraft()
+      if not self.dk then return false end
+      local text = self.edit:GetText()
+      self.drafts[self.dk .. ":" .. self.i] = text ~= self.loaded and text or nil
+      return text ~= self.loaded
+    end
+    function e:Done() self.loaded = self.edit:GetText(); self:Hide() end
+    e:SetScript("OnHide", function() e:KeepDraft() end)
     e.title = K.Text(e, 13, C.text); e.title:SetPoint("TOPLEFT", 12, -10); e.title:SetPoint("RIGHT", -12, 0)
     e.title:SetWordWrap(false)
     e.help = K.Text(e, 10, C.muted); e.help:SetPoint("TOPLEFT", 12, -30); e.help:SetPoint("RIGHT", -12, 0)
@@ -568,6 +689,7 @@ function UI:OpenBossEditor(dk, i)
     local box = CreateFrame("Frame", nil, e, "BackdropTemplate")
     K.Skin(box, C.panel, C.border)
     box:SetPoint("TOPLEFT", 12, -60); box:SetPoint("BOTTOMRIGHT", -12, 44)
+    e.box = box
     local sf = CreateFrame("ScrollFrame", nil, box, "UIPanelScrollFrameTemplate")
     sf:SetPoint("TOPLEFT", 6, -6); sf:SetPoint("BOTTOMRIGHT", -26, 6)
     local eb = CreateFrame("EditBox", nil, sf)
@@ -575,12 +697,12 @@ function UI:OpenBossEditor(dk, i)
     eb:SetScript("OnEscapePressed", function() e:Hide() end)
     sf:SetScrollChild(eb)
     e.edit = eb
-    e.note = K.Text(e, 10, C.warn); e.note:SetPoint("BOTTOMLEFT", 12, 16); e.note:SetWordWrap(false)
+    e.note = K.Text(e, 10, C.warn); e.note:SetPoint("BOTTOMLEFT", 12, 40); e.note:SetWidth(496)   -- over the buttons
     e.save = K.Button(e, "Save", 80, 24, function()
-      BC:SetEdit(e.dk, e.i, e.edit:GetText()); e:Hide()
+      BC:SetEdit(e.dk, e.i, e.edit:GetText()); e:Done()
     end)
     e.save:SetPoint("BOTTOMRIGHT", -12, 10)
-    e.cancel = K.Button(e, "Cancel", 80, 24, function() e:Hide() end)
+    e.cancel = K.Button(e, "Cancel", 80, 24, function() e:Done() end)
     e.cancel:SetPoint("RIGHT", e.save, "LEFT", -6, 0)
     e.reset = K.Button(e, "Reset to default", 130, 24, function()
       e.edit:SetText(BC:DefaultText(e.dk, e.i))
@@ -589,12 +711,23 @@ function UI:OpenBossEditor(dk, i)
     if UISpecialFrames then table.insert(UISpecialFrames, "EnsembleBossEditor") end
     self.bossEditor = e
   end
+  local kept
+  if e:IsShown() and e:KeepDraft() and not (e.dk == dk and e.i == i) then kept = BC:Boss(e.dk, e.i) end
   e.dk, e.i = dk, i
   local _, edited, changed = BC:Lines(dk, i)
+  local draft = e.drafts[dk .. ":" .. i]
   e.title:SetText("Edit boss card: " .. boss.name .. HEX.muted .. "  (" .. (ns.Dungeons.list[dk] and ns.Dungeons.list[dk].name or dk) .. ")|r")
-  e.note:SetText(changed and "The built-in card has been updated since you edited this one. Reset to see the new version."
-    or (edited and HEX.muted .. "Your edited version. Reset to default to undo.|r" or ""))
+  local notes = {}
+  if kept then notes[1] = HEX.muted .. "What you typed for " .. kept.name .. " is kept, not saved: open that card again to finish it.|r" end
+  if draft then notes[#notes + 1] = "This is what you typed before, not saved yet. Cancel drops it." end
+  if changed then notes[#notes + 1] = "The built-in card has been updated since you edited this one. Reset to see the new version."
+  elseif edited then notes[#notes + 1] = HEX.muted .. "Your edited version. Reset to default to undo.|r" end
+  e.note:SetText(table.concat(notes, "\n"))
+  -- The text box ends above the note, however many lines it takes.
+  e.box:SetPoint("BOTTOMRIGHT", -12, #notes > 0 and (40 + (e.note:GetStringHeight() or 12) + 6) or 44)
   e.edit:SetText(BC:EditText(dk, i))
+  e.loaded = e.edit:GetText()
+  if draft then e.edit:SetText(draft) end
   e:Show()
   e.edit:SetFocus()
 end

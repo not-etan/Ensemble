@@ -22,6 +22,39 @@ function Verify.IsNameField(k)
     or l:find("activity", 1, true) or l:find("map", 1, true) or l:find("zone", 1, true))
 end
 
+-- A class, spec or role as the game writes it: the only text from another player's data that a
+-- report may show.
+local function KitWord(s)
+  if s == "" or s == "TANK" or s == "HEALER" or s == "DAMAGER" or s == "NONE" then return true end
+  for classFile, c in pairs(ns.UD.classes) do
+    if s == classFile or s == c.name or s == ns.UD:ClassName(classFile) then return true end
+  end
+  for id, p in pairs(ns.UD.specs) do
+    if s == p.name or s == ns.UD:SpecName(id) then return true end
+  end
+  return false
+end
+
+-- One value of another player's data (an applicant, a listing's member) for a line that's pasted
+-- in public. Numbers and yes/no print as they are; text prints only when it's a class, a spec or
+-- a role (by its field name `k`, or by the text itself). A name, a listing title, a note or a
+-- comment never prints, whatever field a later patch puts it in.
+function Verify.SafeValue(v, k)
+  if v ~= nil and issecretvalue then
+    local ok, secret = pcall(issecretvalue, v)
+    if not ok or secret then return "<hidden>" end
+  end
+  local t = type(v)
+  if t == "nil" or t == "number" or t == "boolean" then return tostring(v) end
+  if t ~= "string" then return "<" .. t .. ">" end
+  if k ~= nil then
+    if Verify.IsNameField(k) then return "<name>" end
+    local l = tostring(k):lower()
+    if l:find("spec", 1, true) or l:find("class", 1, true) or l:find("role", 1, true) then return v end
+  end
+  return KitWord(v) and v or "<text>"
+end
+
 local lines, counts, sections
 local function Util_Count(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
 
@@ -30,6 +63,9 @@ local function Util_Count(t) local n = 0 for _ in pairs(t) do n = n + 1 end retu
 -- that something exists, so the report counts it (as that many) instead of printing it; false =
 -- always printed; nil = decided by Verify.Folds.
 local function Add(status, text, fold)
+  -- One value the game hides (a secret) makes the whole line one, and reading that would lose the
+  -- report: say so instead.
+  if ns.ListingFit.Hidden(text) then text = "(hidden by the game right now)" end
   counts[status] = (counts[status] or 0) + 1
   lines[#lines + 1] = string.format("[%s] %s", status, text)
   local sec = sections[#sections]
@@ -42,6 +78,7 @@ local function Section(title, word)
   sections[#sections + 1] = { title = title, word = word or "present", items = {} }
 end
 local function Note(text)
+  if ns.ListingFit.Hidden(text) then text = "(hidden by the game right now)" end
   lines[#lines + 1] = "      " .. text
   local sec = sections[#sections]
   if sec then sec.items[#sec.items + 1] = { status = "NOTE", text = text } end
@@ -91,10 +128,12 @@ end
 ---------------------------------------------------------------------------
 -- Checks
 ---------------------------------------------------------------------------
+-- An entry that is a list: the new name first, then the one it replaces; either will do.
 local API_FUNCTIONS = {
   -- spec detection
   "C_SpecializationInfo.GetSpecialization", "C_SpecializationInfo.GetSpecializationInfo",
-  "GetSpecializationInfoByID", "GetInspectSpecialization", "NotifyInspect", "CanInspect", "ClearInspectPlayer",
+  "GetSpecializationInfoByID", { "C_SpecializationInfo.GetInspectSpecialization", "GetInspectSpecialization" },
+  "NotifyInspect", "CanInspect", "ClearInspectPlayer",
   "GetSpecializationInfoForClassID", "GetNumSpecializationsForClassID",
   -- group finder
   "C_LFGList.HasActiveEntryInfo", "C_LFGList.GetActiveEntryInfo", "C_LFGList.GetActivityInfoTable",
@@ -118,8 +157,11 @@ local function CheckAPIs()
   Section("Client functions")
   local missing = 0
   for _, path in ipairs(API_FUNCTIONS) do
-    if type(Lookup(path)) ~= "function" then
-      Add("FAIL", "missing: " .. path); missing = missing + 1
+    local names = type(path) == "table" and path or { path }
+    local found = false
+    for _, name in ipairs(names) do found = found or type(Lookup(name)) == "function" end
+    if not found then
+      Add("FAIL", "missing: " .. table.concat(names, " / ")); missing = missing + 1
     end
   end
   if missing == 0 then Add("OK", #API_FUNCTIONS .. " functions present", #API_FUNCTIONS)
@@ -153,9 +195,11 @@ local function CheckAPIs()
                    "LFG_LIST_ACTIVE_ENTRY_UPDATE", "LFG_LIST_APPLICANT_LIST_UPDATED",
                    "LFG_LIST_APPLICANT_UPDATED", "LFG_LIST_SEARCH_RESULTS_RECEIVED", "PLAYER_ENTERING_WORLD",
                    "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "ZONE_CHANGED_NEW_AREA",
-                   "CHALLENGE_MODE_START", "CHALLENGE_MODE_COMPLETED", "CHALLENGE_MODE_RESET",
+                   "CHALLENGE_MODE_START", "CHALLENGE_MODE_COMPLETED",
                    "CHALLENGE_MODE_MAPS_UPDATE", "BAG_UPDATE_DELAYED", "MYTHIC_PLUS_CURRENT_AFFIX_UPDATE",
-                   "TRAIT_CONFIG_UPDATED", "ENCOUNTER_START", "ENCOUNTER_END", "SCENARIO_CRITERIA_UPDATE" }
+                   "TRAIT_CONFIG_UPDATED", "ENCOUNTER_START", "ENCOUNTER_END", "SCENARIO_CRITERIA_UPDATE",
+                   "LFG_LIST_SEARCH_RESULT_UPDATED", "CHALLENGE_MODE_DEATH_COUNT_UPDATED",
+                   "INSTANCE_ABANDON_VOTE_FINISHED", "GROUP_LEFT" }
   for _, ev in ipairs(EVENTS) do
     if not pcall(probe.RegisterEvent, probe, ev) then bad[#bad + 1] = ev end
   end
@@ -273,7 +317,9 @@ local function CheckSpellTable(label, tbl, nameCheck)
       missing[#missing + 1] = name .. " = " .. id
     else
       local real = SpellName(id)
-      if nameCheck and english and real and real:lower() ~= name:lower() then
+      -- "Light Bolt (Radiant Spellsower)": the caster is ours, not part of the spell's name.
+      local bare = name:gsub("%s*%(.-%)$", "")
+      if nameCheck and english and real and real:lower() ~= bare:lower() then
         renamed[#renamed + 1] = string.format("%s = %d is \"%s\" in game", name, id, real)
       else
         ok = ok + 1
@@ -289,6 +335,7 @@ end
 local function CheckSpells()
   Section("Spell IDs (icons and tooltips)")
   CheckSpellTable("class", ns.UD.SPELL_IDS, true)
+  for specID, ids in pairs(ns.UD.SPEC_SPELL_IDS) do CheckSpellTable(ns.UD:SpecName(specID), ids, true) end
   local buffs = {}
   for _, b in ipairs(ns.UD.BUFFS) do buffs[b.name] = b.spell end
   CheckSpellTable("raid buff", buffs, false)  -- buff names differ from cast names (e.g. Skyfury)
@@ -297,6 +344,150 @@ local function CheckSpells()
     local d = ns.Dungeons.list[key]
     if d.spellIds then CheckSpellTable(d.name, d.spellIds, true) end
   end
+end
+
+---------------------------------------------------------------------------
+-- Your cooldowns (1.8.0): the kick, dispel, purge and soothe cooldowns the plan counts with
+-- (UD:Cooldown) against the game's, for the abilities you know. Two numbers from the client:
+--   GetSpellBaseCooldown(spellID) -> cooldown, global cooldown (ms), "unmodified" (Warcraft Wiki,
+--     listed for 12.1.7 with no secret mark): the spell's own value, which is what the addon's
+--     table holds. 0 for a spell on charges.
+--   C_TooltipInfo.GetSpellByID(spellID, isPet) -> the tooltip's lines, one of them "15 sec
+--     cooldown": what you have now, talents, haste and your spec's own value included. Read
+--     through the game's own SPELL_RECAST_TIME_* texts, so in any language.
+--   For charges, C_Spell.GetSpellCharges(spellID).cooldownDuration (0 while nothing recharges).
+-- C_Spell.GetSpellCooldown isn't used: its duration is 0 unless the spell is on cooldown, and it's
+-- hidden in combat, encounters and keys.
+-- Neither number alone settles it (a talent shortens the tooltip's, a spec's own value may not be
+-- in the base), so one that agrees is enough, and a difference a talent could explain is
+-- "couldn't check", never a warning. Not confirmed in game yet.
+---------------------------------------------------------------------------
+-- A number the game gave, or nil and why not.
+local function PlainNumber(v)
+  if v ~= nil and issecretvalue then
+    local ok, secret = pcall(issecretvalue, v)
+    if not ok or secret then return nil, "hidden right now" end
+  end
+  if type(v) ~= "number" then return nil, "not given" end
+  return v
+end
+
+-- "%.3g sec cooldown" -> "^([%d%.,]+) sec cooldown$"
+local RECAST = {
+  { "SPELL_RECAST_TIME_SEC", 1, "%.3g sec cooldown" }, { "SPELL_RECAST_TIME_MIN", 60, "%.3g min cooldown" },
+  { "SPELL_RECAST_TIME_CHARGES_SEC", 1, "%.3g sec recharge" }, { "SPELL_RECAST_TIME_CHARGES_MIN", 60, "%.3g min recharge" },
+}
+local function TooltipCooldown(id, isPet)
+  local get = Lookup("C_TooltipInfo.GetSpellByID")
+  if not get then return nil end
+  local ok, data = pcall(get, id, isPet or nil)
+  if not ok or type(data) ~= "table" or type(data.lines) ~= "table" then return nil end
+  for _, line in ipairs(data.lines) do
+    for _, field in ipairs({ "rightText", "leftText" }) do
+      local text = line[field]
+      local secret = false
+      if text ~= nil and issecretvalue then
+        local okS, is = pcall(issecretvalue, text)
+        secret = not okS or is
+      end
+      if not secret and type(text) == "string" then
+        text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+        for _, r in ipairs(RECAST) do
+          local form = type(_G[r[1]]) == "string" and _G[r[1]] or r[3]
+          local a, b = form:find("%%[%d%$%.]*%a")
+          if a then
+            local function lit(t) return (t:gsub("%p", "%%%0")) end
+            local n = text:match("^%s*" .. lit(form:sub(1, a - 1)) .. "([%d%.,]+)" .. lit(form:sub(b + 1)) .. "%s*$")
+            n = n and tonumber((n:gsub(",", ".")))
+            if n then return n * r[2] end
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+
+-- What the addon's number is worth. ours: UD:Cooldown's; base: the spell's own; now: what you have
+-- right now (either may be nil); own: the addon keeps this number for your spec alone.
+-- Returns "match", "differs" or "unknown", and why it's unknown.
+function Verify.CompareCooldown(ours, base, now, own)
+  local function same(a) return a ~= nil and math.abs(a - ours) < 0.5 end
+  if same(now) then return "match" end
+  -- Longer than the addon counts on: nothing in the table's terms explains it.
+  if now and now > ours then return "differs" end
+  if same(base) then return "match" end   -- now is unread, or shorter: a talent, haste
+  if base == nil then return "unknown", now and string.format("%g s now, which a talent could explain", now) or nil end
+  if own and now == nil then return "unknown", string.format("the spell's own is %g s, and your spec's can't be read", base) end
+  return "differs"
+end
+
+local COOLDOWN_KEYS = { "interrupt", "dispel_magic", "dispel_curse", "dispel_poison", "dispel_disease", "dispel_bleed", "purge", "soothe" }
+local function CheckCooldowns()
+  Section("Your cooldowns", "match the game")
+  local UD = ns.UD
+  local specID = ns.API.GetPlayerSpecID()
+  local p = UD:GetSpec(specID)
+  if not p then Add("SKIP", "Your cooldowns: your spec isn't known, not checked"); return end
+  local function known(id, pet)
+    if not pet then return ns.ListingFit.KnowsSpell(id) end
+    local bank = Lookup("Enum.SpellBookSpellBank.Pet")
+    local fn = Lookup("C_SpellBook.IsSpellKnown")
+    local ok, yes
+    if fn and bank then ok, yes = pcall(fn, id, bank)
+    elseif IsSpellKnown then ok, yes = pcall(IsSpellKnown, id, true) end
+    if ok then return yes and true or false end
+    return nil
+  end
+  local matched, unknown, missing, seen = 0, {}, {}, {}
+  for _, key in ipairs(COOLDOWN_KEYS) do
+    for _, e in ipairs(p.caps[key] or {}) do
+      -- "Improved Purify" is Purify's cooldown.
+      local name = UD.COOLDOWN_GROUP[e.name] or e.name
+      local id = UD:SpellID(name, specID)
+      if id and not seen[id] then
+        seen[id] = true
+        local ours = UD:Cooldown(e.name, key, specID)
+        local label = string.format("%s (%d)", name, id)
+        local okK, has = pcall(known, id, e.pet)
+        if okK and has == nil then unknown[#unknown + 1] = label .. ": the game doesn't say if you know it"
+        elseif not (okK and has) then missing[#missing + 1] = name
+        else
+          local base, why
+          if type(GetSpellBaseCooldown) == "function" then
+            local ok, ms = pcall(GetSpellBaseCooldown, id)
+            if ok then base, why = PlainNumber(ms) else why = "refused" end
+          else why = "GetSpellBaseCooldown isn't there" end
+          base = base and base / 1000
+          local okT, now = pcall(TooltipCooldown, id, e.pet)
+          if not okT then now = nil end
+          local get = Lookup("C_Spell.GetSpellCharges")
+          local okC, charges = false, nil
+          if get then okC, charges = pcall(get, id) end
+          local onCharges = okC and type(charges) == "table" and (PlainNumber(charges.maxCharges) or 0) > 1
+          if onCharges then
+            now = now or PlainNumber(charges.cooldownDuration)
+            if now == 0 then now = nil end
+            why = "on charges"
+          end
+          -- 0 is a real answer only for an ability the addon also has at 0.
+          if base == 0 and (ours > 0 or onCharges) then base, why = nil, why or "the game says 0" end
+          local verdict, reason = Verify.CompareCooldown(ours, base, now, (UD.SPEC_COOLDOWNS[specID] or {})[e.name] ~= nil)
+          if verdict == "match" then matched = matched + 1
+          elseif verdict == "unknown" then unknown[#unknown + 1] = label .. ": " .. (reason or why or "not given")
+          else
+            local theirs = {}
+            if now then theirs[#theirs + 1] = string.format("%g s for you now", now) end
+            if base then theirs[#theirs + 1] = string.format("%g s without talents", base) end
+            Add("WARN", string.format("%s: the addon has %g s, the game %s", label, ours, table.concat(theirs, ", ")))
+          end
+        end
+      end
+    end
+  end
+  if matched > 0 then Add("OK", string.format("%d cooldown%s the plan counts on match the game", matched, matched == 1 and "" or "s"), matched) end
+  if #unknown > 0 then Add("INFO", "couldn't check " .. table.concat(unknown, "; ")) end
+  if #missing > 0 then Add("INFO", "not checked, you don't know them right now: " .. table.concat(missing, ", ")) end
 end
 
 local function CheckDungeons()
@@ -351,7 +542,14 @@ local function CheckDungeons()
     Add("WARN", "C_ChallengeMode.GetActiveKeystoneInfo missing: inside another player's key the level isn't known (set it on Applicants)")
   else
     local okK, rk, rl, ra = pcall(ns.ActiveKey, ns)
-    if okK and rk then
+    local away = ns.History:Away()
+    if away then
+      -- What the game says about a key you're outside of isn't documented: this line settles it.
+      local okA, id = pcall(C_ChallengeMode.GetActiveChallengeMapID)
+      Add("INFO", string.format("running key: you stepped out of %s %s (not finished); out here the game %s an active key",
+        away.key and DD.list[away.key] and DD.list[away.key].name or "an unknown dungeon", "+" .. tostring(away.level or "?"),
+        (okA and id) and "still shows" or "doesn't show"))
+    elseif okK and rk then
       Add(rl and "OK" or "WARN", string.format("running key: %s %s, affix IDs %s", DD.list[rk].name,
         rl and ("+" .. rl) or "level not readable (hidden by the game?)", (ra and #ra > 0) and table.concat(ra, ", ") or "none read"))
     elseif not okK then
@@ -448,12 +646,7 @@ local function CheckHistory()
   local hasClock = type(rawget(_G, "GetWorldElapsedTime")) == "function"
   Add(hasClock and "OK" or "WARN", "GetWorldElapsedTime " .. (hasClock and "present (the key's timer for splits)"
     or "missing: no split times"))
-  local inKey = false
-  if C_ChallengeMode and C_ChallengeMode.GetActiveChallengeMapID then
-    local ok, id = pcall(C_ChallengeMode.GetActiveChallengeMapID)
-    inKey = ok and id and true or false
-  end
-  if not inKey then
+  if not ns:InKey() then
     Add("SKIP", "boss splits: not inside a key, not checked")
   else
     local before = H.secretReads or 0
@@ -553,7 +746,7 @@ local function CheckGroupFinder()
         if total == 1 then
           -- The first return is the applicant's name: never in a report people paste in public.
           local shown = { "<name>" }
-          for i = 3, #res do shown[#shown + 1] = tostring(res[i]) end
+          for i = 3, #res do shown[#shown + 1] = Verify.SafeValue(res[i]) end
           Note("first applicant returns: " .. table.concat(shown, " | "))
         end
       end
@@ -665,9 +858,9 @@ local function CheckFill()
   elseif okH and has then
     local okE, entry = pcall(C_LFGList.GetActiveEntryInfo)
     if okE and type(entry) == "table" then
-      local r, i = entry.requiredDungeonScore, entry.requiredItemLevel
-      Add((r ~= nil or i ~= nil) and "OK" or "INFO", string.format("listing minimums: rating %s, item level %s%s", tostring(r), tostring(i),
-        (r == nil and i == nil) and " (none set, or the fields are named differently: \"From my listing\" finds nothing)" or ""))
+      local r, i = Verify.SafeValue(entry.requiredDungeonScore), Verify.SafeValue(entry.requiredItemLevel)
+      Add((r ~= "nil" or i ~= "nil") and "OK" or "INFO", string.format("listing minimums: rating %s, item level %s%s", r, i,
+        (r == "nil" and i == "nil") and " (none set, or the fields are named differently: \"From my listing\" finds nothing)" or ""))
     end
   else
     Add("SKIP", "listing minimums: not hosting, not checked")
@@ -718,6 +911,23 @@ local function CheckFill()
         tostring(plan.level), plan.leaves or 0, plan.checked or 0, #plan.skipped,
         plan.status == "ready" and (", " .. #plan.picks .. " to invite") or (plan.blocking and (": " .. plan.blocking) or "")))
     end
+    -- Does the game give the spec an applicant is in, or the one for the role they signed up as?
+    -- Not known: Ensemble plans by the spec, so a difference here would settle it. Counts only.
+    local known, off, pairsSeen = 0, 0, {}
+    for _, a in ipairs(ns.Tracker.applicants or {}) do
+      local sp = a.specID and ns.UD:GetSpec(a.specID)
+      local role = ns.Tracker.Readable(a.role)
+      if sp and (role == "TANK" or role == "HEALER" or role == "DAMAGER") then
+        known = known + 1
+        if role ~= sp.role then
+          local W = { TANK = "tank", HEALER = "healer", DAMAGER = "DPS" }
+          off = off + 1
+          pairsSeen[#pairsSeen + 1] = W[role] .. " in a " .. W[sp.role] .. " spec"
+        end
+      end
+    end
+    table.sort(pairsSeen)
+    Add("INFO", string.format("applied in another role than their spec's: %d of %d%s", off, known, off > 0 and (" (" .. table.concat(pairsSeen, ", ") .. ")") or ""))
     Add("INFO", "Auto-fill " .. (FG.armed and "armed for this listing" or "off for this listing"))
   end
 end
@@ -775,12 +985,16 @@ local function CheckSearch()
   local tested, specKnown, specTotal, dungeonHits, firstShown = 0, 0, 0, 0, false
   local titleLevels, titleBlocked = 0, 0
   local titleNil, titleEmpty, titleText, titleCoded = 0, 0, 0, 0
+  local hidden = 0
   for _, id in ipairs(list) do
     if tested >= 10 then break end
     tested = tested + 1
     local key = LFt:DungeonFor(id)
     if key then dungeonHits = dungeonHits + 1 end
     local okI, rinfo = pcall(C_LFGList.GetSearchResultInfo, id)
+    local secret = okI and LFt.Hidden(rinfo)
+    if secret then rinfo = nil end
+    if secret or (okI and rinfo ~= nil and not LFt.ResultInfo(id)) then hidden = hidden + 1 end
     local lvl, why = LFt:LevelFromTitle(okI and rinfo or nil)
     if lvl then titleLevels = titleLevels + 1 elseif why == "encoded" then titleCoded = titleCoded + 1 elseif why then titleBlocked = titleBlocked + 1 end
     if not why then
@@ -790,9 +1004,10 @@ local function CheckSearch()
       elseif type(nm) == "string" and nm:find("|K", 1, true) then titleCoded = titleCoded + 1
       else
         titleText = titleText + 1
-        -- One sample, escaped, so the report shows what a "readable" title looks like.
+        -- A listing's title is another player's text: its length only, never the words (it can
+        -- hold a name).
         if titleText == 1 then
-          Note(string.format("sample title (%d chars): %s", #nm, (nm:sub(1, 40):gsub("|", "||"))))
+          Note(string.format("first readable title: %d characters (left out of the report)", #nm))
         end
       end
     end
@@ -805,7 +1020,7 @@ local function CheckSearch()
       local okP, info = pcall(C_LFGList.GetSearchResultPlayerInfo, id, 1)
       if okP and type(info) == "table" then
         local keys = {}
-        for k, v in pairs(info) do keys[#keys + 1] = tostring(k) .. "=" .. (Verify.IsNameField(k) and "<name>" or tostring(v)) end
+        for k, v in pairs(info) do keys[#keys + 1] = tostring(k) .. "=" .. Verify.SafeValue(v, k) end
         table.sort(keys)
         Note("first member fields: " .. table.concat(keys, ", "))
         firstShown = true
@@ -820,6 +1035,10 @@ local function CheckSearch()
         Add("FAIL", "evaluating result " .. id .. " errored: " .. tostring(res))
       end
     end
+  end
+  if hidden == tested then
+    Add("SKIP", "search results: hidden by the game right now (during a key or a boss fight), not checked")
+    return
   end
   Add(dungeonHits > 0 and "OK" or "WARN", string.format("Season dungeons recognized in %d of %d results checked", dungeonHits, tested))
   -- Informational only: listing fit is designed to work without the title (dungeon needs
@@ -848,7 +1067,7 @@ local function CheckGroup()
   Add(pending == 0 and "OK" or "WARN", string.format("party specs read: %d known, %d pending%s", known, pending,
     pending > 0 and " (inspects finish over a few seconds)" or ""))
   -- In-key checks: roster reads the game hid (secret values) and roster scans that errored.
-  local inKey = C_ChallengeMode and C_ChallengeMode.GetActiveChallengeMapID and select(2, pcall(C_ChallengeMode.GetActiveChallengeMapID))
+  local inKey = ns:InKey()
   local hidden, errs = T.secretReads or 0, T.rescanErrors or 0
   if hidden > 0 then
     Add("WARN", string.format("party reads hidden by the game (secret values): %d since login; those members show as spec pending", hidden))
@@ -920,9 +1139,11 @@ local function CheckBosses()
   elseif next(BC.eventsOK) == nil then Add("WARN", "boss events not registered yet")
   else Add("OK", "encounter events accepted (window follows boss pulls and kills)") end
   -- 1.7.0: the window shows the trash on the way to a boss; a fight already running when you
-  -- arrive (a /reload) is read from IsEncounterInProgress.
-  if rawget(_G, "IsEncounterInProgress") then Add("OK", "IsEncounterInProgress present (a /reload mid-fight opens on the boss card)")
-  else Add("WARN", "IsEncounterInProgress missing: after a /reload mid-fight the boss window shows the trash section until the next pull") end
+  -- arrive (a /reload) is read from ns.API.EncounterInProgress (the new function, else the old one).
+  local running = Lookup("C_InstanceEncounter.IsEncounterInProgress") and "C_InstanceEncounter.IsEncounterInProgress"
+    or (rawget(_G, "IsEncounterInProgress") and "IsEncounterInProgress")
+  if running then Add("OK", running .. " present (a /reload mid-fight opens on the boss card)")
+  else Add("WARN", "C_InstanceEncounter.IsEncounterInProgress / IsEncounterInProgress missing: after a /reload mid-fight the boss window shows the trash section until the next pull") end
   do
     local WT = ns.Walkthrough
     local pages, sections = 0, 0
@@ -1072,6 +1293,7 @@ function Verify:Build()
   Try("client functions", CheckAPIs)
   Try("specs", CheckSpecs)
   Try("spell IDs", CheckSpells)
+  Try("your cooldowns", CheckCooldowns)
   Try("dungeons", CheckDungeons)
   Try("affixes", CheckAffixes)
   Try("history", CheckHistory)
@@ -1201,7 +1423,7 @@ function Verify:BuildSeason()
         for i, b in ipairs(bosses) do
           local card = cards[i]
           local mark = (not key) and "" or (card and card.name == b.name and "" or ("  <- addon card: " .. (card and card.name or "none")))
-          add(string.format("  boss %d: %s (encounter %s)%s", i, b.name, tostring(b.encounterID), mark))
+          add(string.format("  boss %d: %s (encounter %s)%s", i, tostring(b.name), tostring(b.encounterID), mark))
           if #b.spells > 0 then add("    " .. table.concat(b.spells, ", ")) end
         end
       else

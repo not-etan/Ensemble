@@ -9,17 +9,22 @@
 -- plus long-standing class kits. Patch 12.1.5 (October 13, 2026): Blizzard's patch notes and
 -- the hotfix thread change no tracked utility (Marksmanship's Unload was removed and
 -- Merithra's Blessing lasts 30s, neither tracked here). Patch 12.1.7 (December 1, 2026): its
--- notes have no class section and the hotfixes since November 6 change no class. Any entry
+-- notes have no class section and the hotfixes since November 6 change no class. On December 29,
+-- 2026 every spec was checked again in at least one current guide: Icy Veins' 12.1.7 Mythic+ pages
+-- (November 30) and Wowhead's "Abilities and Talents" pages (December 17; a few still at 12.1.0).
+-- An entry changed then names its source beside it. Any entry
 -- tagged `verify = true` is one the maintainer could not confirm for 12.1 -- check it
 -- against Warcraft Wiki / in-game tooltips and drop the flag once confirmed.
 --
 -- Entry flags (all optional) on a capability source:
---   long        = long cooldown (e.g. 45-60s interrupt), weaker than a rotational kick
+--   long        = long cooldown, weaker than a rotational kick or a normal dispel. Kicks get it
+--                 from their cooldown (UD.LONG_COOLDOWN and up, per spec); set by hand otherwise
 --   talent      = needs a talent choice; counted only if settings.countTalentSources
 --   core        = with talent: a talent every build takes (interrupts, the class dispel or
 --                 purge, a healer's signature cooldown). Shown as a talent, counted as reliable.
 --   pet         = depends on a specific pet being out
---   conditional = string; only applies under a condition (e.g. fallback battle rez)
+--   conditional = string; a catch worth showing (which pet it needs, what it costs)
+--   fallback    = counts only when nobody in the group has another source of the need
 --   verify      = not confirmed for 12.1
 -- Any of long/talent (unless core)/pet/conditional/verify makes a source "soft" (a weaker single point
 -- of failure in the dungeon readiness check).
@@ -61,6 +66,12 @@ UD.CAP_SHORT = {
   battle_rez = "Battle rez", bloodlust = "Bloodlust", external_defensive = "External",
   group_defensive = "Group defensive", movement = "Group speed", group_stealth = "Stealth skip",
 }
+-- The answers a requirement takes instead of its need, as they read in "Heartstop Poison with an
+-- external defensive".
+UD.CAP_WITH = {
+  interrupt = "a kick", stop = "a stop", aoe_stop = "an AoE stop", root = "a root", knockback = "a knockback",
+  external_defensive = "an external defensive", freedom = "a freedom effect",
+}
 
 -- Plain-language explanations (Settings > "Show explanations"). Teaching text only:
 -- turning it off never hides a status, gap or coverer.
@@ -93,13 +104,13 @@ UD.GLOSSARY = {
   { "Gaps", "Needs your group doesn't cover (MISSING) or covers too thinly (THIN)." },
   { "Assignments", "Who takes each kick and dispel: 1st and 2nd in line, plus a backup. On the Plan tab and posted to chat." },
   { "MISSING", "Nobody in the group covers this, and something here needs it." },
-  { "THIN", "Covered, but not well enough: fewer players than wanted, a single point of failure, or only a conditional source." },
+  { "THIN", "Covered, but not well enough: fewer players than wanted, a single point of failure, or only a source that isn't certain (a pet, a talent)." },
   { "OK", "Covered." },
   { "NONE", "Nobody brings it, and nothing in this dungeon or week asks for it." },
   { "[unconfirmed]", "Comes from data that couldn't be verified for this patch. Never shown as MISSING." },
   { "Severity", "How bad a miss is: CRITICAL (wipes or kills), HIGH, MEDIUM, LOW." },
-  { "Rotational kick", "An interrupt with a short cooldown (about 15-24s) that can be used on every pack." },
-  { "Long-CD kick", "An interrupt with a 30s+ cooldown (e.g. Silence, Solar Beam); helps, but can't cover a cast alone." },
+  { "Rotational kick", "An interrupt with a short cooldown (about 12-25s) that can be used on every pack." },
+  { "Long-CD kick", "An interrupt with a 30s+ cooldown (e.g. Silence, Solar Beam, a Restoration Shaman's Wind Shear); helps, but can't cover a cast alone." },
   { "Kick rotation", "Two or more players taking turns on the same dangerous cast, shortest cooldown first." },
   { "Stop", "Stun, fear or incapacitate that ends a cast. The backup for kicks." },
   { "AoE stop", "A stop that hits several enemies at once." },
@@ -112,8 +123,8 @@ UD.GLOSSARY = {
   { "Soothe", "Remove an Enrage from an enemy." },
   { "External", "A defensive cast on another player, usually the tank." },
   { "Synergy", "How well a raid buff suits the players you have (e.g. Chaos Brand with magic damage dealers)." },
-  { "Fit score", "0-100: how much of what this slot could fix an applicant fixes, compared with the best and weakest picks for their role." },
-  { "Great / Good / Fair / Poor", "Fit ratings. Poor also means their role has no open slot." },
+  { "Fit rating", "How good a pick somebody is for the open slot: Great, Good, Fair or Poor. Poor also means their role has no open slot." },
+  { "Fit score", "The number beside the rating: 0 is the weakest pick for that role, 100 the best." },
   { "Affixes", "This week's Mythic+ modifiers; some add needs (e.g. Voidbound: kick Dark Prayer)." },
   { "Xal'atath's Bargain / Guile", "The +5 to +11 weekly affix, replaced by Guile (deaths cost time) at +12." },
 }
@@ -121,6 +132,7 @@ UD.GLOSSARY = {
 function UD:IsCap(key) return self.CAP_INFO[key] ~= nil end
 function UD:CapLabel(key) local c = self.CAP_INFO[key]; return c and c.label or tostring(key) end
 function UD:CapShort(key) return self.CAP_SHORT[key] or self:CapLabel(key) end
+function UD:CapWith(key) return self.CAP_WITH[key] or self:CapLabel(key) end
 
 -- CC types used for the "crowd control diversity" check.
 UD.CC_TYPES = { "stun", "incapacitate", "disorient", "fear", "silence", "knockback", "root" }
@@ -182,7 +194,7 @@ UD.SPELL_IDS = {
   ["Paralysis"] = 115078, ["Ring of Peace"] = 116844, ["Life Cocoon"] = 116849,
   ["Blessing of Freedom"] = 1044, ["Blessing of Protection"] = 1022, ["Blessing of Sacrifice"] = 6940,
   ["Cleanse Toxins"] = 213644, ["Cleanse"] = 4987, ["Hammer of Justice"] = 853, ["Blinding Light"] = 115750,
-  ["Repentance"] = 20066, ["Intercession"] = 391054, ["Aura Mastery"] = 31821, ["Rebuke"] = 96231,
+  ["Intercession"] = 391054, ["Aura Mastery"] = 31821, ["Rebuke"] = 96231,
   ["Dispel Magic"] = 528, ["Mass Dispel"] = 32375, ["Psychic Scream"] = 8122, ["Mind Control"] = 605,
   ["Purify"] = 527, ["Improved Purify"] = 390632, ["Pain Suppression"] = 33206, ["Power Word: Barrier"] = 62618,
   ["Guardian Spirit"] = 47788, ["Holy Word: Chastise"] = 88625, ["Silence"] = 15487, ["Purify Disease"] = 213634,
@@ -200,44 +212,74 @@ UD.SPELL_IDS = {
 }
 
 ---------------------------------------------------------------------------
--- Base cooldowns (seconds) for kick and dispel assignments. Long-standing base values;
--- talents can shorten some (e.g. Counterspell, Quell, Mass Dispel). 0 = no cooldown
--- (global cooldown only). `UD.COOLDOWN_GROUP` maps abilities that share one cooldown.
+-- Base cooldowns (seconds) for kick, dispel, purge and soothe assignments, without the talents
+-- that shorten some of them.
+-- 0 = no cooldown (global cooldown only). `UD.COOLDOWN_GROUP` maps abilities that share one
+-- cooldown; UD.SPEC_COOLDOWNS holds the ones that differ in one spec.
+-- Checked in December 2026 (12.1.7) against each ability's Wowhead spell page (Consume Magic:
+-- Icy Veins' Vengeance Mythic+ page). Where sources disagree: Counterspell 25 (Warcraft Wiki's
+-- interrupt table still says 24), Silence 30 (that table: 45) and Quell 20 (that table: 40);
+-- its lockouts are from before 12.0 too, so Wowhead's current pages win. Mass Dispel's 2 min is
+-- also on Icy Veins' Shadow Mythic+ page.
 ---------------------------------------------------------------------------
 UD.COOLDOWNS = {
   -- interrupts
-  ["Mind Freeze"] = 15, ["Disrupt"] = 15, ["Quell"] = 20, ["Counter Shot"] = 24, ["Counterspell"] = 24,
-  ["Spear Hand Strike"] = 15, ["Kick"] = 15, ["Wind Shear"] = 12, ["Spell Lock (Felhunter)"] = 24, ["Spell Lock (Fel Ravager)"] = 24, ["Avenger's Shield"] = 15,
+  ["Mind Freeze"] = 15, ["Disrupt"] = 15, ["Quell"] = 20, ["Counter Shot"] = 24, ["Counterspell"] = 25,
+  ["Spear Hand Strike"] = 15, ["Kick"] = 15, ["Wind Shear"] = 12, ["Spell Lock (Felhunter)"] = 24, ["Avenger's Shield"] = 15,
   ["Pummel"] = 15, ["Solar Beam"] = 60, ["Skull Bash"] = 15, ["Muzzle"] = 15, ["Rebuke"] = 15,
-  ["Silence"] = 45, ["Axe Toss (Felguard)"] = 30,
+  ["Silence"] = 30, ["Axe Toss (Felguard)"] = 30,
   -- dispels
   ["Cauterizing Flame"] = 60, ["Cleanse Spirit"] = 8, ["Cleanse Toxins"] = 8, ["Cleanse"] = 8, ["Detox"] = 8,
-  ["Expunge"] = 8, ["Improved Purify"] = 8, ["Purify"] = 8, ["Mass Dispel"] = 45, ["Naturalize"] = 8,
+  ["Expunge"] = 8, ["Improved Purify"] = 8, ["Purify"] = 8, ["Mass Dispel"] = 120, ["Naturalize"] = 8,
   ["Nature's Cure"] = 8, ["Poison Cleansing Totem"] = 120, ["Purify Disease"] = 8, ["Purify Spirit"] = 8,
-  ["Remove Corruption"] = 8, ["Remove Curse"] = 8, ["Singe Magic (Imp)"] = 15,
+  ["Remove Corruption"] = 8, ["Remove Curse"] = 8, ["Singe Magic (Imp)"] = 15, ["Singe Magic (Imp Lord)"] = 15,
   -- purge / soothe
-  ["Consume Magic"] = 10, ["Dispel Magic"] = 0, ["Purge"] = 0, ["Spellsteal"] = 0, ["Devour Magic (Felhunter)"] = 15,
+  ["Consume Magic"] = 10, ["Dispel Magic"] = 0, ["Purge"] = 0, ["Spellsteal"] = 0, ["Devour Magic (Felhunter)"] = 15, ["Devour Magic (Fel Ravager)"] = 15,
   ["Tranquilizing Shot"] = 10, ["Paralysis (Pressure Points)"] = 45, ["Oppressing Roar (Overawe)"] = 120, ["Shiv"] = 30, ["Soothe"] = 10,
+}
+-- Where one spec's cooldown isn't the class's: [spec ID] = { [ability] = seconds }.
+UD.SPEC_COOLDOWNS = {
+  -- Restoration Shaman: 30 s (was 12) since 12.0, from Warcraft Wiki's Wind Shear page. Wowhead's
+  -- spell page only shows the class's 12 s.
+  [264] = { ["Wind Shear"] = 30 },
 }
 UD.COOLDOWN_GROUP = { ["Improved Purify"] = "Purify" }
 UD.DEFAULT_COOLDOWN = { interrupt = 15, purge = 0, soothe = 10 }   -- dispels default 8
 
-function UD:Cooldown(name, key)
-  local cd = self.COOLDOWNS[name]
+-- Seconds from this up make a kick "long-cooldown" (the glossary's "30s+"): it can't keep up on
+-- its own, so it isn't counted as rotational and the kick plan reaches for it last.
+UD.LONG_COOLDOWN = 30
+
+-- An ability's cooldown and whether it's in the tables above. `specID` finds a spec's own value.
+function UD:Cooldown(name, key, specID)
+  local own = specID and self.SPEC_COOLDOWNS[specID]
+  local cd = own and own[name] or self.COOLDOWNS[name]
   if cd then return cd, true end
   return self.DEFAULT_COOLDOWN[key] or 8, false
 end
 
-function UD:SpellID(name)
+-- The cooldown of one of a profile's sources. A member whose spec isn't known yet carries it on
+-- the source itself (ClassCommonProfile), since their spec can't be looked up.
+function UD:SourceCooldown(profile, entry, key)
+  if entry.cd then return entry.cd, true end
+  return self:Cooldown(entry.name, key, profile and profile.id)
+end
+
+-- `specID` finds a spec's own spell where two share a name.
+UD.SPEC_SPELL_IDS = {
+  [270] = { ["Detox"] = 115450 },   -- Mistweaver's own; 218164 is the other Monks' talent (Warcraft Wiki)
+}
+function UD:SpellID(name, specID)
   if not name then return nil end
   local key = tostring(name):gsub("%s*%(.-%)", ""):gsub("%s*/.*$", "")
-  return self.SPELL_IDS[key]
+  local own = specID and self.SPEC_SPELL_IDS[specID]
+  return own and own[key] or self.SPELL_IDS[key]
 end
 
 UD.BUFF_INFO = {}
 for _, b in ipairs(UD.BUFFS) do UD.BUFF_INFO[b.key] = b end
 
--- Primary stat per spec (Midnight assumptions; Devourer assumed Intellect - verify).
+-- Primary stat per spec (Devourer: "Intellect is your primary stat", Icy Veins, 12.1.7).
 local SPEC_STAT = {
   [250] = "str", [251] = "str", [252] = "str",
   [577] = "agi", [581] = "agi", [1480] = "int",
@@ -290,7 +332,9 @@ local function A(name, opts)
   t.name = name
   return t
 end
--- CC: type, aoe, stop (can end a channel)
+-- CC: type, aoe, stop (can end a channel). `aoe` can also be the name of an optional talent that
+-- makes a single-target ability hit nearby enemies: the AoE stop is then listed with that talent
+-- behind it, "Blind (Airborne Irritant)", like the soothes that need one.
 local function CC(name, ccType, opts)
   local t = A(name, opts)
   t.type = ccType
@@ -372,7 +416,10 @@ local CLASSES = {
       dispel_bleed = { A("Cauterizing Flame", TAL) },
       -- Oppressing Roar removes Enrage only with the Overawe talent.
       soothe = { A("Oppressing Roar (Overawe)", TAL) },
+      -- Zephyr: 20% less AoE damage taken, and it "increases the movement speed of you and your 4
+      -- nearest allies for a short duration" (Wowhead's 12.1.0 Devastation guide).
       group_defensive = { A("Zephyr", TAL) },
+      movement = { A("Zephyr", TAL) },
     },
     cc = {
       CC("Wing Buffet / Tail Swipe", "knockback", { aoe = true, stop = true }),
@@ -392,7 +439,10 @@ local CLASSES = {
       external_defensive = { A("Roar of Sacrifice (pet)", { pet = true, talent = true }) },
     },
     cc = {
-      CC("Intimidation", "stun", { stop = true, pet = true, talent = true }),
+      -- Guttural Roar (choice with Territorial Instincts): "Intimidation now additionally stuns
+      -- nearby enemies for 1 second" (Wowhead's 12.1.7 Beast Mastery and Marksmanship guides);
+      -- "with a Talent, it can also be an AoE stop" (Icy Veins' 12.1.7 Mythic+ pages, every spec).
+      CC("Intimidation", "stun", { aoe = "Guttural Roar", stop = true, pet = true, talent = true }),
       CC("Freezing Trap", "incapacitate", { stop = true }),
       CC("Binding Shot", "root", { aoe = true, talent = true }),
     },
@@ -442,15 +492,17 @@ local CLASSES = {
       external_defensive = { A("Blessing of Protection", TAL), A("Blessing of Sacrifice", TAL) },
       dispel_poison = { A("Cleanse Toxins", CORE) },
       dispel_disease = { A("Cleanse Toxins", CORE) },
-      -- Spec notes: Intercession substitutes a combat rez only when no DK/Druid/Warlock.
-      -- `fallback = true`: counts only when the group has no unconditional source.
-      -- Baseline for every Paladin spec in 12.1.
-      battle_rez = { A("Intercession", { conditional = "only when no DK/Druid/Warlock", fallback = true }) },
+      -- Every Paladin spec learns Intercession (level 19): a combat resurrection under the same
+      -- group limit as the others, for 3 Holy Power and a 2 s cast, whoever else is in the group
+      -- (Wowhead's spell page, Icy Veins' 12.1.7 Protection and Retribution spell lists).
+      -- `fallback = true` is Ensemble's own call, not a rule of the game: the others cost no Holy
+      -- Power, so it counts only when the group has none of them, and then as a thin battle rez.
+      battle_rez = { A("Intercession", { conditional = "costs 3 Holy Power", fallback = true }) },
     },
     cc = {
       CC("Hammer of Justice", "stun", { stop = true }),
+      -- Repentance was removed in Midnight (12.0.0, Warcraft Wiki).
       CC("Blinding Light", "disorient", { aoe = true, stop = true, talent = true }),
-      CC("Repentance", "incapacitate", { stop = true, talent = true }),
     },
   },
   PRIEST = {
@@ -475,7 +527,9 @@ local CLASSES = {
     },
     cc = {
       CC("Kidney Shot", "stun", { stop = true }),
-      CC("Blind", "disorient", { stop = true, talent = true }),
+      -- Airborne Irritant (choice with Gouge) makes Blind hit all enemies near the target: "an AoE
+      -- interrupt" on Icy Veins' 12.1.7 Mythic+ pages of all three specs (since Blizzard's 12.0.5 notes).
+      CC("Blind", "disorient", { aoe = "Airborne Irritant", stop = true, talent = true }),
       CC("Gouge", "incapacitate", { stop = true, talent = true }),
       CC("Sap", "incapacitate", {}),
     },
@@ -489,6 +543,9 @@ local CLASSES = {
       purge = { A("Purge", CORE) },                -- choice with Greater Purge (also a purge)
       dispel_curse = { A("Cleanse Spirit", CORE) },
       dispel_poison = { A("Poison Cleansing Totem", TAL) },  -- choice with Tremor Totem; 2 min
+      -- With Jet Stream (choice with Ascending Air) the totem also removes snares, but not roots
+      -- (Warcraft Wiki, Icy Veins' 12.1.7 Enhancement page). Not listed as a freedom: that would
+      -- show Bloodthorn Roots, Glacial Tomb and Rimeshatter as covered.
       movement = { A("Wind Rush Totem", TAL) },
     },
     cc = {
@@ -543,16 +600,19 @@ local SPECS = {
   -- Demon Hunter. Devourer is new in Midnight.
   [577] = { class = "DEMONHUNTER", name = "Havoc",     role = "DAMAGER", range = "melee" },
   [581] = { class = "DEMONHUNTER", name = "Vengeance", role = "TANK",    range = "melee",
+            -- 12.1 (Blizzard's notes): "Sigil of Chains is now learned at level 35 and is no longer a
+            -- talent"; Sigil of Silence replaces Sigil of Misery when it's taken.
             addCC = { CC("Sigil of Silence", "silence", { aoe = true, stop = true, talent = true }),
-                      CC("Sigil of Chains", "knockback", { aoe = true, stop = true, talent = true }) } },
-  -- Devourer (spec 1480, confirmed by /ens verify): Void Nova replaces Chaos Nova. Range and
-  -- primary stat aren't stated in the guide; ranged Intellect is assumed.
+                      CC("Sigil of Chains", "knockback", { aoe = true, stop = true }) } },
+  -- Devourer (spec 1480, confirmed by /ens verify): Void Nova replaces Chaos Nova. An Intellect
+  -- spec that Icy Veins calls mid-range, "mixing close range abilities and spells with a 25-yard
+  -- range" (12.1.7): ranged here.
   [1480] = { class = "DEMONHUNTER", name = "Devourer", role = "DAMAGER", range = "ranged",
              removeCC = { "Chaos Nova" },
              addCC = { CC("Void Nova", "stun", { aoe = true, stop = true, talent = true }) } },
   -- Druid
   [102] = { class = "DRUID", name = "Balance",     role = "DAMAGER", range = "ranged",
-            set = { interrupt = { A("Solar Beam", { long = true, talent = true, core = true }) } } },
+            set = { interrupt = { A("Solar Beam", CORE) } } },
   [103] = { class = "DRUID", name = "Feral",       role = "DAMAGER", range = "melee",
             set = { interrupt = { A("Skull Bash", CORE) } },
             addCC = { CC("Maim", "stun", { stop = true, talent = true }) } },
@@ -582,14 +642,16 @@ local SPECS = {
   -- Hunter
   [253] = { class = "HUNTER", name = "Beast Mastery", role = "DAMAGER", range = "ranged" },
   -- Marksmanship has no pet by default in 12.1 but its own baseline Bloodlust, Harrier's Cry;
-  -- Master's Call through the Cunning talent; Intimidation via its Spotting Eagle (no pet).
+  -- Master's Call through the Cunning talent; Intimidation via its Spotting Eagle (no pet);
+  -- Roar of Sacrifice too: a class talent whose pet limits don't apply "if you are not using a pet
+  -- as Marksmanship" (Icy Veins' 12.1.7 spell list; also in Wowhead's 12.1.7 guide).
   -- Bursting Shot was removed in Midnight (12.0); Scatter Shot is PvP-only in 12.1.
   [254] = { class = "HUNTER", name = "Marksmanship",  role = "DAMAGER", range = "ranged",
             set = { bloodlust = { A("Harrier's Cry") },
-                    freedom = { A("Master's Call", TAL) } },
-            remove = { "external_defensive" },
+                    freedom = { A("Master's Call", TAL) },
+                    external_defensive = { A("Roar of Sacrifice", TAL) } },
             removeCC = { "Intimidation" },
-            addCC = { CC("Intimidation", "stun", { stop = true, talent = true }) } },
+            addCC = { CC("Intimidation", "stun", { aoe = "Guttural Roar", stop = true, talent = true }) } },
   [255] = { class = "HUNTER", name = "Survival",      role = "DAMAGER", range = "melee",
             set = { interrupt = { A("Muzzle", CORE) } } },
   -- Mage
@@ -607,7 +669,8 @@ local SPECS = {
               dispel_poison = { A("Detox", CORE) },
               dispel_disease = { A("Detox", CORE) },
               external_defensive = { A("Life Cocoon", CORE) },
-              freedom = { A("Tiger's Lust") },   -- baseline for Mistweaver
+              -- Tiger's Lust is the class talent it is for every Monk: only Paralysis and Rising Sun
+              -- Kick are "learned by default" (Wowhead's 12.1.7 Mistweaver guide).
             } },
   -- Paladin
   [65] = { class = "PALADIN", name = "Holy",        role = "HEALER",  range = "ranged",
@@ -640,7 +703,7 @@ local SPECS = {
             addCC = { CC("Holy Word: Chastise", "incapacitate", { stop = true, talent = true }) } },
   [258] = { class = "PRIEST", name = "Shadow",     role = "DAMAGER", range = "ranged",
             set = {
-              interrupt = { A("Silence", { long = true }) },
+              interrupt = { A("Silence") },
               dispel_disease = { A("Purify Disease", CORE) },
             } },  -- Psychic Horror was removed in Midnight (12.0).
   -- Rogue (Between the Eyes is no longer a stun in 12.1)
@@ -658,12 +721,16 @@ local SPECS = {
               dispel_poison = { A("Poison Cleansing Totem", TAL) },
               group_defensive = { A("Spirit Link Totem", CORE) },
             } },
-  -- Warlock (Demonology uses a Felguard: Axe Toss stun-interrupt; no Felhunter purge.
-  -- Grimoire: Fel Ravager gives a second interrupt.)
+  -- Warlock. Demonology uses a Felguard: Axe Toss (a stun and interrupt) is its only kick. Since
+  -- 12.0.5 Grimoire: Fel Ravager purges instead of interrupting, and "turns into Devour Magic
+  -- while on cooldown" (Blizzard's 12.0.5 notes); it's a choice with Grimoire: Imp Lord, which
+  -- "transforms into Singe Magic while on cooldown" (Warcraft Wiki; Icy Veins' 12.1.7 Mythic+ page
+  -- uses it too), so its Magic dispel doesn't cost the Felguard and its kick.
   [265] = { class = "WARLOCK", name = "Affliction",  role = "DAMAGER", range = "ranged" },
   [266] = { class = "WARLOCK", name = "Demonology",  role = "DAMAGER", range = "ranged",
-            set = { interrupt = { A("Axe Toss (Felguard)", { pet = true }), A("Spell Lock (Fel Ravager)", TAL) } },
-            remove = { "purge" } },
+            set = { interrupt = { A("Axe Toss (Felguard)", { pet = true }) },
+                    dispel_magic = { A("Singe Magic (Imp Lord)", TAL) },
+                    purge = { A("Devour Magic (Fel Ravager)", TAL) } } },
   [267] = { class = "WARLOCK", name = "Destruction", role = "DAMAGER", range = "ranged" },
   -- Warrior
   [71] = { class = "WARRIOR", name = "Arms",       role = "DAMAGER", range = "melee" },
@@ -693,7 +760,9 @@ local function DeriveCCCaps(profile)
       table.insert(profile.caps.stop, A(c.name, flags))
       if c.aoe then
         profile.caps.aoe_stop = profile.caps.aoe_stop or {}
-        table.insert(profile.caps.aoe_stop, A(c.name, flags))
+        local e = A(c.name, flags)
+        if type(c.aoe) == "string" then e.name, e.talent = c.name .. " (" .. c.aoe .. ")", true end
+        table.insert(profile.caps.aoe_stop, e)
       end
     end
     if c.type == "knockback" then
@@ -728,6 +797,10 @@ for specID, s in pairs(SPECS) do
       p.caps[key] = p.caps[key] or {}
       for _, e in ipairs(list) do table.insert(p.caps[key], ns.Util.DeepCopy(e)) end
     end
+  end
+  -- A slow kick is a long-cooldown one: from the cooldown, so the two can't disagree.
+  for _, e in ipairs(p.caps.interrupt or {}) do
+    if UD:Cooldown(e.name, "interrupt", specID) >= UD.LONG_COOLDOWN then e.long = true end
   end
   p.stat, p.school = SPEC_STAT[specID], SPEC_SCHOOL[specID]
   p.cc = CopyList(cls.cc)
@@ -804,10 +877,14 @@ function UD:Sources(profile, key, settings)
 end
 
 -- Profile for a member whose class is known but spec is pending: only what EVERY spec of
--- the class provides (intersection), so we never over-credit an unknown spec.
+-- the class provides (intersection), so we never over-credit an unknown spec. Where specs
+-- differ in an ability's cooldown (Wind Shear), it's the slowest one that fits `role` (their
+-- group role, when the game gives it; nil = any).
 local classCommon = {}
-function UD:ClassCommonProfile(classFile)
-  if classCommon[classFile] then return classCommon[classFile] end
+function UD:ClassCommonProfile(classFile, role)
+  if role ~= "TANK" and role ~= "HEALER" and role ~= "DAMAGER" then role = nil end
+  local cacheKey = tostring(classFile) .. (role or "")
+  if classCommon[cacheKey] then return classCommon[cacheKey] end
   local cls = self.classes[classFile]
   if not cls or #cls.specs == 0 then return nil end
   local first = self.specs[cls.specs[1]]
@@ -827,7 +904,23 @@ function UD:ClassCommonProfile(classFile)
       if not self.specs[cls.specs[i]].caps[key] then inAll = false; break end
     end
     if inAll then
-      local e = ns.Util.DeepCopy(list[1]); e.name = e.name .. " (assumed)"
+      local e = ns.Util.DeepCopy(list[1])
+      if self.COOLDOWNS[e.name] then
+        local slowest
+        for _, fits in ipairs({ role or false, false }) do   -- that role's specs, else any
+          for _, id in ipairs(cls.specs) do
+            local sp = self.specs[id]
+            for _, x in ipairs((not fits or sp.role == fits) and sp.caps[key] or {}) do
+              if x.name == e.name then
+                local cd = self:Cooldown(x.name, key, id)
+                if not slowest or cd > slowest then slowest, e.cd, e.long = cd, cd, x.long end
+              end
+            end
+          end
+          if slowest then break end
+        end
+      end
+      e.name = e.name .. " (assumed)"
       p.caps[key] = { e }
     end
   end
@@ -841,6 +934,6 @@ function UD:ClassCommonProfile(classFile)
     end
     if inAll then table.insert(p.cc, ns.Util.DeepCopy(c)) end
   end
-  classCommon[classFile] = p
+  classCommon[cacheKey] = p
   return p
 end

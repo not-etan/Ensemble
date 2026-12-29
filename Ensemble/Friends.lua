@@ -137,7 +137,10 @@ local function ReadBattleNet(out, opts, maxLevel)
         st.online = st.online + 1
         local lvl = Plain(g.characterLevel)
         local cls = Plain(g.classFilename)
-        local full = Full(g.characterName, g.realmName)
+        -- The game doesn't always say the realm. Without it the name would get yours, and a slot
+        -- reserved for that would never match them: leave them out.
+        local realm = Plain(g.realmName)
+        local full = type(realm) == "string" and realm ~= "" and Full(g.characterName, realm) or nil
         if full and type(cls) == "string" and not (maxLevel and type(lvl) == "number" and lvl < maxLevel) then
           out[#out + 1] = { full = full, classFile = cls, source = "bnet", online = true, where = Plain(g.areaName) }
           st.listed = st.listed + 1
@@ -273,10 +276,19 @@ function F:ClassSpecs(classFile, role)
   return out
 end
 
+-- Roster events matter only while the picker is open (it rebuilds its list on every open), and
+-- a big guild sends them in bursts, so they're registered only then (1.7.2).
 local frame = CreateFrame("Frame")
 F.frame = frame
-for _, ev in ipairs({ "FRIENDLIST_UPDATE", "BN_FRIEND_INFO_CHANGED", "BN_FRIEND_ACCOUNT_ONLINE", "BN_FRIEND_ACCOUNT_OFFLINE",
-  "GUILD_ROSTER_UPDATE", "CLUB_MEMBER_PRESENCE_UPDATED" }) do
-  pcall(frame.RegisterEvent, frame, ev)
+F.EVENTS = { "FRIENDLIST_UPDATE", "BN_FRIEND_INFO_CHANGED", "BN_FRIEND_ACCOUNT_ONLINE", "BN_FRIEND_ACCOUNT_OFFLINE",
+  "GUILD_ROSTER_UPDATE", "CLUB_MEMBER_PRESENCE_UPDATED" }
+F.watching = false
+function F:Watch(on)
+  on = on and true or false
+  if on == self.watching then return end
+  self.watching = on
+  for _, ev in ipairs(self.EVENTS) do
+    if on then pcall(frame.RegisterEvent, frame, ev) else pcall(frame.UnregisterEvent, frame, ev) end
+  end
 end
 frame:SetScript("OnEvent", function() ns:Fire("FRIENDS_CHANGED") end)

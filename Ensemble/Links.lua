@@ -123,9 +123,9 @@ function Links:Make(name, id, typeKey, side, lookupName)
     .. "|T" .. tostring(icon or QUESTION) .. ":13:13:0:0|t " .. t.hex .. name .. "|r|h"
 end
 
--- Class ability by its UtilityDatabase entry name (e.g. "Spell Lock (Felhunter)").
-function Links:Ability(name, capKey)
-  local id = ns.UD and ns.UD:SpellID(name)
+-- Class ability by its UtilityDatabase entry name (e.g. "Spell Lock (Felhunter)"); whose, if known.
+function Links:Ability(name, capKey, specID)
+  local id = ns.UD and ns.UD:SpellID(name, specID)
   local lookup = tostring(name):gsub("%s*%(.-%)", ""):gsub("%s*/.*$", "")
   return self:Make(name, id, self.CAP_TYPE[capKey] or "utility", "a", lookup)
 end
@@ -240,10 +240,15 @@ function Links:Decorate(text, typeKey, dungeonKey, extra)
     if matched then
       out[#out + 1] = text:sub(plainStart, i - 1)
       local e = registry[matched] or extra[matched]
-      local t = (e.side == "e" and typeKey) or e.type or "utility"
       local id = e.id
       local d = dungeonKey and ns.Dungeons and ns.Dungeons.list[dungeonKey]
-      if e.side == "e" and d and d.spellIds and d.spellIds[matched] then id = d.spellIds[matched] end
+      -- The dungeon's own spell of a shared name can be another kind of ability too (`spellTypes`).
+      local t = (e.side == "e" and (typeKey or d and d.spellTypes and d.spellTypes[matched])) or e.type or "utility"
+      if e.side == "e" and d and d.spellIds then
+        -- The dungeon's own spell; the caster named right after it can have another one.
+        local caster = text:match("^ %b()", i + #matched)
+        id = caster and d.spellIds[matched .. caster] or d.spellIds[matched] or id
+      end
       out[#out + 1] = self:Make(matched, id, t, e.side)
       i = i + #matched
       plainStart = i

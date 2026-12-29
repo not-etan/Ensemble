@@ -225,23 +225,24 @@ local UNITS = { "player", "party1", "party2", "party3", "party4" }
 -- Party members by role (real players only), and how many there are. The roster tracker's list
 -- while something holds it; otherwise the units directly, since the tracker's list goes stale
 -- with nobody holding it (Settings tab, Group Finder closed, Auto-fill off; 1.5.0 review, R2).
--- A member whose role can't be read still takes a slot (the count).
-local function PartyRoles()
+-- A member whose role can't be read still takes a slot (the count). others: leave you out.
+local function PartyRoles(others)
   local roles, n = { TANK = 0, HEALER = 0, DAMAGER = 0 }, 0
   local Readable = ns.Tracker.Readable
   if ns.Tracker.enabled then
     for _, m in ipairs(ns.Tracker:GetComp()) do
-      n = n + 1
-      local s = m.specID and ns.UD:GetSpec(m.specID)
-      local r = (s and s.role) or m.role
-      if roles[r] then roles[r] = roles[r] + 1 end
+      if not (others and m.isPlayer) then
+        n = n + 1
+        local r = ns.Analysis.MemberRole(m)   -- as the open slots on Composition and Applicants
+        if roles[r] then roles[r] = roles[r] + 1 end
+      end
     end
     return roles, n
   end
   if IsInRaid and IsInRaid() then return roles, ns.NUM_SLOTS end
   for _, unit in ipairs(UNITS) do
     local okE, exists = pcall(UnitExists, unit)
-    if okE and Readable(exists) then
+    if okE and Readable(exists) and not (others and unit == "player") then
       n = n + 1
       local okR, r = pcall(UnitGroupRolesAssigned, unit)
       r = okR and Readable(r) or nil
@@ -265,8 +266,9 @@ function P:ApplicantStatus(id)
   return type(st) == "string" and st or nil
 end
 
--- Each applicant member with their application's status: { { id, status, full, role } }.
-function P:ApplicantMembers()
+-- Each applicant member with their application's status: { { id, status, full, role } }. only: those
+-- with this status (the rest aren't read: with 40 applicants this runs often).
+function P:ApplicantMembers(only)
   local out = {}
   if not (self:Listed() and C_LFGList.GetApplicants and C_LFGList.GetApplicantMemberInfo) then return out end
   local ok, list = pcall(C_LFGList.GetApplicants)
@@ -276,7 +278,7 @@ function P:ApplicantMembers()
     local okI, info = pcall(C_LFGList.GetApplicantInfo, id)
     if okI and type(info) == "table" then
       local st = Readable(info.applicationStatus)
-      for m = 1, (tonumber(Readable(info.numMembers)) or 1) do
+      for m = 1, (only and st ~= only) and 0 or tonumber(Readable(info.numMembers)) or 1 do
         local okM, name, _, _, _, _, _, _, _, _, role = pcall(C_LFGList.GetApplicantMemberInfo, id, m)
         if okM then
           out[#out + 1] = { id = id, status = type(st) == "string" and st or nil,
@@ -291,28 +293,37 @@ end
 -- Invited applicants by role: they hold a slot until they join or the invite ends (R3).
 function P:InvitedRoles()
   local roles, n = { TANK = 0, HEALER = 0, DAMAGER = 0 }, 0
-  for _, a in ipairs(self:ApplicantMembers()) do
-    if a.status == "invited" then
-      n = n + 1
-      if roles[a.role] then roles[a.role] = roles[a.role] + 1 end
-    end
+  for _, a in ipairs(self:ApplicantMembers("invited")) do
+    n = n + 1
+    if roles[a.role] then roles[a.role] = roles[a.role] + 1 end
   end
   return roles, n
+end
+
+-- The reservations that hold a slot right now, and the ones that don't ({ [r] = true }): the party
+-- and the players you've invited already have every slot of that role, so there is none to hold.
+-- They hold it again if one opens (1.8.0). Also what's taken, by role and in all.
+function P:Held()
+  local roles, n = PartyRoles()
+  local inv, ninv = self:InvitedRoles()
+  for r, c in pairs(inv) do roles[r] = roles[r] + c end
+  n = n + ninv
+  local held, idle = {}, {}
+  for _, r in ipairs(self:Reservations()) do
+    local role = ns.UD:GetSpec(r.specID).role
+    if roles[role] < self.ROLE_SLOTS[role] and n < ns.NUM_SLOTS then
+      held[#held + 1] = r
+      roles[role], n = roles[role] + 1, n + 1
+    else idle[r] = true end
+  end
+  return held, idle, roles, n
 end
 
 -- Free slots of a role after the party, invited applicants and the other reservations; never
 -- more than the group's free slots overall.
 function P:FreeFor(role)
-  local roles, n = PartyRoles()
-  local inv, ninv = self:InvitedRoles()
-  for r, c in pairs(inv) do roles[r] = roles[r] + c end
-  local taken = n + ninv
-  for _, r in ipairs(self:Reservations()) do
-    local s = ns.UD:GetSpec(r.specID)
-    if s and roles[s.role] then roles[s.role] = roles[s.role] + 1 end
-    taken = taken + 1
-  end
-  return math.min((self.ROLE_SLOTS[role] or 0) - (roles[role] or 0), ns.NUM_SLOTS - taken)
+  local _, _, roles, n = self:Held()
+  return math.min((self.ROLE_SLOTS[role] or 0) - (roles[role] or 0), ns.NUM_SLOTS - n)
 end
 
 -- Hold a slot. specID required; name optional ("Name" or "Name-Realm"). save: also add the
@@ -375,7 +386,8 @@ end
 -- Names to show in "Group ready (1 slot reserved for Ann)": nil when the reservations are unnamed.
 function P:ReservedFor()
   local names, n = {}, 0
-  for _, r in ipairs(self:Reservations()) do
+  if #self:Reservations() == 0 then return n, names end
+  for _, r in ipairs((self:Held())) do
     n = n + 1
     if r.full then names[#names + 1] = r.full:match("^([^%-]+)") or r.full end
   end
@@ -385,12 +397,11 @@ end
 -- Analysis members for the reservations: known spec, the spec's role, labeled for the slot.
 function P:ReservedMembers()
   local out = {}
-  for _, r in ipairs(self:Reservations()) do
+  if #self:Reservations() == 0 then return out end
+  for _, r in ipairs((self:Held())) do
     local s = ns.UD:GetSpec(r.specID)
-    if s then
-      out[#out + 1] = { specID = r.specID, classFile = s.class, role = s.role, reserved = true, full = r.full,
-        label = "Reserved: " .. self:ReservationLabel(r) }
-    end
+    out[#out + 1] = { specID = r.specID, classFile = s.class, role = s.role, reserved = true, full = r.full,
+      label = "Reserved: " .. self:ReservationLabel(r) }
   end
   return out
 end
@@ -412,25 +423,51 @@ function P:Listed()
   return ns.Tracker and ns.Tracker:HostingDungeon() or false
 end
 
--- The party changed: a named reservation clears when that player joins; all of them when the
--- group is full. Reads the units directly (the roster tracker may be off with the window
--- closed); a name the game hides matches nothing.
+-- An unnamed reservation ends when somebody else in the party takes its role's last free slot: that
+-- was the friend it was for (1.8.0). A DPS who joins while DPS slots are left could be anyone, so
+-- it stays. With more than one, the one of a class that's in the party goes first.
+local function EndUnnamed(list, classes)
+  local others, taken, ended = PartyRoles(true), PartyRoles(), false
+  local function role(r) return ns.UD:GetSpec(r.specID).role end
+  for _, r in ipairs(list) do taken[role(r)] = taken[role(r)] + 1 end
+  for pass = 1, 2 do
+    for i = #list, 1, -1 do
+      local r, k = list[i], role(list[i])
+      if not r.full and others[k] > 0 and taken[k] > P.ROLE_SLOTS[k]
+        and (pass == 2 or classes[ns.UD:GetSpec(r.specID).class]) then
+        table.remove(list, i)
+        taken[k], ended = taken[k] - 1, true
+      end
+    end
+  end
+  return ended
+end
+
+-- The party changed: a named reservation clears when that player joins, an unnamed one when its
+-- role fills up; all of them when the group is full. Reads the units directly (the roster tracker
+-- may be off with the window closed); a name the game hides matches nothing.
 function P:OnRoster()
   local res = DB() and DB().reserved
   if not res or (#res.list == 0 and #res.pending == 0) then return end
   local n = (GetNumGroupMembers and GetNumGroupMembers()) or 0
   if n >= ns.NUM_SLOTS and not (IsInRaid and IsInRaid()) then self:ClearReservations("full"); return end
-  local present = {}
+  local present, classes, unread, named = {}, {}, false, false
   local FullName = ns.Tracker.FullName
   for i = 1, 4 do
     local ok, full = pcall(FullName, "party" .. i)
-    if ok and type(full) == "string" then present[Key(full)] = true end
+    if ok and type(full) == "string" then present[Key(full)] = true
+    else local okE, there = pcall(UnitExists, "party" .. i); if okE and ns.Tracker.Readable(there) then unread = true end end
+    local okC, _, class = pcall(UnitClass, "party" .. i)
+    class = okC and ns.Tracker.Readable(class)
+    if class then classes[class] = true end
   end
   local changed = false
   for i = #res.list, 1, -1 do
     local k = Key(res.list[i].full)
     if k and present[k] then table.remove(res.list, i); changed = true end
   end
+  for _, r in ipairs(res.list) do if r.full then named = true end end
+  if not (unread and named) and not (IsInRaid and IsInRaid()) and EndUnnamed(res.list, classes) then changed = true end
   -- An invited friend who joined: their released reservation is done with.
   for i = #res.pending, 1, -1 do
     if present[Key(res.pending[i].full)] then table.remove(res.pending, i) end

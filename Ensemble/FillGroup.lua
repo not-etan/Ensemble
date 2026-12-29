@@ -15,12 +15,14 @@
 --     Standard = also no high need MISSING (battle rez is a high generic need, so it's in)
 --     Strict   = nothing medium or worse MISSING, and no critical or high need THIN
 --     Match the key level = Relaxed to +6, Standard +7 to +11, Strict from +12 (default).
---   Needs unticked in What to check stay out. A need only counts as covered through a solid
---   source, so a Mass Dispel or an Imp can't make a group pass: never a pet, conditional,
---   long-cooldown or unconfirmed source, or a member whose spec isn't known. Optional talents
---   count when What to check's "Count optional talents" is on (the default; the author's call,
---   October 24, 2026, after the strict full-close test left Freedom to Mistweaver Monks only).
---   A fallback battle rez (Holy Paladin's Intercession, when no Death Knight, Druid or Warlock
+--   Needs unticked in What to check stay out, and so does a dispel nothing in the dungeon or
+--   this week's affixes asks for (1.7.2; a must that asks for one still counts). A need only
+--   counts as covered through a solid source, so a Mass Dispel or an Imp can't make a group
+--   pass: never a pet, conditional, long-cooldown or unconfirmed source, or a member whose spec
+--   isn't known. Optional talents count when What to check's "Count optional talents" is on
+--   (the default; the author's call, October 24, 2026, after the strict full-close test left
+--   Freedom to Mistweaver Monks only).
+--   A fallback battle rez (a Paladin's Intercession, when no Death Knight, Druid or Warlock
 --   is in the group) counts as a THIN battle rez: Relaxed and Standard pass, Strict doesn't.
 -- Filters: minimum M+ rating and item level (each from "Suggested for the key", your listing's
 -- minimums or a number you set), the leaver flag, and missing data. A premade is all-or-nothing.
@@ -49,7 +51,9 @@ FG.LEVELS = { "relaxed", "standard", "strict" }
 FG.LEVEL_LABEL = { auto = "Match the key level", relaxed = "Relaxed", standard = "Standard", strict = "Strict" }
 
 -- The generic needs a level can ask for, with the severity the needs model gives a group that
--- has none. Each follows its What to check box (`ignoredNeeds`).
+-- has none. Each follows its What to check box (`ignoredNeeds`); a dispel nothing in the picked
+-- dungeon asks for (the analysis's `unasked`) isn't a need there, and neither is one whose casts are
+-- all answered another way (`answered`; each cast is judged on its own below).
 local GENERIC = {
   { cap = "interrupt", sev = "critical" },
   { cap = "bloodlust", sev = "high" },
@@ -94,6 +98,15 @@ function FG.LevelFails(level, status, sev)
     return level == "strict" and r <= 2
   end
   return false
+end
+
+-- The severities whose needs stop a group at this level, most serious first ("missing" or "thin").
+function FG.LevelSeverities(level, status)
+  local t = {}
+  for sev, rank in pairs(SEV_RANK) do if FG.LevelFails(level, status, sev) then t[#t + 1] = { sev = sev, rank = rank } end end
+  table.sort(t, function(a, b) return a.rank < b.rank end)
+  for i, x in ipairs(t) do t[i] = x.sev end
+  return t
 end
 
 ---------------------------------------------------------------------------
@@ -151,11 +164,14 @@ function FG:SuggestedItemLevel(keyLevel)
 end
 
 -- Your listing's own minimums: GetActiveEntryInfo().requiredDungeonScore / requiredItemLevel.
--- Each is nil when the listing sets none (or the fields are missing).
+-- Each is nil when the listing sets none (or the fields are missing). Third return: true when
+-- the game hides them (secret values, during a key or a boss fight).
 function FG:ListingMinimums()
   if not (C_LFGList and C_LFGList.GetActiveEntryInfo) then return nil, nil end
   local ok, entry = pcall(C_LFGList.GetActiveEntryInfo)
-  if not ok or type(entry) ~= "table" then return nil, nil end
+  local Hidden = ns.ListingFit.Hidden
+  if not ok or Hidden(entry) or type(entry) ~= "table" then return nil, nil end
+  if Hidden(entry.requiredDungeonScore) or Hidden(entry.requiredItemLevel) then return nil, nil, true end
   local r = tonumber(entry.requiredDungeonScore)
   local i = tonumber(entry.requiredItemLevel)
   return (r and r > 0) and r or nil, (i and i > 0) and math.floor(i) or nil
@@ -175,11 +191,11 @@ function FG:Filters(settings, keyLevel)
     if out.source == "custom" then v = tonumber(conf.value)
     elseif out.source == "listing" then
       if not listing then
-        local r, i = self:ListingMinimums()
-        listing = { rating = r, ilvl = i }
+        local r, i, hidden = self:ListingMinimums()
+        listing = { rating = r, ilvl = i, hidden = hidden }
       end
       v = listing[kind]
-      if not v then why = "your listing sets none" end
+      if not v then why = listing.hidden and "hidden by the game right now" or "your listing sets none" end
     else
       v = suggested
       if not v then
@@ -342,6 +358,19 @@ function FG:ResetMusts(dk)
   ns:Fire("FILL_SETTINGS_CHANGED")
 end
 
+-- How many of a dungeon's musts differ from its defaults (1.8.0). A saved row can equal the
+-- default (unticked, then ticked again), so each one is compared.
+function FG:MustsChanged(dk)
+  local m = self:Musts(dk)
+  if not m.custom then return 0 end
+  local default, n = {}, m.lust and 0 or 1
+  for _, e in ipairs(self:BossNeeds(dk)) do default[e.req.id] = e.default end
+  for _, row in ipairs(m.rows) do
+    if not row.boss or row.on ~= default[row.req.id] then n = n + 1 end
+  end
+  return n
+end
+
 -- "Poison dispel - Toxic Spores, The Hoardmonger" (min 2: "Interrupts (2)").
 function FG:MustLabel(row)
   Init()
@@ -385,6 +414,9 @@ local function SolidCount(r, keys)
         elseif p.entry and p.entry.fallback and not p.member.pending then seen[p.index] = true; fb = fb + 1 end
       end
     end
+    -- The analysis leaves Intercession out beside a Death Knight, Druid or Warlock. While that
+    -- player's spec isn't known they don't count here, but the Paladin still does.
+    if k == "battle_rez" and n == 0 and fb == 0 and r.brez and r.brez.spareKnown then fb = 1 end
   end
   return n, fb
 end
@@ -412,9 +444,11 @@ local function ItemStatus(it)
   return "covered"
 end
 
-local function GenericOn(g, settings)
-  local s = Settings(settings)
-  return not (s.ignoredNeeds or {})[g.cap]
+-- `r` = an analysis of this dungeon.
+local function GenericOn(g, settings, r)
+  if r.unasked and r.unasked[g.cap] then return false end
+  if r.answered and r.answered[g.cap] and g.cap:find("^dispel_") and #(r.caps[g.cap] or {}) == 0 then return false end
+  return not (Settings(settings).ignoredNeeds or {})[g.cap]
 end
 
 local function ShortSource(src) return src and (src:gsub("%s*%(.-%)", "")) or "" end
@@ -457,7 +491,7 @@ function FG:Judge(r, level, musts, settings)
   end
   local solidMissing = {}
   for _, g in ipairs(GENERIC) do
-    if GenericOn(g, settings) and not (g.cap == "bloodlust" and musts and musts.lust) then
+    if GenericOn(g, settings, r) and not (g.cap == "bloodlust" and musts and musts.lust) then
       local n, fb = SolidCount(r, { g.cap })
       if n == 0 then
         solidMissing[g.cap] = true
@@ -487,7 +521,8 @@ end
 ---------------------------------------------------------------------------
 -- Cheap capability counts (rule groups out before the full analysis)
 ---------------------------------------------------------------------------
--- Need specs: { keys, min, notMissing, covered, label, must, short = bool (rotational kicks) }.
+-- Need specs: { keys, min, notMissing, covered, label, must, short = bool (rotational kicks),
+-- sole = severity (the rule for a need with one source: every source counts, see MemberCounts) }.
 -- Each test is a necessary condition of the full judge, so a group the counts rule out could
 -- never pass; groups they let through still get the full analysis.
 -- `solid` (1.4.1 review, R4): where the level fails a THIN need of that severity, a fallback
@@ -528,19 +563,36 @@ local function BuildSpecs(base, level, musts, settings)
       local nm = FG.LevelFails(level, "missing", sev) and not it.unconfirmed
       local cv = FG.LevelFails(level, "thin", sev)
       if nm or cv then
-        -- Only minProviders here, not the critical "sole source is thin" 2: the analysis applies
-        -- that rule to every source, pets and conditional ones included, which these counts leave
-        -- out (one solid source plus a pet's passes the judge; review, October 24, 2026).
         specs[#specs + 1] = { keys = ReqKeys(it.req), min = it.req.minProviders or 1, notMissing = nm, covered = cv, solid = cv,
           label = UD:CapLabel(it.req.need) .. " for " .. CastName(it.req) }
+        -- The analysis's rule for a need with one source: thin when it's critical, or when it's
+        -- high and that source is soft (a talent, a pet...). It looks at every source, not only
+        -- the solid ones (one solid source plus a pet's passes the judge; review, October 24,
+        -- 2026), so it's a count of its own. Without it, groups with one dispeller used up the
+        -- full checks and a group that passes was never tried (1.8.0).
+        if cv and (sev == "critical" and crit or sev == "high" and H().SOFT_SOLE_PROVIDER_IS_THIN) then
+          specs[#specs + 1] = { keys = ReqKeys(it.req), min = 2, covered = true, sole = sev }
+        end
       end
     end
   end
+  -- A dispel is only sure to be needed when one of its casts has no other answer: without one, a
+  -- group that answers them all another way passes, so its count can't rule a group out.
+  local only = {}
+  for _, it in ipairs((base.dungeon and base.dungeon.items) or {}) do
+    if not it.aggregate and #ReqKeys(it.req) == 1 then only[it.req.need] = true end
+  end
   for _, g in ipairs(GENERIC) do
-    if GenericOn(g, settings) and not (g.cap == "bloodlust" and musts and musts.lust) and FG.LevelFails(level, "missing", g.sev) then
+    local sure = not g.cap:find("^dispel_") or not base.dungeon or base.dungeon.unknown or only[g.cap]
+    if sure and GenericOn(g, settings, base) and not (g.cap == "bloodlust" and musts and musts.lust) and FG.LevelFails(level, "missing", g.sev) then
       specs[#specs + 1] = { keys = { g.cap }, min = 1, notMissing = true, label = UD:CapLabel(g.cap), generic = true,
         solid = FG.LevelFails(level, "thin", g.sev) }
     end
+  end
+  -- A need fails while its count is from `low` to `high`: none, or under the minimum. The
+  -- one-source count fails at exactly 1, since none at all already fails the solid count.
+  for _, sp in ipairs(specs) do
+    sp.low, sp.high = sp.sole and 1 or 0, sp.covered and sp.min - 1 or (sp.notMissing and 0 or -1)
   end
   return specs
 end
@@ -548,30 +600,42 @@ end
 local function ProfileFor(m)
   local p = m.specID and UD:GetSpec(m.specID)
   if p then return p, false end
-  if m.classFile then return UD:ClassCommonProfile(m.classFile), true end
+  if m.classFile then return UD:ClassCommonProfile(m.classFile, m.role), true end
   return nil, true
 end
 
--- Per member: does it solidly provide any of spec.keys; does it have a rotational kick.
+-- Per member and need spec: 1 when they solidly provide any of its keys (or have a rotational
+-- kick), else 0; 0 to 2 for the one-source rule.
 local function MemberCounts(m, specs, settings)
   local profile, pending = ProfileFor(m)
   local out = {}
   for i, sp in ipairs(specs) do
-    local hit = false
+    local n = 0
     if profile then
       if sp.short then
-        for _, e in ipairs(UD:Sources(profile, "interrupt", settings) or {}) do if not e.long then hit = true end end
+        for _, e in ipairs(UD:Sources(profile, "interrupt", settings) or {}) do if not e.long then n = 1 end end
+      elseif sp.sole then
+        -- 1 for a solid source that can't stand alone; 2 for one that can, or for a source that
+        -- isn't solid (alone it already fails the solid count; beside a solid one it's enough).
+        local solid, hard = false, false
+        for _, k in ipairs(sp.keys) do
+          for _, e in ipairs(UD:Sources(profile, k, settings) or {}) do
+            n = 2
+            if SolidSource(e) and not pending then solid, hard = true, hard or not UD:IsSoft(e) end
+          end
+        end
+        if solid and (sp.sole == "critical" or not hard) then n = 1 end
       elseif not pending then
         -- Fallbacks count here too (this is only a quick rule-out, never the final word), except
         -- where a thin need fails the level (sp.solid): there a fallback can't pass it.
         for _, k in ipairs(sp.keys) do
           for _, e in ipairs(UD:Sources(profile, k, settings) or {}) do
-            if SolidSource(e) or (e.fallback and not sp.solid) then hit = true end
+            if SolidSource(e) or (e.fallback and not sp.solid) then n = 1 end
           end
         end
       end
     end
-    out[i] = hit and 1 or 0
+    out[i] = n
   end
   return out
 end
@@ -583,7 +647,7 @@ local function CheapFails(specs, counts)
   local n = 0
   for i, sp in ipairs(specs) do
     local c = counts[i] or 0
-    if (sp.notMissing and c == 0) or (sp.covered and c < sp.min) then n = n + 1 end
+    if c >= sp.low and c <= sp.high then n = n + 1 end
   end
   return n
 end
@@ -640,12 +704,12 @@ FG.JoinOr = JoinOr
 
 -- Plan a fill from the live context and evaluations (ApplicantFit:ForLiveGroup).
 -- Returns {
---   status = "ready" | "none" | "short" | "full" | "nodungeon" | "empty",
+--   status = "ready" | "none" | "short" | "full" | "roles" (too many of a role) | "nodungeon" | "empty",
 --   dungeonKey, keyLevel, level, levelAuto, levelUnknown, filters, musts,
 --   open = { role -> slots left after pending invites }, slots, pending = { ev },
 --   picks = { ev } (to invite, tank first), total, sig, judge, after (analysis), groupAfter,
---   runnerUp = { out = ev, inn = ev, diff } | nil, skipped = { { ev, reason } },
---   poolGaps = { { label, keys, coverers } }, blocking = text, closest = { picks, judge },
+--   runnerUp = { out = ev, inn = ev (one swap only), diff, tied, tiePast, tieStep } | nil, skipped = { { ev, reason } },
+--   poolGaps = { { label, keys, coverers, outside } }, blocking = text, closest = { picks, judge },
 --   checked = full analyses run, leaves = groups counted
 -- }
 -- opts (internal): ignoreClassRule = plan as if "One player per class in each role" were off
@@ -664,14 +728,16 @@ function FG:Plan(ctx, evals, settings, opts)
   if not plan.dungeonKey or not DD.list[plan.dungeonKey] then plan.status = "nodungeon"; return plan end
 
   -- Pending invites count toward the group.
-  local open = {}
-  for _, r in ipairs(ROLES) do open[r] = ctx.open[r] or 0 end
+  local open, over, invitedOver = {}, {}, false
+  for _, r in ipairs(ROLES) do open[r], over[r] = ctx.open[r] or 0, ctx.over and ctx.over[r] or 0 end
   local fixed = Concat(ctx.members, {})
   for _, ev in ipairs(evals or {}) do
     if Status(ev) == "invited" then
       plan.pending[#plan.pending + 1] = ev
       for _, m in ipairs(Members(ev)) do fixed[#fixed + 1] = m end
-      for _, r in ipairs(ev.roles or {}) do if (open[r] or 0) > 0 then open[r] = open[r] - 1 end end
+      for _, r in ipairs(ev.roles or {}) do
+        if (open[r] or 0) > 0 then open[r] = open[r] - 1 else over[r], invitedOver = (over[r] or 0) + 1, true end
+      end
     end
   end
   plan.open = open
@@ -681,7 +747,22 @@ function FG:Plan(ctx, evals, settings, opts)
   -- Reserved slots (1.5.0) are in ctx.members: Fill group plans only the rest.
   plan.reserved = 0
   for _, m in ipairs(ctx.members or {}) do if m.reserved then plan.reserved = plan.reserved + 1 end end
-  if slots == 0 then plan.status = "full"; plan.reservedAll = plan.reserved > 0; return plan end
+  if slots == 0 or #fixed >= ns.NUM_SLOTS then plan.status = "full"; plan.reservedAll = plan.reserved > 0; return plan end
+  -- Two healers (or two tanks, or four DPS): a full group would be more than five players, so
+  -- there's nothing to plan until somebody changes role (1.8.0).
+  local extra, too = 0, {}
+  for _, r in ipairs(ROLES) do
+    if over[r] > 0 then
+      extra = extra + over[r]
+      too[#too + 1] = ((r == "DAMAGER" and 3 or 1) + over[r]) .. " " .. (r == "DAMAGER" and "DPS" or ROLE_WORD[r]:lower() .. "s")
+    end
+  end
+  if extra > 0 then
+    plan.status = "roles"
+    plan.blocking = table.concat(too, " and ") .. (invitedOver and " with your invites: " or ": ") .. (extra > 1 and extra .. " have" or "one has")
+      .. (invitedOver and " to decline or change role first." or " to change role first.")
+    return plan
+  end
 
   -- One player per class in each role (1.5.1, on by default): your party (you included), invited
   -- players and reserved slots hold their class in their role; an applicant of a held class in
@@ -691,9 +772,11 @@ function FG:Plan(ctx, evals, settings, opts)
   local classRule = FillSettings(settings).oneClassPerRole ~= false and not opts.ignoreClassRule
   plan.classRule = classRule
   local held = {}
+  -- The role the group gave first, as for the open slots (ApplicantFit): an Elemental Shaman assigned
+  -- as healer holds Shaman among the healers, where he counts.
   local function MemberRoleClass(m)
     local p = m.specID and UD:GetSpec(m.specID)
-    return m.role or (p and p.role), m.classFile or (p and p.class)
+    return ns.Analysis.MemberRole(m), m.classFile or (p and p.class)
   end
   for _, m in ipairs(fixed) do
     local r, cl = MemberRoleClass(m)
@@ -730,7 +813,10 @@ function FG:Plan(ctx, evals, settings, opts)
   local cands = {}
   for _, ev in ipairs(evals or {}) do
     if Status(ev) ~= "invited" then
-      local why = FG.FilterApplication(ev, plan.filters)
+      -- A friend you hold a slot for (1.8.0): planning them for another one would count them twice
+      -- and leave theirs empty after the click.
+      local why = ev.reservedFriend and ("you're holding a slot for " .. (#ev.members > 1 and ev.reservedFriend or "them") .. ": invite them yourself")
+        or FG.FilterApplication(ev, plan.filters)
       local adj, tie, failedWho, timedN = PastOf(ev)
       if not why and failedWho and past.mode == "skip" then
         why = "past keys" .. (#(ev.members or {}) > 1 and (" with " .. tostring(failedWho.m.name)) or "")
@@ -747,7 +833,7 @@ function FG:Plan(ctx, evals, settings, opts)
           if classRule and not why then
             if seen[k] then
               why = "repeats a class in a role (2 " .. UD:ClassName(cl) .. " " .. ROLE_WORD[r] .. ")"
-            elseif held[k] then
+            elseif held[k] and (open[r] or 0) > 0 then   -- (no open slot is the reason, else)
               why = "same class as " .. HolderName(held[k]) .. " (" .. ROLE_WORD[r] .. ")"
             end
             if why then plan.skipped[#plan.skipped + 1] = { ev = ev, reason = why, class = true } end
@@ -767,7 +853,7 @@ function FG:Plan(ctx, evals, settings, opts)
   end
 
   -- Need specs and per-application counts.
-  local baseR = A:Analyze(fixed, plan.dungeonKey, settings)
+  local baseR = A:Analyze(fixed, plan.dungeonKey, settings, ctx.opts)
   local specs = BuildSpecs(baseR, plan.level, plan.musts, settings)
   plan.specs = specs
   local baseCounts = {}
@@ -777,14 +863,34 @@ function FG:Plan(ctx, evals, settings, opts)
     for _, m in ipairs(Members(c.ev)) do AddCounts(c.counts, MemberCounts(m, specs, settings)) end
   end
   -- Pool gaps: musts and level needs nobody in the party, invited or applying (past the filters)
-  -- brings from a solid source.
-  local pool = {}
+  -- brings from a solid source. `outside` = who applying would, but is skipped or has no open slot
+  -- (1.8.0): { { ev, skipped = bool } }, the skipped ones first.
+  local pool, outside = {}, nil
   AddCounts(pool, baseCounts)
   for _, c in ipairs(cands) do AddCounts(pool, c.counts) end
+  local function outsiders(i)
+    if not outside then
+      outside = {}
+      local seen = {}
+      for _, c in ipairs(cands) do seen[c.ev] = true end
+      local function add(ev, skipped)
+        if seen[ev] or Status(ev) == "invited" then return end
+        seen[ev] = true
+        local x = { ev = ev, skipped = skipped, counts = {} }
+        for _, m in ipairs(Members(ev)) do AddCounts(x.counts, MemberCounts(m, specs, settings)) end
+        outside[#outside + 1] = x
+      end
+      for _, x in ipairs(plan.skipped) do add(x.ev, true) end
+      for _, ev in ipairs(evals or {}) do add(ev, false) end
+    end
+    local out = {}
+    for _, x in ipairs(outside) do if (x.counts[i] or 0) > 0 then out[#out + 1] = x end end
+    return out
+  end
   for i, sp in ipairs(specs) do
     if sp.notMissing and (pool[i] or 0) == 0 then
       plan.poolGaps[#plan.poolGaps + 1] = { label = sp.label, keys = sp.keys or { "interrupt" }, must = sp.must,
-        coverers = self:Coverers(sp.keys or { "interrupt" }, open, settings) }
+        coverers = self:Coverers(sp.keys or { "interrupt" }, open, settings), outside = outsiders(i) }
     end
   end
 
@@ -796,6 +902,7 @@ function FG:Plan(ctx, evals, settings, opts)
     if x.tie ~= y.tie then return x.tie > y.tie end
     return Fit.TieBefore(x.ev, y.ev)   -- the tiebreak chain (1.5.1), then the longest wait
   end)
+  for i, c in ipairs(cands) do c.at = i end
   -- With one player per class in each role, at most 2 of a class per role stay (only one can be
   -- picked; the second covers a must the first can't), so the rule can't empty the cut.
   local kept, taken, cut, classTaken = {}, {}, {}, {}
@@ -812,35 +919,35 @@ function FG:Plan(ctx, evals, settings, opts)
       else cut[#cut + 1] = c end
     end
   end
-  -- Need-aware keep (1.4.1 review, R1): pick rating scores each applicant alone, so the one
-  -- player a must or a Strict need depends on can rank below the cut. For every need the group
-  -- still has to find among applicants, each open role keeps at least one more provider than
-  -- that role could seat (when the pool has them), taking the best-rated cut ones back. The
-  -- search grows by a few players at most; `cut` is already sorted best first.
+  -- Need-aware keep (1.4.1 review, R1; by player since 1.8.0): pick rating scores each applicant
+  -- alone, so the one player a must or a Strict need depends on can rank below the cut. A cut
+  -- applicant comes back unless kept ones can always stand in for them. A stand-in has the same
+  -- role, sorts before them (rated at least as high) and brings everything still wanted that they
+  -- bring. One of the same class is enough (the rule never seats both); otherwise it takes as many
+  -- as the role has open slots, each of another class, so one is always free. That way the cut
+  -- never costs a better group, and the search grows by a few players at most.
   plan.keptBack = 0
   if #cut > 0 then
-    local back = {}
+    local want = {}   -- the needs the group still has to find among applicants
     for i, sp in ipairs(specs) do
-      local target = sp.covered and sp.min or (sp.notMissing and 1 or 0)
-      local need = target - (baseCounts[i] or 0)
-      if need > 0 then
-        for _, r in ipairs(ROLES) do
-          if (open[r] or 0) > 0 then
-            local want = math.min(need, open[r]) + 1
-            local have = 0
-            for _, c in ipairs(kept) do if (c.need[r] or 0) > 0 and (c.counts[i] or 0) > 0 then have = have + 1 end end
-            for _, c in ipairs(cut) do
-              if have >= want then break end
-              if not back[c] and c.ev.roles[1] == r and (c.counts[i] or 0) > 0 then
-                back[c] = true; have = have + 1
-              end
-            end
-          end
-        end
-      end
+      if (baseCounts[i] or 0) <= sp.high then want[#want + 1] = i end
+    end
+    local function standsIn(x, c)
+      if #x.ev.members > 1 or x.ev.roles[1] ~= c.ev.roles[1] or x.at > c.at then return false end
+      for _, i in ipairs(want) do if c.counts[i] > x.counts[i] then return false end end
+      return true
     end
     for _, c in ipairs(cut) do
-      if back[c] then kept[#kept + 1] = c; plan.keptBack = plan.keptBack + 1 end
+      local free, classes = open[c.ev.roles[1]], {}
+      for _, x in ipairs(kept) do
+        local k = classRule and x.keys[1]
+        if standsIn(x, c) and not (k and classes[k]) then
+          free = (k and k == c.keys[1]) and 0 or free - 1
+          if k then classes[k] = true end
+          if free <= 0 then break end
+        end
+      end
+      if free > 0 then kept[#kept + 1] = c; plan.keptBack = plan.keptBack + 1 end
     end
   end
 
@@ -886,7 +993,7 @@ function FG:Plan(ctx, evals, settings, opts)
 
   -- Every way to fill the open slots exactly. Counts, total and wait are kept as running sums
   -- (added on the way down, taken off on the way back), so a group costs one pass over the
-  -- need specs (1,792 groups at 4 open slots with 8 per role).
+  -- need specs (about 2,000 groups at 4 open slots with 40 applicants).
   local leaves, chosen, left = {}, {}, {}
   for r, n in pairs(open) do left[r] = n end
   for _, c in ipairs(kept) do c.weight = (c.ev.score or 0) * math.max(1, #(c.ev.members or {})) end
@@ -899,7 +1006,7 @@ function FG:Plan(ctx, evals, settings, opts)
       local fails = 0
       for k = 1, nspecs do
         local sp, c = specs[k], counts[k]
-        if (sp.notMissing and c == 0) or (sp.covered and c < sp.min) then fails = fails + 1 end
+        if c >= sp.low and c <= sp.high then fails = fails + 1 end
       end
       local list = {}
       for k = 1, #chosen do list[k] = chosen[k] end
@@ -965,7 +1072,15 @@ function FG:Plan(ctx, evals, settings, opts)
       return a.score > b.score
     end)
     local missing = {}
-    for _, r in ipairs(ROLES) do if (left2[r] or 0) > 0 then missing[#missing + 1] = { role = r, n = left2[r] } end end
+    -- `applying`: somebody does apply for it, but doesn't fit (skipped, or part of a premade).
+    local picked, applying = {}, {}
+    for _, ev in ipairs(picks) do picked[ev] = true end
+    for _, ev in ipairs(evals or {}) do
+      if not picked[ev] and Status(ev) ~= "invited" then for _, r in ipairs(ev.roles or {}) do applying[r] = true end end
+    end
+    for _, r in ipairs(ROLES) do
+      if (left2[r] or 0) > 0 then missing[#missing + 1] = { role = r, n = left2[r], applying = applying[r] or false } end
+    end
     plan.bestSoFar = { picks = picks, missing = missing }
     plan.closestIDs = {}
     for _, ev in ipairs(picks) do plan.closestIDs[ev.applicantID] = true end
@@ -974,7 +1089,7 @@ function FG:Plan(ctx, evals, settings, opts)
     if plan.classBlocked and #want == 0 then
       plan.blocking = "Waiting for applicants of another class"
     else
-      plan.blocking = #want > 0 and ("Waiting for applicants: " .. table.concat(want, ", ") .. (#plan.skipped > 0 and " (past your filters)" or ""))
+      plan.blocking = #want > 0 and ((#plan.skipped > 0 and "Waiting for more applicants: " or "Waiting for applicants: ") .. table.concat(want, ", "))
         or "Waiting for applicants that fit the open slots together."
     end
     return plan
@@ -995,7 +1110,7 @@ function FG:Plan(ctx, evals, settings, opts)
     if leaf.judge then return leaf.judge end
     local adds = {}
     for _, c in ipairs(leaf.list) do for _, m in ipairs(Members(c.ev)) do adds[#adds + 1] = m end end
-    local r = A:Analyze(Concat(fixed, adds), plan.dungeonKey, settings)
+    local r = A:Analyze(Concat(fixed, adds), plan.dungeonKey, settings, ctx.opts)
     plan.checked = plan.checked + 1
     leaf.r = r
     leaf.judge = self:Judge(r, plan.level, plan.musts, settings)
@@ -1033,6 +1148,7 @@ function FG:Plan(ctx, evals, settings, opts)
     plan.picks = picksOf(best)
     plan.total = best.total
     plan.pastAdj = best.adj ~= 0 and best.adj or nil
+    for _, c in ipairs(cands) do if c.adj ~= 0 then plan.pastCounted = true end end   -- totals include past keys
     past.timedIDs = {}
     for _, c in ipairs(best.list) do if c.timedN > 0 then past.timedIDs[c.ev.applicantID] = true end end
     plan.judge = best.judge
@@ -1041,17 +1157,20 @@ function FG:Plan(ctx, evals, settings, opts)
     plan.sig = plan.dungeonKey .. ":" .. sigOf(plan.picks)
     local second = passed[2]
     if second then
-      local inBest, inSecond = {}, {}
-      for _, c in ipairs(best.list) do inBest[c.ev.applicantID] = c.ev end
-      for _, c in ipairs(second.list) do inSecond[c.ev.applicantID] = c.ev end
-      local outEv, innEv
-      for id, ev in pairs(inBest) do if not inSecond[id] then outEv = ev end end
-      for id, ev in pairs(inSecond) do if not inBest[id] then innEv = ev end end
-      plan.runnerUp = { out = outEv, inn = innEv, diff = best.total - second.total }
+      -- "X instead of Y" is only true when the two groups differ by one application each.
+      local function only(a, b)
+        local has, out = {}, {}
+        for _, c in ipairs(b.list) do has[c] = true end
+        for _, c in ipairs(a.list) do if not has[c] then out[#out + 1] = c.ev end end
+        return #out == 1 and out[1] or nil
+      end
+      local ru = { out = only(best, second), inn = only(second, best), diff = best.total + best.adj - second.total - second.adj }
+      if not (ru.out and ru.inn) then ru.out, ru.inn = nil, nil end
+      plan.runnerUp = ru
       -- A tie on total (and past keys): say what decided it (1.5.1).
-      if best.total + best.adj == second.total + second.adj and best.tie == second.tie and outEv and innEv then
-        local _, step = Fit.TieCompare(outEv, innEv)
-        plan.runnerUp.tied, plan.runnerUp.tieStep = true, step
+      if ru.diff == 0 then
+        ru.tied, ru.tiePast = true, best.tie ~= second.tie
+        if ru.out and not ru.tiePast then ru.tieStep = select(2, Fit.TieCompare(ru.out, ru.inn)) end
       end
     end
     return plan
@@ -1102,6 +1221,7 @@ local function SettingsSig(settings, dk)
   for _, k in ipairs({ "rating", "ilvl" }) do
     local c = fs[k] or {}
     parts[#parts + 1] = tostring(c.on) .. tostring(c.source) .. tostring(c.value)
+    if c.source == "listing" then local r, i = FG:ListingMinimums(); parts[#parts + 1] = tostring(r) .. "/" .. tostring(i) end
   end
   -- Past keys (1.5.0): the toggles, what counts as failed, and the history they read.
   parts[#parts + 1] = tostring(fs.preferTimed) .. tostring(fs.failedWith)
@@ -1189,6 +1309,9 @@ FG.Learn = Learn
 -- Can the player send invites now? Returns can, reason.
 function FG:CanInvite(plan)
   if not (C_LFGList and C_LFGList.InviteApplicant) then return false, "Inviting from here isn't available in this client." end
+  if plan and plan.status == "full" then
+    return false, #plan.pending > 0 and "Every open slot has an invite waiting for an answer." or "Nothing to fill: every slot is taken or reserved."
+  end
   if not plan or plan.status ~= "ready" then return false, "No full group passes yet." end
   if IsInGroup and IsInGroup() and UnitIsGroupLeader then
     local lead = UnitIsGroupLeader("player") or (UnitIsGroupAssistant and UnitIsGroupAssistant("player"))
@@ -1263,7 +1386,13 @@ function FG:Fill(shownSig)
   end
   ns:Fire("FILL_DONE", rec)
   Fit.ClearCache(); ClearCache()
-  return rec.sent > 0, rec.sent > 0 and string.format("Invited %d of %d.", rec.sent, #todo) or "The game didn't accept the invite."
+  -- In players, as the button and the plan count them (two who apply together are one invite).
+  local sent, all = 0, 0
+  for i, ev in ipairs(todo) do
+    all = all + #ev.members
+    if i <= rec.sent then sent = sent + #ev.members end
+  end
+  return rec.sent > 0, rec.sent > 0 and string.format("Invited %d of %d player%s.", sent, all, all == 1 and "" or "s") or "The game didn't accept the invite."
 end
 
 -- After a multi-invite click: how many actually went out. If only some did, invite one per
@@ -1338,10 +1467,10 @@ function FG:SetArmed(v)
   ns:Fire("FILL_ARMED", v)
 end
 
--- Listing created: arm when the setting says so. Listing gone: disarm.
-function FG:OnListingChanged(listed, wasListed)
+-- Listing created: arm when the setting says so and you run it (`runs`). Listing gone: disarm.
+function FG:OnListingChanged(listed, wasListed, runs)
   if listed and not wasListed then
-    self:SetArmed(FillSettings().autoArm == true)
+    self:SetArmed(FillSettings().autoArm == true and runs ~= false)
   elseif not listed then
     self:SetArmed(false)
   end
@@ -1417,5 +1546,6 @@ end
 ns:On("LIVE_ROSTER_CHANGED", function() if FG.armed then FG:CheckAutoFill() end end)
 ns:On("FILL_SETTINGS_CHANGED", function() if FG.armed then FG:CheckAutoFill() end end)
 ns:On("SETTINGS_CHANGED", function() if FG.armed then FG:CheckAutoFill() end end)
+ns:On("DUNGEON_CHANGED", function() if FG.armed then FG:CheckAutoFill() end end)    -- the key level sets the bar
 ns:On("RESERVED_CHANGED", function() if FG.armed then FG:CheckAutoFill() end end)   -- 1.5.0
 ns:On("HISTORY_CHANGED", function() if FG.armed then FG:CheckAutoFill() end end)    -- past keys

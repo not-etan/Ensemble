@@ -114,12 +114,30 @@ LF.SpecFromName = SpecFromName
 ---------------------------------------------------------------------------
 -- Reading a search result
 ---------------------------------------------------------------------------
-local function ResultInfo(resultID)
-  if not (C_LFGList and C_LFGList.GetSearchResultInfo) then return nil end
-  local ok, info = pcall(C_LFGList.GetSearchResultInfo, resultID)
-  if ok and type(info) == "table" then return info end
-  return nil
+-- During a key or a boss fight the game hides search results from addons (secret values): one
+-- can't be compared, tested or used as a table key, so a hidden result reads as no result.
+local function Hidden(v)
+  if not issecretvalue then return false end
+  local ok, secret = pcall(issecretvalue, v)
+  return not ok or secret and true or false
 end
+LF.Hidden = Hidden
+
+local function HiddenFields(info)
+  if Hidden(info.isDelisted) or Hidden(info.numMembers) or Hidden(info.activityID) or Hidden(info.activityIDs) then return true end
+  for _, id in ipairs(type(info.activityIDs) == "table" and info.activityIDs or {}) do if Hidden(id) then return true end end
+  return false
+end
+
+local function ResultInfo(resultID)
+  if not (C_LFGList and C_LFGList.GetSearchResultInfo) or Hidden(resultID) then return nil end
+  local ok, info = pcall(C_LFGList.GetSearchResultInfo, resultID)
+  if not ok or Hidden(info) or type(info) ~= "table" then return nil end
+  local okF, hidden = pcall(HiddenFields, info)
+  if not okF or hidden then return nil end
+  return info
+end
+LF.ResultInfo = ResultInfo   -- also for the report
 
 function LF:DungeonFor(resultID, info)
   Init()
@@ -180,7 +198,11 @@ function LF:Members(resultID, info)
     local m
     if C_LFGList.GetSearchResultPlayerInfo then
       local ok, p = pcall(C_LFGList.GetSearchResultPlayerInfo, resultID, i)
-      if ok and type(p) == "table" then
+      if ok and not Hidden(p) and type(p) == "table" then
+        -- One hidden member would make a different group: no answer rather than a wrong one.
+        for _, k in ipairs({ "classFilename", "classFile", "assignedRole", "specID", "specName" }) do
+          if Hidden(p[k]) then return nil end
+        end
         local cls = p.classFilename or p.classFile
         m = { classFile = cls, role = p.assignedRole,
               specID = (type(p.specID) == "number" and p.specID > 0 and p.specID) or SpecFromName(cls, p.specName) }
@@ -188,6 +210,7 @@ function LF:Members(resultID, info)
     end
     if not m and C_LFGList.GetSearchResultMemberInfo then
       local ok, role, cls, _, specName = pcall(C_LFGList.GetSearchResultMemberInfo, resultID, i)
+      if Hidden(role) or Hidden(cls) or Hidden(specName) then return nil end
       if ok and cls then m = { classFile = cls, role = role, specID = SpecFromName(cls, specName) } end
     end
     if m and m.classFile then
@@ -211,6 +234,7 @@ local function KnowsSpell(id)
   if ok then return known and true or false end
   return nil
 end
+LF.KnowsSpell = KnowsSpell   -- also for the report's cooldown check
 
 -- Copy of the spec profile where talent abilities you know are no longer "maybe". Names with
 -- a qualifier in brackets ("Paralysis (Pressure Points)") depend on a second talent, so they
@@ -370,6 +394,7 @@ function LF:Evaluate(members, dungeonKey, me, settings, level, levelSource)
   -- calls it OK (other players' talents can't be seen).
   local R0, R1 = A:Readiness(base, settings), A:Readiness(after, settings)
   local RR = A.READY_RANK
+  local thin, unsure = 0, 0
   for cap, row0 in pairs(R0.rows) do
     local row1 = R1.rows[cap]
     local s0, s1 = row0.status, row1 and row1.status
@@ -377,31 +402,36 @@ function LF:Evaluate(members, dungeonKey, me, settings, level, levelSource)
     local soft0 = SoftOnly(row0) and dungeonAsks
     local soft1 = row1 and SoftOnly(row1) and dungeonAsks
     if row1 and (s0 == "missing" or s0 == "thin" or (s0 == "ok" and soft0)) then
-      local entry = { cap = cap, label = row0.label, short = self.SHORT[cap] or row0.label,
+      local entry = { cap = cap, label = row0.label, short = self.SHORT[cap] or row0.label, status = s1,
                       severity = row0.severity or (row0.items[1] and row0.items[1].req.severity), items = row0.items }
       local sure = YouProvide(row1, true)
       local more = #(row1.providers or {}) > #(row0.providers or {})
+      -- Missing after you join: named with a cast nobody answers then.
+      if s1 == "missing" then
+        res.still[#res.still + 1] = { cap = cap, label = entry.label, short = entry.short, status = s1,
+          severity = row1.severity or entry.severity, items = row1.items }
+      end
       if sure and (RR[s1] > RR[s0] or more or soft0) then
         if soft0 and s0 ~= "missing" then
           entry.who = row0.providers
           res.maybeAdds[#res.maybeAdds + 1] = entry      -- you'd add it; they might already have it
         else
-          entry.partial = (s1 == "thin")
+          entry.partial = (s1 ~= "ok")
           res.adds[#res.adds + 1] = entry
         end
-      elseif s1 == "missing" then
-        res.still[#res.still + 1] = entry
-      elseif s1 == "thin" or soft1 then
+        if s1 == "thin" then thin = thin + 1 end   -- you help, but it stays thin
+      elseif s1 == "thin" or soft1 or (s1 == "ok" and s0 ~= "ok") then
         entry.who = row1.providers
-        entry.talentOnly = soft1 or SoftOnly(row1)
+        -- Only through a talent: theirs, or one of yours you haven't taken.
+        entry.talentOnly = soft1 or SoftOnly(row1) or s1 == "ok"
         res.maybe[#res.maybe + 1] = entry
       end
     end
   end
   for _, l in ipairs({ res.adds, res.maybeAdds, res.maybe, res.still }) do table.sort(l, RowOrder) end
   -- "Group after you:" plain status: what is still missing once you join (with sources, in
-  -- the tooltip), and how many needs stay thin or rest on a talent nobody can see.
-  local thin, unsure = 0, 0
+  -- the tooltip), and how many needs stay thin (the ones you help with too) or rest on a talent
+  -- nobody can see.
   for _, e in ipairs(res.maybe) do if e.talentOnly then unsure = unsure + 1 else thin = thin + 1 end end
   res.groupAfter = {
     status = (#res.still > 0 and "missing") or ((thin + unsure) > 0 and "thin") or "ready",
@@ -431,13 +461,34 @@ local function Prepare(self, resultID)
 end
 
 -- The cached answer if it is still current, else nil (never computes).
+-- Every visible row asks on every scroll and redraw, so a result checked within the last
+-- FRESH_SECONDS, with no LFG_LIST_SEARCH_RESULT_UPDATED for it since, is trusted without
+-- re-reading its members (1.7.2). The tooltip (ForResult) always checks.
+LF.FRESH_SECONDS = 5
+local function Now() return GetTime and GetTime() or 0 end
 function LF:Cached(resultID)
   Init()
   local c = cache[resultID]
   if not c then return nil end
+  if c.freshUntil and Now() < c.freshUntil then return c.res end
   local _, _, _, sig = Prepare(self, resultID)
-  if sig and c.sig == sig then return c.res end
+  if sig and c.sig == sig then c.freshUntil = Now() + self.FRESH_SECONDS; return c.res end
   return nil
+end
+
+-- A listing changed (members, delisted): check it again on its next redraw.
+function LF:MarkStale(resultID)
+  local secret = false
+  if resultID ~= nil and issecretvalue then
+    local ok, s = pcall(issecretvalue, resultID)
+    secret = not ok or s
+  end
+  if resultID == nil or secret or type(resultID) ~= "number" then
+    for _, x in pairs(cache) do x.freshUntil = nil end   -- can't tell which: check them all again
+    return
+  end
+  local c = cache[resultID]
+  if c then c.freshUntil = nil end
 end
 
 function LF:ForResult(resultID)
@@ -445,23 +496,33 @@ function LF:ForResult(resultID)
   local members, dungeonKey, me, sig, level, source = Prepare(self, resultID)
   if not sig then return nil end
   local c = cache[resultID]
-  if c and c.sig == sig then return c.res end
+  if c and c.sig == sig then c.freshUntil = Now() + self.FRESH_SECONDS; return c.res end
   local res = self:Evaluate(members, dungeonKey, me, ns.db.settings, level, source)
   res.resultID = resultID
-  cache[resultID] = { sig = sig, res = res }
+  cache[resultID] = { sig = sig, res = res, freshUntil = Now() + self.FRESH_SECONDS }
   return res
 end
 
 -- Clear on anything that changes the answer: your spec or talents, settings, weekly affixes.
 -- (The dungeon picked in the addon doesn't matter here: each listing names its own.)
 local f = CreateFrame("Frame")
-for _, ev in ipairs({ "PLAYER_SPECIALIZATION_CHANGED", "TRAIT_CONFIG_UPDATED", "LFG_LIST_SEARCH_RESULTS_RECEIVED" }) do
+for _, ev in ipairs({ "PLAYER_SPECIALIZATION_CHANGED", "TRAIT_CONFIG_UPDATED", "LFG_LIST_SEARCH_RESULTS_RECEIVED",
+  "LFG_LIST_SEARCH_RESULT_UPDATED" }) do
   pcall(f.RegisterEvent, f, ev)
 end
 f:SetScript("OnEvent", function(_, event, unit)
-  if event == "LFG_LIST_SEARCH_RESULTS_RECEIVED" then cache = {}; gainCache = {}
+  if event == "LFG_LIST_SEARCH_RESULT_UPDATED" then LF:MarkStale(unit)
+  elseif event == "LFG_LIST_SEARCH_RESULTS_RECEIVED" then cache = {}; gainCache = {}
   elseif event == "PLAYER_SPECIALIZATION_CHANGED" and unit and unit ~= "player" then return  -- a party member's spec
-  else LF:ClearCache() end
+  else
+    LF:ClearCache()
+    -- Your spec or talents: the listings on screen are rated for the old ones. Next frame, once
+    -- the event is over.
+    if ns.FinderSearch and not LF.redrawQueued then
+      LF.redrawQueued = true
+      C_Timer.After(0, function() LF.redrawQueued = nil; ns.FinderSearch:RefreshAll() end)
+    end
+  end
 end)
 if ns.On then
   ns:On("SETTINGS_CHANGED", function() LF:ClearCache() end)

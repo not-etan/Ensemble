@@ -15,6 +15,7 @@ local SEV_WEIGHT = { critical = 40, high = 20, medium = 8, low = 2, info = 0 }
 local STATUS_RANK = { missing = 1, thin = 2, covered = 3 }
 
 local FRIENDLY_DISPELS = { "dispel_magic", "dispel_curse", "dispel_poison", "dispel_disease" }
+local FRIENDLY = { dispel_magic = true, dispel_curse = true, dispel_poison = true, dispel_disease = true }
 
 ---------------------------------------------------------------------------
 -- Member resolution
@@ -28,7 +29,7 @@ local function Resolve(members)
     if m.profile then profile = m.profile
     elseif m.specID and m.specID ~= 0 then profile = UD:GetSpec(m.specID) end
     if not profile and m.classFile then
-      profile = UD:ClassCommonProfile(m.classFile)
+      profile = UD:ClassCommonProfile(m.classFile, m.role)
       pending = true
     end
     if profile then
@@ -47,6 +48,9 @@ local function Resolve(members)
         applicant = m.applicant or nil,   -- passthrough so applicant-fit can find "their" providers
         isPlayer = m.isPlayer or nil,      -- passthrough so the plan can say "your assignments"
         reserved = m.reserved or nil,      -- a reserved slot (1.5.0): counts like a member
+        -- Who they are, for the assignments you change by hand (1.7.2): GUID and "Name-Realm" of a
+        -- party member, the planner slot (and the saved player in it). Never shown or posted.
+        guid = m.guid, full = m.full or m.person, slot = m.slot,
       })
     end
   end
@@ -91,13 +95,13 @@ local function Labels(providers, key)
   local out = {}
   for _, p in ipairs(providers) do
     local tag = ""
-    if p.member.pending then tag = " (assumed)"
+    if p.member.pending then tag = p.entry.name:find("(assumed)", 1, true) and "" or " (assumed)"
     elseif p.entry.conditional then tag = " (" .. p.entry.conditional .. ")"
     elseif p.entry.talent then tag = " (talent)"
     elseif p.entry.pet then tag = " (pet)"
     elseif p.entry.long then tag = " (long CD)"
     elseif p.entry.verify then tag = " (unconfirmed)" end
-    local name = ns.Links and ns.Links:Ability(p.entry.name, p.viaKey or key) or p.entry.name
+    local name = ns.Links and ns.Links:Ability(p.entry.name, p.viaKey or key, p.member.specID) or p.entry.name
     out[#out + 1] = p.member.label .. ": " .. name .. tag
   end
   return out
@@ -110,11 +114,21 @@ local function JoinNatural(list)
   if #list == 2 then return list[1] .. " and " .. list[2] end
   return table.concat(list, ", ", 1, #list - 1) .. " and " .. list[#list]
 end
+Analysis.JoinNatural = JoinNatural
 
 ---------------------------------------------------------------------------
 -- Generic analysis (Feature 4)
 ---------------------------------------------------------------------------
 -- `cap` (optional) = the capability that would fix this gap; drives the "Still needed" list.
+-- What a player who closes a general gap does, where "fixes <the gap>" reads wrong.
+local FIX_WORDS = {
+  ["only one rotational interrupt"] = "adds a second rotational interrupt", ["the only kick is the healer's"] = "adds a kick besides the healer's",
+  ["interrupts stacked on one role"] = "adds a kick in another role", ["both interrupts are melee-only"] = "adds a ranged kick",
+  ["all interrupts are melee-only"] = "adds a ranged kick", ["a single battle rez"] = "adds a second battle rez",
+  ["only a fallback battle rez"] = "adds a full battle rez", ["Bloodlust is conditional"] = "makes Bloodlust certain",
+  ["little CC variety"] = "adds another kind of CC",
+}
+
 local function AddFinding(r, check, severity, text, short, cap)
   table.insert(r.findings, { check = check, severity = severity, text = text, short = short or text, cap = cap })
 end
@@ -187,7 +201,9 @@ local function Generic(r, resolved, settings)
     else
       if I.short <= 1 then
         AddFinding(r, "interrupts", "high",
-          string.format("Only %d rotational interrupt%s (%d total) - a single point of failure.", I.short, I.short == 1 and "" or "s", I.count),
+          I.short == 0 and (I.count == 1 and "No rotational interrupt: the only one is a long cooldown."
+              or string.format("No rotational interrupt: all %d are long cooldowns.", I.count))
+            or string.format("Only 1 rotational interrupt (%d total) - a single point of failure.", I.count),
           I.short == 0 and "no rotational interrupt" or "only one rotational interrupt", "interrupt")
       end
       if I.count == I.byRole.HEALER and I.count > 0 then
@@ -217,13 +233,21 @@ local function Generic(r, resolved, settings)
   r.brez.count = #brez
   r.brez.providers = brez
   r.brez.fallbackOnly = (#brez > 0 and brez[1].entry.fallback) and true or false
+  -- A Paladin beside the Death Knight, Druid or Warlock can still bring them back.
+  for _, m in ipairs(resolved) do
+    local e = BestSource(m, "battle_rez", settings)
+    if e and e.fallback and not r.brez.fallbackOnly then
+      r.brez.spare = true
+      if not m.pending then r.brez.spareKnown = true end   -- their spec has been read (Fill group)
+    end
+  end
   if n > 0 then
     if #brez == 0 then
       AddFinding(r, "brez", "high", "No battle resurrection.", "no battle rez", "battle_rez")
     elseif r.brez.fallbackOnly then
       local inter = ns.Links and ns.Links:Ability("Intercession", "battle_rez") or "Intercession"
-      AddFinding(r, "brez", "medium", "Battle rez only via Holy Paladin's " .. inter .. " fallback.", "only a fallback battle rez", "battle_rez")
-    elseif #brez == 1 then
+      AddFinding(r, "brez", "medium", "Battle rez only via a Paladin's " .. inter .. ", which costs 3 Holy Power.", "only a fallback battle rez", "battle_rez")
+    elseif #brez == 1 and not r.brez.spare then
       AddFinding(r, "brez", "low", "Single battle rez source - if that player dies there is no rez.", "a single battle rez", "battle_rez")
     end
   end
@@ -239,7 +263,7 @@ local function Generic(r, resolved, settings)
       local allSoft = true
       for _, p in ipairs(lust) do if not IsSoftProvider(p) then allSoft = false end end
       if allSoft then
-        AddFinding(r, "lust", "medium", "Bloodlust depends on a conditional source (e.g. a hunter pet).", "Bloodlust is conditional", "bloodlust")
+        AddFinding(r, "lust", "medium", "Bloodlust depends on something that isn't certain, such as a hunter's pet or a talent.", "Bloodlust is conditional", "bloodlust")
       end
     end
   end
@@ -276,7 +300,8 @@ local function Generic(r, resolved, settings)
   if n > 0 then
     if C.stops == 0 then
       AddFinding(r, "cc", "high", "No stop-capable CC (stun/fear/incapacitate) to end channels.", "no stops", "stop")
-    elseif C.aoeStops == 0 then
+    end
+    if C.aoeStops == 0 then   -- a need of its own: nobody with a stop has no AoE stop either
       AddFinding(r, "cc", "medium", "No AoE stop for packs of casters.", "no AoE stop", "aoe_stop")
     end
     if C.typeCount <= 2 and n >= 3 then
@@ -304,7 +329,8 @@ local function Generic(r, resolved, settings)
   for _, m in ipairs(resolved) do if m.pending then pendingCount = pendingCount + 1 end end
   r.pendingCount = pendingCount
   if pendingCount > 0 then
-    AddFinding(r, "pending", "info", pendingCount .. " member(s) still have a pending spec - only utility their whole class shares is counted.",
+    AddFinding(r, "pending", "info", (pendingCount == 1 and "1 member's spec isn't" or (pendingCount .. " members' specs aren't"))
+      .. " known yet - only utility their whole class shares is counted.",
       "specs pending")
   end
 end
@@ -312,6 +338,43 @@ end
 ---------------------------------------------------------------------------
 -- Dungeon readiness (Feature 5)
 ---------------------------------------------------------------------------
+-- What a dungeon asks for: its own rows, plus this week's affix rows at the key's level
+-- (category "affixes") unless they're turned off. Returns the rows, and the level the affixes
+-- were read at (nil = unknown) with true when affixes were read.
+local function AskedRows(d, dungeonKey, settings, opts)
+  if not ns.Affixes or (settings.dungeonCategories or {}).affixes == false or (opts and opts.noAffixes) then
+    return d.requirements
+  end
+  local level = (opts and opts.keyLevel) or ns.Affixes:KeyLevel(dungeonKey)
+  local extra = ns.Affixes:Requirements(dungeonKey, level, opts and opts.affixIDs)
+  if #extra == 0 then return d.requirements, level, true end
+  local reqs = {}
+  for _, q in ipairs(d.requirements) do reqs[#reqs + 1] = q end
+  for _, q in ipairs(extra) do reqs[#reqs + 1] = q end
+  return reqs, level, true
+end
+
+-- The friendly dispels none of these rows asks for, as its need or as an alternative:
+-- { [cap] = true }. Lacking one of these is not a gap (it reads NONE).
+local function UnaskedDispels(reqs)
+  local out = {}
+  for _, cap in ipairs(FRIENDLY_DISPELS) do out[cap] = true end
+  for _, q in ipairs(reqs) do
+    out[q.need] = nil
+    for _, a in ipairs(q.alt or {}) do out[a] = nil end
+  end
+  return out
+end
+
+-- The same for a dungeon by key (opts as in Analyze). Empty without a known dungeon: with
+-- nothing picked every dispel counts.
+function Analysis:UnaskedDispels(dungeonKey, settings, opts)
+  local d = dungeonKey and ns.Dungeons and ns.Dungeons.list[dungeonKey]
+  if not d then return {} end
+  settings = settings or (ns.db and ns.db.settings) or ns.DEFAULTS.settings
+  return UnaskedDispels((AskedRows(d, dungeonKey, settings, opts)))
+end
+
 local function DungeonCheck(r, resolved, dungeonKey, settings, opts)
   local DD = ns.Dungeons
   local d = DD and DD.list[dungeonKey]
@@ -327,18 +390,11 @@ local function DungeonCheck(r, resolved, dungeonKey, settings, opts)
   }
   local interruptReqs = 0
 
-  -- This week's affixes add their own requirements (category "affixes"), filtered by key level.
-  local reqs = d.requirements
-  if ns.Affixes and cats.affixes ~= false and not (opts and opts.noAffixes) then
-    local level = (opts and opts.keyLevel) or ns.Affixes:KeyLevel(dungeonKey)
-    local extra = ns.Affixes:Requirements(dungeonKey, level, opts and opts.affixIDs)
-    if #extra > 0 then
-      reqs = {}
-      for _, q in ipairs(d.requirements) do reqs[#reqs + 1] = q end
-      for _, q in ipairs(extra) do reqs[#reqs + 1] = q end
-    end
+  local reqs, level, withAffixes = AskedRows(d, dungeonKey, settings, opts)
+  if withAffixes then
     out.affixLevel, out.affixLevelAssumed = level or ns.Affixes.ASSUMED_LEVEL, level == nil
   end
+  r.unasked = UnaskedDispels(reqs)
 
   for _, req in ipairs(reqs) do
     out.total = out.total + 1
@@ -381,7 +437,7 @@ local function DungeonCheck(r, resolved, dungeonKey, settings, opts)
         status, reason = "thin", "single point of failure"
       elseif n == 1 and allSoft and H.SOFT_SOLE_PROVIDER_IS_THIN
           and (req.severity == "critical" or req.severity == "high") then
-        status, reason = "thin", "only source is conditional/talent/pending"
+        status, reason = "thin", "the only source isn't certain: a pet, a talent or an invite still out"
       else
         status = "covered"
       end
@@ -405,7 +461,7 @@ local function DungeonCheck(r, resolved, dungeonKey, settings, opts)
     local kicks = r.interrupts.short
     out.aggregate = {
       interruptReqs = interruptReqs, kicks = kicks, wanted = wanted,
-      text = string.format("%s lists %d interrupt-worthy casts; your comp has %d rotational interrupt%s (heuristic target: %d).",
+      text = string.format("%s lists %d interrupt-worthy casts; your comp has %d rotational interrupt%s (Ensemble looks for %d).",
         d.name, interruptReqs, kicks, kicks == 1 and "" or "s", wanted),
     }
     if kicks < wanted then
@@ -414,7 +470,7 @@ local function DungeonCheck(r, resolved, dungeonKey, settings, opts)
       table.insert(out.items, {
         req = { id = "AGG_KICKS", need = "interrupt", severity = "high", minProviders = wanted,
                 source = interruptReqs .. " interrupt-worthy casts in this dungeon",
-                note = "Tunable heuristic, not a published number.", confidence = "verified" },
+                note = "Ensemble's own rule of thumb, not a number from the guides.", confidence = "verified" },
         category = "interrupts", status = status,
         reason = string.format("%d of %d rotational interrupts", kicks, wanted),
         providers = {}, unconfirmed = false, aggregate = true,
@@ -453,6 +509,41 @@ local function Decorate(text, need, dungeonKey)
 end
 Analysis.Decorate = Decorate
 
+-- The first cast a requirement names, as a link and without its mob. The mob is still read: two
+-- casters in one dungeon can have different spells of the same name (`spellIds`).
+local function CastLink(req)
+  local src = req.source or ""
+  local cast = src:match("^[^,(]+%b()") or src:match("^[^,(]+") or src
+  return (Decorate(cast, req.need, req.dungeon):gsub("%s*%b()", ""):gsub("%s+$", ""))
+end
+Analysis.CastLink = CastLink
+
+-- How a requirement got better between two analyses (`was`, `it`: the same item before and
+-- after): nil through its own need, else the alternative that now answers it ("stop" for a
+-- Discipline Priest on "Interrupt or stop"), so no text credits a player with a need they can't do.
+local function AnsweredWith(was, it)
+  local n = {}
+  for _, p in ipairs(it.providers or {}) do if p.viaKey then n[p.viaKey] = (n[p.viaKey] or 0) + 1 end end
+  for _, p in ipairs(was and was.providers or {}) do if p.viaKey then n[p.viaKey] = (n[p.viaKey] or 0) - 1 end end
+  if (n[it.req.need] or 0) > 0 then return nil end
+  for _, a in ipairs(it.req.alt or {}) do if (n[a] or 0) > 0 then return a end end
+  return nil
+end
+Analysis.AnsweredWith = AnsweredWith
+
+-- "Poison dispel for Heartstop Poison", or "Heartstop Poison with an external defensive".
+local function FixText(need, cast, via)
+  if via then return cast .. " with " .. ns.UD:CapWith(via) end
+  return ns.UD:CapLabel(need) .. " for " .. cast
+end
+Analysis.FixText = FixText
+
+local function ItemsByID(r)
+  local out = {}
+  for _, it in ipairs((r.dungeon and r.dungeon.items) or {}) do out[it.req.id] = it end
+  return out
+end
+
 local function GapPhrase(it)
   local label = UD:CapLabel(it.req.need)
   local alt = ""
@@ -473,7 +564,7 @@ local function BuildSummary(r)
   local d = r.dungeon
   if d and not d.unknown then
     if r.filled == 0 then
-      parts[#parts + 1] = d.name .. ": add players to check readiness."
+      parts[#parts + 1] = d.name .. ": add players to see what's missing."
     elseif d.incomplete then
       parts[#parts + 1] = d.name .. ": dungeon data is incomplete/unconfirmed - not a clean bill of health."
     elseif #d.gaps > 0 then
@@ -486,7 +577,7 @@ local function BuildSummary(r)
       local tail = "."
       if d.mostlyUnverified then tail = " (much of the data is unconfirmed)."
       elseif d.unconfirmedCount > 0 then tail = string.format(" (%d unconfirmed entr%s).", d.unconfirmedCount, d.unconfirmedCount == 1 and "y" or "ies") end
-      parts[#parts + 1] = d.name .. ": all listed requirements covered" .. tail
+      parts[#parts + 1] = d.name .. ": every listed need covered" .. tail
     end
   end
 
@@ -507,7 +598,9 @@ local function BuildSummary(r)
       for i = 1, math.min(n, #list) do out[i] = list[i] end
       return out
     end
-    if #all == 0 then
+    if #all == 0 and d and d.gaps and #d.gaps > 0 then
+      lead = nil   -- the dungeon's own gaps were just named
+    elseif #all == 0 then
       lead = "Strong utility coverage"
     elseif #serious == 0 and #minor <= 2 then
       lead = "Strong utility, but " .. JoinNatural(minor)
@@ -519,8 +612,11 @@ local function BuildSummary(r)
       lead = "Major gaps: " .. JoinNatural(firstN(all, 3))
       if #all > 3 then lead = lead .. string.format(" (+%d more)", #all - 3) end
     end
-    if r.filled < ns.NUM_SLOTS then lead = lead .. string.format(" (%d/%d slots filled)", r.filled, ns.NUM_SLOTS) end
-    parts[#parts + 1] = lead .. "."
+    if r.filled < ns.NUM_SLOTS then
+      local slots = string.format("%d/%d slots filled", r.filled, ns.NUM_SLOTS)
+      lead = lead and (lead .. " (" .. slots .. ")") or slots
+    end
+    if lead then parts[#parts + 1] = lead .. "." end
   end
   return table.concat(parts, " ")
 end
@@ -542,6 +638,8 @@ function Analysis:Analyze(members, dungeonKey, settings, opts)
     brez = { count = 0 }, lust = { present = false }, dispels = {},
     cc = { types = {}, typeCount = 0, stops = 0, aoeStops = 0 },
     findings = {},
+    unasked = {},   -- friendly dispels the picked dungeon never asks for: { [cap] = true }
+    answered = {},  -- needs whose casts there are all answered, by them or another way: { [cap] = true or false }
   }
   Generic(r, resolved, settings)
   -- Needs the user chose to ignore drop out of the generic check too.
@@ -557,6 +655,27 @@ function Analysis:Analyze(members, dungeonKey, settings, opts)
     return a.text < b.text
   end)
   if dungeonKey and dungeonKey ~= "NONE" then DungeonCheck(r, resolved, dungeonKey, settings, opts) end
+  -- A dispel nothing in the picked dungeon asks for isn't a gap there: no finding, so every
+  -- reader (Needs, ratings, suggestions, listing text, Best key...) sees it the same way.
+  -- The purge and soothe notes go too unless one of its casts is short of it: "adds soothe" is no
+  -- reason to pick someone where no cast wants one, or where stops already answer it.
+  local short, answered = {}, r.answered
+  for _, it in ipairs(r.dungeon and r.dungeon.items or {}) do
+    if it.status ~= "covered" then short[it.req.need] = true end
+    -- A dispel whose casts are all answered another way (Hex by kicks, Regurgitate by Freedom,
+    -- Heartstop Poison by an external) isn't a gap either: a group that handles every cast of the
+    -- dungeon read "Not ready ... Fix first: Disease dispel" (1.8.0). One cast left open and it is.
+    if not it.aggregate then
+      local function note(cap) answered[cap] = answered[cap] ~= false and it.status ~= "missing" and #(it.providers or {}) > 0 end
+      note(it.req.need)
+      for _, a in ipairs(it.req.alt or {}) do note(a) end
+    end
+  end
+  local known = r.dungeon and not r.dungeon.unknown
+  for i = #r.findings, 1, -1 do
+    local cap = r.findings[i].cap
+    if r.unasked[cap] or (known and ((cap == "purge" or cap == "soothe") and not short[cap] or FRIENDLY[cap] and answered[cap])) then table.remove(r.findings, i) end
+  end
   r.summary = BuildSummary(r)
   return r
 end
@@ -599,7 +718,7 @@ function Analysis:SynergyDelta(base, after)
         local who = {}
         for _, n in ipairs(b.full) do who[#who + 1] = n end
         for _, n in ipairs(b.partial) do who[#who + 1] = n .. " (partly)" end
-        local verb = before[b.key] and "now also boosts" or "brings it, boosting"
+        local verb = before[b.key] and "now also boosts" or "is new, boosting"
         local link = ns.Links and ns.Links:Buff(b.key) or b.name
         out[#out + 1] = { gain = gain, key = b.key,
           text = link .. ": " .. (before[b.key] and "boosts more of the group" or ("new, boosts " .. #who .. " member" .. (#who == 1 and "" or "s"))),
@@ -609,6 +728,11 @@ function Analysis:SynergyDelta(base, after)
   end
   table.sort(out, function(x, y) return x.gain > y.gain end)
   return out
+end
+
+-- "adds a kick (1 of 3 wanted)": more rotational kicks, but the dungeon wants more still.
+function Analysis.KickText(aggregate, n)
+  return string.format("adds %s (%d of %d wanted)", n == 1 and "a kick" or (n .. " kicks"), aggregate.kicks, aggregate.wanted)
 end
 
 local function GapKeys(r)
@@ -703,11 +827,15 @@ function Analysis:SuggestClassesUncached(slotMembers, slotRoles, dungeonKey, set
   for _, m in ipairs(filled) do
     local p = m.specID and UD:GetSpec(m.specID)
     local cls = (p and p.class) or m.classFile
-    local role = (p and p.role) or m.role
+    local role = Analysis.MemberRole(m)
     if cls and role then taken[role .. ":" .. cls] = true end
   end
-  local base = self:Analyze(filled, dungeonKey, settings)
-  local basePenalty = self:Penalty(base)
+  -- The key's level, for its affixes and for how much a thin need weighs (as in the slot
+  -- preview, pick ratings and Best key).
+  local level = ns.Affixes and ns.Affixes:KeyLevel(dungeonKey) or nil
+  local opts = level and { keyLevel = level } or nil
+  local base = self:Analyze(filled, dungeonKey, settings, opts)
+  local basePenalty = self:Penalty(base, level)
   local baseGaps = GapKeys(base)
   local out = {}
   for _, role in ipairs({ "TANK", "HEALER", "DAMAGER" }) do
@@ -719,60 +847,78 @@ function Analysis:SuggestClassesUncached(slotMembers, slotRoles, dungeonKey, set
         local list = {}
         for _, m in ipairs(filled) do list[#list + 1] = m end
         list[#list + 1] = { specID = specID }
-        local r = self:Analyze(list, dungeonKey, settings)
-        local gain = basePenalty - self:Penalty(r)
+        local r = self:Analyze(list, dungeonKey, settings, opts)
+        local gain = basePenalty - self:Penalty(r, level)
         if gain > 0 then
           -- Reasons: dungeon requirements closed, then generic gaps, then synergy.
-          local after = GapKeys(r)
-          local dFix, gFix, dLabels, dGroup = {}, {}, {}, {}
+          local after, items = GapKeys(r), ItemsByID(r)
+          local dFix, gFix, dCaps, dGroup = {}, {}, {}, {}
           for k, item in pairs(baseGaps) do
             if not after[k] then
               if item.aggregate then
+                -- Still in the list = still short: the first of three kicks, not the last.
+                local ag = items[item.req.id] and r.dungeon.aggregate
                 dFix[#dFix + 1] = { sev = SEV_RANK[item.req.severity] or 9,
-                  text = "brings your kick count up to what " .. ((base.dungeon and base.dungeon.name) or "this dungeon") .. " wants" }
+                  text = ag and Analysis.KickText(ag, 1)
+                    or ("brings your kick count up to what " .. ((base.dungeon and base.dungeon.name) or "this dungeon") .. " wants") }
               elseif item.req then
+                -- What they answer it with: the need itself, or its alternative.
+                local now = items[item.req.id]
+                local via = now and AnsweredWith(item, now)
                 local label = UD:CapLabel(item.req.need)
-                dLabels[label] = true
-                local verb = item.status == "missing" and "covers " or "backs up "
-                local src = Decorate(((item.req.source or ""):match("^([^,(]+)") or ""):gsub("%s+$", ""), item.req.need, item.req.dungeon)
+                dCaps[via or item.req.need] = true
+                local verb = item.status ~= "missing" and "backs up " or (now and now.status == "thin") and "partly covers " or "covers "
+                local src, name = CastLink(item.req), ns.Assignments.CastName(item.req)
                 -- One reason per need and verb, every cast listed ("covers Interrupt for A, B"),
                 -- rather than the same words once per cast.
-                local mk = verb .. label
+                local mk = verb .. (via and ("with " .. via) or label)
                 local same = dGroup[mk]
+                local sev = SEV_RANK[item.req.severity] or 9
                 if same then
-                  same.srcs[#same.srcs + 1] = { sev = SEV_RANK[item.req.severity] or 9, src = src }
-                  same.sev = math.min(same.sev, SEV_RANK[item.req.severity] or 9)
+                  -- Two mobs can share a cast's name (The Blinding Vale's Light Bolts): named once.
+                  local twin
+                  for _, x in ipairs(same.srcs) do if x.name == name then twin = x end end
+                  if not twin then same.srcs[#same.srcs + 1] = { sev = sev, src = src, name = name }
+                  elseif sev < twin.sev then twin.sev, twin.src = sev, src end
+                  same.sev = math.min(same.sev, sev)
                 else
-                  same = { sev = SEV_RANK[item.req.severity] or 9, head = verb .. label .. " for ",
-                    srcs = { { sev = SEV_RANK[item.req.severity] or 9, src = src } } }
+                  same = { sev = sev, head = verb .. (via and "" or (label .. " for ")),
+                    tail = via and (" with " .. UD:CapWith(via)) or "",
+                    srcs = { { sev = sev, src = src, name = name } } }
                   dGroup[mk] = same
                   dFix[#dFix + 1] = same
                 end
               else
                 local short = item.short or ""
                 local what = short:match("^no (.+)$")
-                gFix[#gFix + 1] = { sev = SEV_RANK[item.severity] or 9, label = what,
-                  text = what and ("adds " .. what) or ("fixes " .. short) }
+                gFix[#gFix + 1] = { sev = SEV_RANK[item.severity] or 9, cap = what and item.cap,
+                  text = what and ("adds " .. what) or FIX_WORDS[short] or ("fixes " .. short) }
               end
             end
           end
           -- Drop generic lines the dungeon lines already say ("adds Poison dispel").
           for i = #gFix, 1, -1 do
-            if gFix[i].label and dLabels[gFix[i].label] then table.remove(gFix, i) end
+            if gFix[i].cap and dCaps[gFix[i].cap] then table.remove(gFix, i) end
           end
           for _, f in ipairs(dFix) do
             if f.srcs then
               table.sort(f.srcs, function(a, b) if a.sev ~= b.sev then return a.sev < b.sev end return a.src < b.src end)
               local names = {}
               for i, x in ipairs(f.srcs) do names[i] = x.src end
-              f.text = f.head .. table.concat(names, ", ")
+              f.text = f.head .. table.concat(names, ", ") .. f.tail
             end
           end
-          table.sort(dFix, function(a, b) if a.sev ~= b.sev then return a.sev < b.sev end return a.text < b.text end)
-          table.sort(gFix, function(a, b) if a.sev ~= b.sev then return a.sev < b.sev end return a.text < b.text end)
-          local reasons = {}
-          for _, f in ipairs(dFix) do reasons[#reasons + 1] = f.text end
-          for _, f in ipairs(gFix) do reasons[#reasons + 1] = f.text end
+          -- The gravest gap first, so what's shown is why they're a good pick; at the same severity
+          -- the dungeon's own before the general checks.
+          local reasons, fixes = {}, {}
+          for _, f in ipairs(dFix) do fixes[#fixes + 1] = { sev = f.sev, own = 0, text = f.text } end
+          for _, f in ipairs(gFix) do fixes[#fixes + 1] = { sev = f.sev, own = 1, text = f.text } end
+          table.sort(fixes, function(a, b)
+            if a.sev ~= b.sev then return a.sev < b.sev end
+            if a.own ~= b.own then return a.own < b.own end
+            return a.text < b.text
+          end)
+          for _, f in ipairs(fixes) do reasons[#reasons + 1] = f.text end
           -- Synergy both ways: buffs they bring for your players, and your buffs that suit them.
           for _, d in ipairs(self:SynergyDelta(base, r)) do reasons[#reasons + 1] = d.text end
           for _, b in ipairs(base.buffs.present) do
@@ -853,8 +999,14 @@ function Analysis:StillNeeded(r)
   end
   for _, f in ipairs(r.findings) do
     if f.cap and (f.severity == "critical" or f.severity == "high" or f.severity == "medium") then
-      local e = entry({ f.cap }, (f.short:find("^no ") and "missing" or "thin"), f.severity)
-      table.insert(e.findings, f)
+      local status = f.short:find("^no ") and "missing" or "thin"
+      -- A cast that already lists this need with the same status says it ("Poison dispel or
+      -- Freedom"): one entry, not two. `out` still has the casts' order, worst first.
+      local keys = { f.cap }
+      for _, x in ipairs(out) do
+        if x.keys[1] == f.cap and x.status == status then keys = x.keys; break end
+      end
+      table.insert(entry(keys, status, f.severity).findings, f)
     end
   end
   for _, e in ipairs(out) do
@@ -927,7 +1079,7 @@ end
 --   rows = { cap -> row }, counts = { missing, thin, ok, none },
 --   chips = { { cap, short, status, text } }, risks = { row }, notes = { finding }, aggregate = item }
 -- row = { cap, label, status, severity, providers, items = { dungeon item }, findings = { f },
---         unconfirmed, group }
+--         unconfirmed, group, coverKeys = { cap }, altKeys = { { key, req } }, altFor = { req } }
 ---------------------------------------------------------------------------
 Analysis.READY_GROUPS = {
   { key = "kicks",      label = "Kicks & stops",    caps = { "interrupt", "stop", "aoe_stop", "knockback", "root" } },
@@ -953,11 +1105,15 @@ function Analysis:Readiness(r, settings)
   UD = UD or ns.UD
   settings = settings or (ns.db and ns.db.settings) or ns.DEFAULTS.settings
   local checks = settings.checks or {}
-  local itemsBy, aggregate = {}, nil
+  local itemsBy, aggregate, altFor = {}, nil, {}
   if r.dungeon and r.dungeon.items then
     for _, it in ipairs(r.dungeon.items) do
       if it.aggregate then aggregate = it
       else
+        for _, a in ipairs(it.status ~= "covered" and it.req.alt or {}) do
+          altFor[a] = altFor[a] or {}
+          table.insert(altFor[a], it.req)
+        end
         local k = it.req.need
         itemsBy[k] = itemsBy[k] or {}
         table.insert(itemsBy[k], it)
@@ -1004,7 +1160,11 @@ function Analysis:Readiness(r, settings)
     end
     if cap == "interrupt" and aggregate then
       dun = Worse(dun, aggregate.status == "covered" and "ok" or aggregate.status)
-      if aggregate.status ~= "covered" then allUnconfirmed = false end
+      if aggregate.status ~= "covered" then
+        allUnconfirmed = false
+        -- The kick count's own severity: with enough kickers per cast it's the only thing short.
+        if not sev or (SEV_RANK[aggregate.req.severity] or 9) < (SEV_RANK[sev] or 9) then sev = aggregate.req.severity end
+      end
     end
     local status
     if dun and gen == "none" then status = dun          -- the dungeon decides when nobody brings it
@@ -1018,17 +1178,27 @@ function Analysis:Readiness(r, settings)
       return tostring(a.req.id) < tostring(b.req.id)
     end)
     -- Classes worth listing: the need itself plus the alternatives of any short requirement
-    -- (e.g. "soothe or stop": a stun class can also cover it).
-    local coverKeys, seenKey = { cap }, { [cap] = true }
+    -- (e.g. "soothe or stop": a stun class can also cover it). When the group has none of the need
+    -- at all, an alternative answers its cast but the need stays missing, so those are kept apart
+    -- ("a freedom effect also answers Frost Shock").
+    local coverKeys, altKeys, seenKey = { cap }, nil, { [cap] = true }
     for _, it in ipairs(items) do
       if it.status ~= "covered" then
         for _, a in ipairs(it.req.alt or {}) do
-          if not seenKey[a] then seenKey[a] = true; coverKeys[#coverKeys + 1] = a end
+          if not seenKey[a] then
+            seenKey[a] = true
+            if gen == "missing" then altKeys = altKeys or {}; altKeys[#altKeys + 1] = { key = a, req = it.req }
+            else coverKeys[#coverKeys + 1] = a end
+          end
         end
       end
     end
     return {
       cap = cap, label = UD:CapLabel(cap), status = status, severity = sev, providers = providers, coverKeys = coverKeys,
+      altKeys = altKeys,
+      -- The short requirements that take this need as an alternative (nobody brings it, and it
+      -- isn't quite "nothing here asks for it").
+      altFor = altFor[cap],
       items = items, findings = fs, group = groupKey, checkOn = checkOn,
       -- Only unconfirmed dungeon data makes this a problem (the generic check is fine).
       unconfirmed = ((status == "thin" or status == "missing") and dun ~= nil and dun ~= "ok"
@@ -1103,14 +1273,15 @@ function Analysis:Readiness(r, settings)
 end
 
 -- "Best key for this group": every Season dungeon ranked by how well `members` cover it,
--- fewest and least severe gaps first. keyLevelFor(key) (optional) gives a known key level.
+-- fewest and least severe gaps first. keyLevelFor(key) (optional) gives a known key level;
+-- without one, the level Analyze would use for its affixes also weighs the thin needs.
 -- Returns { { key, name, penalty, counts, risks, level } } sorted best first.
 function Analysis:RankDungeons(members, settings, keyLevelFor)
   local DD = ns.Dungeons
   settings = settings or (ns.db and ns.db.settings) or ns.DEFAULTS.settings
   local out = {}
   for _, key in ipairs(DD.order) do
-    local level = keyLevelFor and keyLevelFor(key) or nil
+    local level = (keyLevelFor and keyLevelFor(key)) or (ns.Affixes and ns.Affixes:KeyLevel(key)) or nil
     local r = self:Analyze(members, key, settings, level and { keyLevel = level } or nil)
     local ready = self:Readiness(r, settings)
     out[#out + 1] = { key = key, name = DD.list[key].name, penalty = self:Penalty(r, level),
@@ -1134,7 +1305,7 @@ function Analysis:PenaltyParts(r, keyLevel)
   for _, f in ipairs(r.findings) do
     if f.check ~= "pending" and (SEV_WEIGHT[f.severity] or 0) > 0 then
       local id = "g:" .. f.check .. ":" .. (f.short or f.text)
-      local p = parts[id] or { label = f.short or f.text, points = 0, severity = f.severity }
+      local p = parts[id] or { label = f.short or f.text, points = 0, severity = f.severity, cap = f.cap }
       p.points = p.points + SEV_WEIGHT[f.severity]
       parts[id] = p
     end
@@ -1148,6 +1319,7 @@ function Analysis:PenaltyParts(r, keyLevel)
         if w > 0 then
           local name = ((it.req.source or ""):match("^([^,(]+)") or ""):gsub("%s+$", "")
           parts["d:" .. tostring(it.req.id)] = { points = w, severity = it.req.severity, status = it.status,
+            item = it, cast = name,
             label = (it.aggregate and "kick count for this dungeon")
               or (UD:CapLabel(it.req.need) .. " for " .. name) }
         end
@@ -1169,7 +1341,7 @@ function Analysis:LadderParts(r, keyLevel)
   for _, f in ipairs(r.findings) do
     if f.check ~= "pending" and (SEV_WEIGHT[f.severity] or 0) > 0 then
       local id = "g:" .. f.check .. ":" .. (f.short or f.text)
-      parts[id] = { label = f.short or f.text, points = ladder[f.severity] or 0, severity = f.severity }
+      parts[id] = { label = f.short or f.text, points = ladder[f.severity] or 0, severity = f.severity, cap = f.cap }
     end
   end
   if r.dungeon and r.dungeon.items then
@@ -1180,6 +1352,7 @@ function Analysis:LadderParts(r, keyLevel)
         if it.unconfirmed then w = w * (H.FIT_UNCONFIRMED or 0.5) end
         local name = ((it.req.source or ""):match("^([^,(]+)") or ""):gsub("%s+$", "")
         parts["d:" .. tostring(it.req.id)] = { points = w, severity = it.req.severity, status = it.status,
+          item = it, cast = name,
           label = (it.aggregate and "kick count for this dungeon")
             or (UD:CapLabel(it.req.need) .. " for " .. name) }
       end
@@ -1188,36 +1361,55 @@ function Analysis:LadderParts(r, keyLevel)
   return parts, (r.synergyPoints or 0) / (H.FIT_SYNERGY_DIV or 8)
 end
 
+-- Points added in a fixed order: pairs() order changes from one session to the next, and with
+-- decimals that was enough to round a rating on the edge to 17 one time and 18 the next.
+local function SumPoints(parts)
+  local pts, t = {}, 0
+  for _, p in pairs(parts) do pts[#pts + 1] = p.points end
+  table.sort(pts)
+  for _, v in ipairs(pts) do t = t + v end
+  return t
+end
+
 -- A group's gaps as one ladder number (lower is better; synergy subtracts).
 function Analysis:LadderTotal(r, keyLevel)
   local parts, syn = self:LadderParts(r, keyLevel)
-  local t = 0
-  for _, p in pairs(parts) do t = t + p.points end
-  return t - syn
+  return SumPoints(parts) - syn
 end
 
 -- What changes between two analyses, as scored lines: closed gaps (+), new gaps (-),
 -- and raid buff synergy. Returns { { points, text, kind = "fix"|"gap"|"synergy" } }
--- sorted by size.
-local function DeltaLines(bp, bs, ap, as)
-  local out = {}
+-- sorted by size. `after`: the second analysis (how a dungeon need got answered).
+local function DeltaLines(bp, bs, ap, as, after)
+  local out, items = {}, ItemsByID(after)
+  local function Fixed(label) return (label:gsub("^no ", "missing ")) end
+  -- Needs whose general gap is gone: a smaller one that comes in its place is left over ("leaves a
+  -- gap: a single battle rez"), not something they add.
+  local eased = {}
+  for id, p in pairs(bp) do if p.cap and not ap[id] then eased[p.cap] = true end end
   for id, p in pairs(bp) do
     local now = ap[id] and ap[id].points or 0
     local d = p.points - now
     if d > 0.05 then
-      -- Dungeon items: "covers" when it was missing, "shores up" when it was only thin.
-      local verb
-      if id:find("^d:") then verb = (p.status == "thin") and "shores up " or "covers "
-      else verb = ap[id] and "eases " or "fixes " end
-      local label = p.label
-      if not id:find("^d:") then label = label:gsub("^no ", "missing ") end
-      out[#out + 1] = { points = d, text = verb .. label, kind = "fix" }
+      -- Dungeon items: "covers" when it was missing ("partly" when it's thin now), "shores up"
+      -- when it was only thin.
+      local text
+      if p.item then
+        local it = items[p.item.req.id]
+        text = (p.status == "thin" and "shores up " or ap[id] and "partly covers " or "covers ")
+          .. ((p.item.aggregate or not it) and p.label or FixText(p.item.req.need, p.cast, AnsweredWith(p.item, it)))
+      else
+        text = not ap[id] and FIX_WORDS[p.label] or (ap[id] and "eases " or "fixes ") .. Fixed(p.label)
+      end
+      out[#out + 1] = { points = d, text = text, kind = "fix" }
     end
   end
   for id, p in pairs(ap) do
     local was = bp[id] and bp[id].points or 0
     local d = p.points - was
-    if d > 0.05 then out[#out + 1] = { points = -d, text = "adds a gap: " .. p.label, kind = "gap" } end
+    if d > 0.05 then
+      out[#out + 1] = { points = -d, text = (p.cap and eased[p.cap] and "leaves a gap: " or "adds a gap: ") .. p.label, kind = "gap" }
+    end
   end
   local syn = as - bs
   if math.abs(syn) > 0.05 then
@@ -1234,14 +1426,14 @@ end
 function Analysis:ScoreDelta(base, after, keyLevel)
   local bp, bs = self:PenaltyParts(base, keyLevel)
   local ap, as = self:PenaltyParts(after, keyLevel)
-  return DeltaLines(bp, bs, ap, as)
+  return DeltaLines(bp, bs, ap, as, after)
 end
 
 -- In ladder points (pick ratings' "Why N?").
 function Analysis:LadderDelta(base, after, keyLevel)
   local bp, bs = self:LadderParts(base, keyLevel)
   local ap, as = self:LadderParts(after, keyLevel)
-  return DeltaLines(bp, bs, ap, as)
+  return DeltaLines(bp, bs, ap, as, after)
 end
 
 ---------------------------------------------------------------------------
@@ -1342,26 +1534,43 @@ function Analysis:DungeonProfile(dungeonKey, settings, level)
   return { needs = needs, roles = roles, total = #reqs }
 end
 
+-- The role a member plays: the one the group gave them (a tank spec can queue as DPS), else
+-- their spec's. nil when neither is known (a party made by hand gives no roles, and their spec
+-- may not be read yet).
+function Analysis.MemberRole(m)
+  if m.role == "TANK" or m.role == "HEALER" or m.role == "DAMAGER" then return m.role end
+  local p = m.specID and ns.UD:GetSpec(m.specID)
+  return p and p.role or nil
+end
+
+local function ClassHasRole(classFile, role)
+  local cls = classFile and ns.UD.classes[classFile]
+  if not cls then return true end
+  for _, id in ipairs(cls.specs) do if ns.UD:GetSpec(id).role == role then return true end end
+  return false
+end
+
 -- Place a live roster into role slots (1 tank / 1 healer / 3 dps), so the same Suggest
--- logic works in Live mode. Members with an unknown role fill whatever is left.
+-- logic works in Live mode. A member with no known role, or whose role is taken, goes to a DPS
+-- slot (the most likely), else healer, else tank, as long as their class can play it; if none
+-- of those is free, to whatever is.
 function Analysis:RosterToSlots(members)
-  local slots, used = {}, {}
-  local function place(role, slotIndex)
-    for i, m in ipairs(members) do
-      if not used[i] then
-        local p = m.specID and ns.UD:GetSpec(m.specID)
-        local mrole = (p and p.role) or m.role
-        if mrole == role then used[i] = true; slots[slotIndex] = m; return end
+  local slots, rest = {}, {}
+  local function place(m, role, anyClass)
+    for s = 1, ns.NUM_SLOTS do
+      if not slots[s] and (not role or ns.SLOT_ROLES[s] == role) and (anyClass or ClassHasRole(m.classFile, ns.SLOT_ROLES[s])) then
+        slots[s] = m
+        return true
       end
     end
+    return false
   end
-  for s = 1, ns.NUM_SLOTS do place(ns.SLOT_ROLES[s], s) end
-  for i, m in ipairs(members) do
-    if not used[i] then
-      for s = 1, ns.NUM_SLOTS do
-        if not slots[s] then slots[s] = m; used[i] = true; break end
-      end
-    end
+  for _, m in ipairs(members) do
+    local role = Analysis.MemberRole(m)
+    if not (role and place(m, role, true)) then rest[#rest + 1] = m end
+  end
+  for _, m in ipairs(rest) do
+    local _ = place(m, "DAMAGER") or place(m, "HEALER") or place(m, "TANK") or place(m, nil, true)
   end
   return slots
 end

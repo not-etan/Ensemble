@@ -22,20 +22,20 @@ Ensemble is a Mythic+ companion that helps players of every skill level learn du
 
 ### 🏰 Dungeons and bosses
 - 🗺️ **Every Season 2 dungeon:** Altar of Fangs, Murder Row, Den of Nalorakk, The Blinding Vale, Voidscar Arena, Ruby Life Pools, Kings' Rest and Temple of Sethraliss.
-- 🎯 **Your brief:** one panel for your own spec in each dungeon: what you kick, stop, dispel and use a defensive on, and what isn't yours but can end the key. No group needed.
+- 🎯 **Your brief:** one panel for your own spec in each dungeon: what you kick, stop, dispel and use a defensive on, and what isn't yours but can end the key. It opens with how your last key there went. No group needed.
 - 📖 **Walkthrough:** every trash section and boss in order, with what each mechanic does and how to answer it, filtered to your role, plus a short card for every boss. Hide the trash your group skips, or move it to where you fight it.
 - 🪟 **Boss window:** opens when you enter the dungeon, shows the trash on the way to each boss and then the boss card, follows your progress and highlights your own assignments. Open any dungeon's cards from the Dungeon tab too.
 - 🥇 **Best key:** rank every dungeon by how well your current group covers it.
 
 ### 📊 Composition
 - 🛠️ **Planner or live party:** plan a comp from scratch or let the slots fill with your real group, then save your usual team and share comps with an export string.
-- 🔎 **Every gap explained:** what your group has, what's thin and what's missing for this dungeon and this week's affixes, and which classes could cover each gap.
+- 🔎 **Every gap explained:** what your group has, what's thin and what's missing for this dungeon and this week's affixes, and which classes could cover each gap. Set the key level beside the dungeon and it tells you what changes there.
 - 💡 **Filling open slots:** the best-fit classes for each empty slot, with a preview of what any spec would add before you pick it.
 
 ### 📥 Applicant ratings
 - 🚦 **Fit rating:** every applicant rated Great, Good, Fair or Poor out of 100, by how well their spec fits your group and key and by their best run of this dungeon, with a point-by-point "Why?". Browsing for a group? Every Mythic+ listing shows how strong a pick you'd be.
 - ✅ **Group after:** a plain line saying whether the group is ready once they join (or once you do), or what's still missing.
-- ⚖️ **Compare and invite:** pin two applicants side by side, sort by fit, hide Poor fits, see how your past keys with each applicant went, and invite from the card or the panel beside the Group Finder.
+- ⚖️ **Compare and invite:** pin two applicants side by side, sort by fit, hide Poor fits, see how your past keys with each applicant went, and invite from the card or the panel beside the Group Finder. The list holds still while your mouse is on it.
 - 🧩 **Fill group:** builds a full group from your applicants that covers the key: Bloodlust, abilities, and anything more your strictness setting asks for. Auto-fill alerts you the moment one is ready, and you can hold a slot for a friend or guildmate who's joining. Ensemble only invites when you click.
 - 📝 **Ready-to-copy lines:** "What we need" for your listing ("LF 2 DPS. Need: Poison dispel, Brez."), and a Sign Up note with your spec, rating, best run and what you'd bring.
 

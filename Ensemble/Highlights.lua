@@ -5,6 +5,13 @@
 local _, ns = ...
 
 ns.HIGHLIGHTS = {
+  { version = "1.8.0", items = {
+    { title = "Key level next to the dungeon", text = "Set it on Composition, Applicants, Dungeon and Plan. One line tells you what changes at that level and what the next step brings." },
+    { title = "Gaps open where they are", text = "Click a gap on Composition to see who covers it, every cast that asks for it and which classes bring it, without leaving Essentials." },
+    { title = "Applicants hold still", text = "While your mouse is over the list nobody moves, so an Invite button can't slide under your click. New applicants wait behind \"+ 2 new\"." },
+    { title = "Last time here", text = "Your brief opens with your last key in that dungeon: the result, where the time went and which boss wiped you." },
+    { title = "Simple settings for Fill group", text = "The settings most hosts need are on one short page, and Advanced has the rest." },
+  } },
   { version = "1.7.0", items = {
     { title = "Essentials first", text = "Composition, Dungeon and Plan now open on what matters most: the critical and high needs in plain words, one line each, with everything else counted and named on a \"+ N more\" line. Everything (top right of each tab) shows every row, as before; your choice is remembered per tab.", show = "tour" },
     { title = "Your brief", text = "The Dungeon tab opens with one panel for your own spec: what you kick, stop, dispel and use a defensive on, what isn't yours but can end the key, and the Bloodlust plan. No group needed; in a group it names who shares each cast." },
