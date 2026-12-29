@@ -966,14 +966,14 @@ do
   local k, src = nsD:GetEffectiveDungeon(false)
   ok(k == "KingsRest" and src == "keystone", "Builder defaults to your keystone's dungeon")
   UId:Show("builder"); RunTimers()
-  ok(UId.cp.dungeonBtn.text:GetText():find("Kings' Rest", 1, true) and UId.cp.dungeonNote:GetText():find("keystone (+14)", 1, true),
-    "builder dropdown shows the keystone dungeon")
+  ok(UId.cp.dungeonBtn.text:GetText():find("Kings' Rest", 1, true) and UId.cp.dungeonBtn.tooltip == "Auto: your keystone (+14)."
+    and UId.cp.dungeonBtn.text:GetText():find("auto|r", 1, true), "builder dropdown shows the keystone dungeon")
   -- Manual pick wins, Auto is offered back
   nsD:SetManualDungeon("AltarOfFangs")
   ok(nsD:GetEffectiveDungeon() == "AltarOfFangs" and nsD.db.selectedDungeon == "AltarOfFangs", "manual builder pick")
   RunTimers()
-  ok(UId.cp.dungeonNote:GetText():find("Auto: Kings' Rest", 1, true) and UId.cp.noteBtn.tip:find("Auto would be Kings' Rest", 1, true),
-    "note points at the auto choice (full sentence on hover)")
+  ok(UId.cp.dungeonBtn.tooltip == "Your pick. Auto would be Kings' Rest." and not UId.cp.dungeonBtn.text:GetText():find("auto|r", 1, true),
+    "the picker's hover text points at the auto choice")
   -- New keystone (different dungeon) resets the builder to follow it
   nsD:CheckKeystoneChange()   -- records Kings' Rest as the current key
   OWNED_KEY = 588
@@ -999,7 +999,7 @@ do
   RunTimers()
   k, src = nsD:GetEffectiveDungeon()
   ok(k == "TempleOfSethraliss" and src == "auto" and nsD.state.autoSource == "zone", "live: dungeon you're in")
-  ok(UId.cp.dungeonNote:GetText() == "You're in it" and UId.cp.noteBtn.tip:find("the dungeon you're in", 1, true), "zone note")
+  ok(UId.cp.dungeonBtn.tooltip == "Auto: the dungeon you're in.", "zone: the picker says why")
   LISTING = "Murder Row (Mythic Keystone)"
   nsD.Tracker:RequestUpdate(); RunTimers()
   k = nsD:GetEffectiveDungeon()
@@ -4240,13 +4240,16 @@ do
   local ns64 = boot()
   local UI64, BW64 = ns64.UI, ns64.BossWindow
   ns64.BossCards.state = { killed = {} }   -- not inside a dungeon
-  -- 1.7.0: the note is short ("Your key +12"); the full sentence is its hover text.
-  local function note() return (UI64.pp.note:GetText() or "") .. " / " .. tostring(UI64.pp.noteBtn.tip) end
+  -- 1.8.0: the picker says "auto" and its hover text why (the level control took the note's room).
+  local function note()
+    local pick = UI64.pp.dungeonBtn
+    return (pick.text:GetText():find("auto|r$") and "auto / " or "") .. tostring(pick.tooltip)
+  end
   UI64:Show("dungeons"); RunTimers()
   local btn = UI64.pp.bossBtn
   ok(btn and btn.text:GetText() == "Open boss cards" and btn.tooltip and btn.tooltip:find("this dungeon's cards", 1, true),
     "Dungeon tab has an Open boss cards button")
-  ok(UI64.primerKey == "KingsRest" and note():find("Your key +12 / Auto: your key +12.", 1, true), "Auto: the tab starts on your key: " .. note())
+  ok(UI64.primerKey == "KingsRest" and note():find("auto / Auto: your key +12.", 1, true), "Auto: the tab starts on your key: " .. note())
   btn:Click(); RunTimers()
   ok(BW64:IsShown() and BW64.title:GetText():find("The Golden Serpent", 1, true), "opens the detected dungeon's first boss card")
   BW64:Hide(true)
@@ -4565,9 +4568,7 @@ do
   local clear = UI67.cp.slotRows[1].clear.text
   ok(size(clear) >= 12 and size(clear) < FP(12) and measure(clear) <= 8, "fit: the slot's x fits its 20px button")
   ok(size(UI67.cp.copyLiveBtn.text) >= 12 and measure(UI67.cp.copyLiveBtn.text) <= 80, "fit: \"Copy party\" fits")
-  local note = UI67.cp.dungeonNote
-  ok(note:GetText() == "From your keystone (+12)" and size(note) == 11, "fit: dungeon note shrinks no further than its design size")
-  ok(UI67.cp.noteBtn.tip == "Auto: your keystone (+12)." and UI67.cp.noteBtn:IsShown(), "dungeon note: full sentence on hover")
+  ok(UI67.cp.dungeonBtn.tooltip == "Auto: your keystone (+12).", "dungeon picker: where it came from on hover")
   local chip = UI67.cp.chips[1]
   ok(chip and rawget(chip.text, "cmFit") == nil and size(chip.text) == FP(11), "chips aren't fitted (they size themselves to the label)")
   UI67:SetTextSize(100); RunTimers()
@@ -10757,15 +10758,15 @@ do
   local function listText(L) local t = {} for i = 1, L.used do t[#t + 1] = L.pool[i]:GetText() or "" end return table.concat(t, "\n") end
   fire("PLAYER_ENTERING_WORLD")
   UI:Show("composition"); RunTimers()
-  local function note() return UI.cp.dungeonNote:GetText() end
-  ok(note() == "From your keystone (+10)", "9a: +10 to start with: " .. note())
+  local function note() return UI.cp.key.level:GetText() .. " " .. UI.cp.key.note:GetText() .. " / " .. UI.cp.dungeonBtn.tooltip end
+  ok(note() == "+10 your keystone / Auto: your keystone (+10).", "9a: +10 to start with: " .. note())
   key(249, 11)
-  ok(note() == "From your keystone (+11)", "9a: a level up redraws Composition: " .. note())
+  ok(note() == "+11 your keystone / Auto: your keystone (+11).", "9a: a level up redraws Composition: " .. note())
   redraws = 0
   key(249, 11); key(249, 11)
   ok(redraws == 0, "9a: other bag changes redraw nothing")
   key(249, 9)
-  ok(note() == "From your keystone (+9)", "9a: so does a depleted key: " .. note())
+  ok(note() == "+9 your keystone / Auto: your keystone (+9).", "9a: so does a depleted key: " .. note())
   UI:ShowBestKey(); RunTimers()
   key(249, 12)
   ok(listText(UI.bestKey.list):find("your key +12", 1, true), "9a: and Best key while it's open")
@@ -10773,7 +10774,7 @@ do
   -- The Dungeon tab and the Applicants tab.
   UI:Show("dungeons"); RunTimers()
   key(249, 13)
-  ok(UI.pp.note:GetText():find("+13", 1, true), "9a: the Dungeon tab's note: " .. tostring(UI.pp.note:GetText()))
+  ok(UI.pp.key.level:GetText() == "+13" and UI.pp.dungeonBtn.tooltip:find("+13", 1, true), "9a: the Dungeon tab's level: " .. tostring(UI.pp.dungeonBtn.tooltip))
   ns9:SetManualDungeon("KingsRest", true)
   UI:Show("applicants"); RunTimers()
   key(249, 14)
@@ -10812,7 +10813,7 @@ do
   local before = BW.title:GetText()
   ns9:SetManualDungeon("MurderRow", false); RunTimers()
   key(586, 7)
-  ok(ns9:GetDungeonPick(false) == "AUTO" and ns9:GetEffectiveDungeon(false) == "DenOfNalorakk" and note() == "From your keystone (+7)",
+  ok(ns9:GetDungeonPick(false) == "AUTO" and ns9:GetEffectiveDungeon(false) == "DenOfNalorakk" and note() == "+7 your keystone / Auto: your keystone (+7).",
     "9a: a keystone for another dungeon is followed: " .. note())
   local first = ns9.BossCards:Bosses("DenOfNalorakk")[ns9.BossCards:Order("DenOfNalorakk")[1]].name
   ok(BW.title:GetText() ~= before and BW.title:GetText():find(first, 1, true), "9a: the boss window turns to it: " .. BW.title:GetText())
@@ -10820,9 +10821,9 @@ do
   -- No keystone at all, and one again.
   ns9:SetKeyLevel("DenOfNalorakk", 12, "planner")
   key(nil, nil)
-  ok(note() == "No keystone; pick one" and ns9:GetEffectiveDungeon(false) == nil, "9a: no keystone any more: " .. note())
+  ok(note() == "+? pick a dungeon / No keystone found; pick a dungeon." and ns9:GetEffectiveDungeon(false) == nil, "9a: no keystone any more: " .. note())
   key(586, 7)
-  ok(note() == "From your keystone (+7)" and ns9:KeyLevel("DenOfNalorakk") == 7, "9a: and one again")
+  ok(note() == "+7 your keystone / Auto: your keystone (+7)." and ns9:KeyLevel("DenOfNalorakk") == 7, "9a: and one again")
   -- A pick made by hand holds through a level change and a lost key.
   ns9:SetManualDungeon("MurderRow", false); RunTimers()
   key(586, 8); key(nil, nil); key(586, 6)
@@ -11356,8 +11357,160 @@ do
 end
 
 -- 99. Key level control and what changes
--- (slot 99 start)
--- (slot 99 end)
+-- Proposal 12: Composition, Applicants, Dungeon and Plan have the same key level control beside the
+-- dungeon picker, and a level changed on any of them shows on that tab at once.
+do
+  local saved = { ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL, ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL, INSTANCE, CURRENT_AFFIXES }
+  EnsembleDB = nil
+  ROSTER = { player = { guid = "P", name = "Me", class = "WARRIOR", spec = 71, role = "DAMAGER" } }
+  LISTING, APPLICANTS, INSTANCE, ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL = nil, {}, nil, nil, nil
+  OWNED_KEY, OWNED_LEVEL = 249, 9            -- your own Kings' Rest +9
+  CURRENT_AFFIXES = { 158, 10, 9, 147 }      -- Voidbound, Fortified, Tyrannical, Guile
+  KEEP_VIEW = true
+  local e = boot()
+  KEEP_VIEW = nil
+  local UI = e.UI
+  e.db.settings.bossWindow.autoOpen = false
+  e.db.settings.compMode = "planner"
+  for i, id in ipairs({ 73, 257, 63, 71, 0 }) do e.db.currentComp[i] = id end
+  local function lines(L) local t = {} for i = 1, L.used do t[#t + 1] = L.pool[i]:GetText() or "" end return table.concat(t, "\n") end
+  local tabs = {
+    composition = { ctl = function() return UI.cp.key end, picker = function() return UI.cp.dungeonBtn end,
+      text = function() return UI.cp.sumTitle:GetText() .. "\n" .. UI.cp.sumRisks:GetText() .. "\n" .. UI.cp.sumRight:GetText() .. "\n" .. lines(UI.cp.ready) end },
+    dungeons = { ctl = function() return UI.pp.key end, picker = function() return UI.pp.dungeonBtn end,
+      text = function() return lines(UI.pp.asks) end },
+    plan = { ctl = function() return UI.pl.key end, picker = function() return UI.pl.dungeonBtn end,
+      text = function() return lines(UI.pl.list) end },
+    applicants = { ctl = function() return UI.ap.key end, picker = function() return UI.ap.dungeonBtn end,
+      text = function() return UI.ap.level:GetText() end },
+  }
+  local function shown(k) return k.level:GetText() .. " " .. k.note:GetText() end
+
+  -- The three tabs that didn't have it, in both views: it follows your keystone, + and - set it by
+  -- hand, the tab's own text follows, and Auto (only there when set by hand) goes back.
+  for _, view in ipairs({ "essentials", "everything" }) do
+    for _, tab in ipairs({ "composition", "dungeons", "plan" }) do
+      local x = tabs[tab]
+      UI:SetAllViews(view)
+      UI:Show(tab); RunTimers()
+      local k, what = x.ctl(), "12: " .. tab .. " (" .. view .. "): "
+      ok(shown(k) == "+9 your keystone" and not k.auto:IsShown() and k.note:GetWidth() == UI.KEY_LEVEL_CELL, what .. "your keystone's level: " .. shown(k))
+      ok(x.picker().text:GetText():find("Kings' Rest.*auto|r$"), what .. "the picker says the dungeon was found for you")
+      local at9 = x.text()
+      k.plus:Click(); RunTimers()
+      ok(shown(k) == "+10 set by hand" and k.auto:IsShown() and k.auto.tooltip:find("your keystone's +9", 1, true), what .. "+ : " .. shown(k))
+      local at10 = x.text()
+      ok(at10 ~= at9 and at10:find("Tyrannical", 1, true) and not at9:find("Tyrannical", 1, true), what .. "+10 brings this week's second affix")
+      k.plus:Click(); k.plus:Click(); RunTimers()
+      ok(x.text() ~= at10 and x.text():find("Xal'atath's Guile", 1, true) and shown(k) == "+12 set by hand", what .. "+12 brings Guile: " .. shown(k))
+      k.auto:Click(); RunTimers()
+      ok(shown(k) == "+9 your keystone" and x.text() == at9 and not k.auto:IsShown(), what .. "Auto goes back")
+      k.minus:Click(); RunTimers()
+      ok(shown(k) == "+8 set by hand", what .. "- : " .. shown(k))
+      k.auto:Click(); RunTimers()
+    end
+  end
+  -- The verdict, the brief and the best picks for the open slot follow it too.
+  UI:SetAllViews("essentials")
+  UI:Show("composition"); RunTimers()
+  e:SetManualDungeon("MurderRow", false); RunTimers()   -- a thin soothe there, which counts for more from +12
+  UI.cp.key.plus:Click(); RunTimers()
+  local side11, title11 = lines(UI.cp.sideList), UI.cp.sumTitle:GetText()
+  UI.cp.key.plus:Click(); RunTimers()
+  ok(title11:find("this +11", 1, true) and UI.cp.sumTitle:GetText():find("this +12", 1, true), "12: the verdict names the level")
+  ok(lines(UI.cp.sideList) ~= side11, "12: the best picks for the open slot follow the level")
+  e:SetManualDungeon("AUTO", false); RunTimers()
+  for _ = 1, 3 do UI.cp.key.plus:Click() end RunTimers()
+
+  -- The planner and your party each have their own dungeon and level; a level goes with its dungeon.
+  e.db.settings.compMode = "party"; e:SetManualDungeon("MurderRow", true)
+  UI:Show("composition"); RunTimers()
+  local k = UI.cp.key
+  ok(shown(k) == "+? level unknown" and k.cell.tip:find("affixes assume +10", 1, true) and lines(UI.cp.ready):find("assuming +10; set it above", 1, true),
+    "12: party mode, a dungeon your key isn't for: " .. shown(k))
+  k.plus:Click(); RunTimers()
+  ok(shown(k) == "+11 set by hand" and k.auto.tooltip:find("assume +10", 1, true), "12: from the assumed +10: " .. shown(k))
+  UI:Show("applicants"); RunTimers()
+  ok(shown(UI.ap.key) == "+11 set by hand", "12: Applicants, on the same key, says the same")
+  e.db.settings.compMode = "planner"
+  UI:Show("composition"); RunTimers()
+  ok(shown(k) == "+12 set by hand" and UI.cp.dungeonBtn.text:GetText():find("Kings' Rest", 1, true), "12: the planner still has its own: " .. shown(k))
+  UI:Show("dungeons"); RunTimers()
+  ok(shown(UI.pp.key) == "+12 set by hand", "12: the Dungeon tab, on the planner's dungeon, too: " .. shown(UI.pp.key))
+  UI:SetPrimerPick("RubyLifePools"); RunTimers()
+  ok(shown(UI.pp.key) == "+? level unknown" and UI.pp.dungeonBtn.tooltip:find("^The dungeon you picked"), "12: and another dungeon there has none")
+  UI:SetPrimerPick(nil); RunTimers()
+
+  -- No dungeon: off where a level has nothing to count for, on where ratings go by it.
+  e:SetManualDungeon("NONE", false); e:SetManualDungeon("NONE", true)
+  for _, tab in ipairs({ "composition", "plan" }) do
+    UI:Show(tab); RunTimers()
+    local c = tabs[tab].ctl()
+    ok(shown(c) == "+? pick a dungeon" and not c.plus:IsEnabled() and not c.minus:IsEnabled() and c.plus.tooltip == "Pick a dungeon first." and not c.auto:IsShown(),
+      "12: " .. tab .. " without a dungeon: " .. shown(c))
+    ok(tabs[tab].picker().tooltip:find("generic checks only. Auto would be Kings' Rest", 1, true), "12: and the picker says so: " .. tostring(tabs[tab].picker().tooltip))
+  end
+  UI:Show("applicants"); RunTimers()
+  UI.ap.key.plus:Click(); RunTimers()
+  ok(shown(UI.ap.key) == "+11 set by hand", "12: Applicants takes one without a dungeon")
+  UI:Show("plan"); RunTimers()
+  ok(shown(UI.pl.key) == "+? pick a dungeon", "12: which Plan doesn't show")
+  e:SetManualDungeon("AUTO", false); e:SetManualDungeon("AUTO", true)
+
+  -- A running key: its own level, and - and + are off on every tab.
+  ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL = 249, 14
+  for _, tab in ipairs({ "composition", "dungeons", "plan" }) do
+    UI:Show(tab); UI:Refresh()
+    local c = tabs[tab].ctl()
+    ok(shown(c) == "+14 the running key" and not c.plus:IsEnabled() and not c.minus:IsEnabled() and not c.auto:IsShown(), "12: " .. tab .. " in a running key: " .. shown(c))
+  end
+  ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL = nil, nil
+
+  -- The smallest window at 125% text: nothing in the four headers touches its neighbor, and the
+  -- control's texts fit. Positions from the anchors, text width as in block 67.
+  local function measure(self)
+    local t = tostring(rawget(self, "_text") or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "  ")
+    return #t * (rawget(self, "_fontSize") or 12) * 0.6
+  end
+  for _, fr in ipairs(ALLFRAMES) do rawset(fr, "GetUnboundedStringWidth", measure) end
+  local BAR = UI.MIN_W - 24
+  local left, right
+  local function width(f) return rawget(f, "_fontSize") and rawget(f, "_text") ~= "" and measure(f) or f:GetWidth() end
+  function left(f)
+    local p = f._points[1]
+    if p[1] == "LEFT" then return type(p[2]) == "number" and p[2] or right(p[2]) + p[4] end
+    return right(f) - width(f)
+  end
+  function right(f)
+    local p = f._points[1]
+    if p[1] == "RIGHT" then return type(p[2]) == "number" and BAR + p[2] or left(p[2]) + p[4] end
+    return left(f) + width(f)
+  end
+  UI:SetWindowSize(1, 1)
+  for _, pct in ipairs({ 100, 125 }) do
+    UI:SetTextSize(pct); RunTimers()
+    local show
+    for _, fr in ipairs(ALLFRAMES) do
+      if rawget(fr, "_text") == "Show:" then show = fr end
+    end
+    local gaps = { composition = left(UI.cp.modeBtn) - right(UI.cp.key), dungeons = left(show) - right(UI.pp.key),
+      plan = left(UI.pl.modeBtn) - right(UI.pl.key), applicants = 928 - 300 - right(UI.ap.key) }
+    ok(gaps.composition >= 8 and gaps.dungeons >= 8 and gaps.applicants >= 8, string.format("12: at %d%%, room beside the control (Composition %.0f, Dungeon %.0f, Applicants %.0f)",
+      pct, gaps.composition, gaps.dungeons, gaps.applicants))
+    ok(gaps.plan - 16 >= measure({ _text = "No party yet", _fontSize = 11 }), string.format("12: at %d%%, Plan's note has its room (%.0f)", pct, gaps.plan))
+    local c = UI.cp.key
+    for _, t in ipairs({ "your keystone", "the running key", "level unknown", "pick a dungeon" }) do
+      c.note:SetWidth(UI.KEY_LEVEL_CELL); c.note:SetText(t)
+      ok(measure(c.note) <= UI.KEY_LEVEL_CELL, "12: at " .. pct .. "% \"" .. t .. "\" fits under the level")
+    end
+    c.note:SetWidth(UI.KEY_LEVEL_CELL - UI.KEY_LEVEL_AUTO - 2); c.note:SetText("set by hand")
+    ok(measure(c.note) <= c.note:GetWidth() and measure(c.auto.text) <= UI.KEY_LEVEL_AUTO - 12, "12: at " .. pct .. "% \"set by hand\" and Auto fit side by side")
+    ok(UI.FontPx(13) + UI.FontPx(10) <= c.cell:GetHeight(), "12: at " .. pct .. "% the two lines fit the control's height")
+  end
+  UI:SetTextSize(100); UI:Hide()
+  ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL, ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL, INSTANCE, CURRENT_AFFIXES = unpack(saved, 1, 9)
+  EnsembleDB = nil
+end
 
 -- 100. Last time here
 -- (slot 100 start)

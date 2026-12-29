@@ -276,7 +276,7 @@ function UI:RenderMissing(list, r, ready, members, dungeonKey)
       local tip = {}
       for _, a in ipairs(active) do if a.def and a.def.note then tip[#tip + 1] = a.label .. ": " .. a.def.note end end
       list:Add((#active > 0 and self:AffixIcons(active) or (HEX.muted .. "none|r"))
-        .. (assumed and (HEX.muted .. "  (key level unknown: assuming " .. lvl .. "; set it on Applicants)|r") or (HEX.muted .. "  (hover for what each changes)|r")),
+        .. (assumed and (HEX.muted .. "  (key level unknown: assuming " .. lvl .. "; set it above)|r") or (HEX.muted .. "  (hover for what each changes)|r")),
         { indent = 2, size = 11, gap = 3, tooltip = #tip > 0 and table.concat(tip, "\n\n") or nil })
     end
   end

@@ -1132,10 +1132,11 @@ function UI:BuildCompPage()
   -- Dungeon bar: prominent, one click from the comp view.
   local bar = CreateFrame("Frame", nil, page)
   bar:SetPoint("TOPLEFT", 12, -10); bar:SetPoint("TOPRIGHT", -12, -10); bar:SetHeight(30)
-  local lbl = Text(bar, 12, C.muted); lbl:SetPoint("LEFT", 0, 0); lbl:SetText("Check against:")
-  cp.dungeonBtn = Dropdown(bar, 230, 28, function(btn) UI:OpenDungeonMenu(btn) end)
-  cp.dungeonBtn:SetPoint("LEFT", lbl, "RIGHT", 10, 0)
-  SetFontSize(cp.dungeonBtn.text, 13)
+  -- What fits beside each other at the smallest window and 125% text: see UI:KeyLevelControl.
+  local lbl = Text(bar, 12, C.muted); lbl:SetPoint("LEFT", 0, 0); lbl:SetText("Key:")
+  cp.dungeonBtn = Dropdown(bar, 240, 28, function(btn) UI:OpenDungeonMenu(btn) end)
+  cp.dungeonBtn:SetPoint("LEFT", lbl, "RIGHT", 8, 0)
+  cp.key = self:KeyLevelControl(bar, "composition", cp.dungeonBtn)
   -- Essentials / Everything (1.7.0; replaced the Summary view / Full view button).
   cp.viewSwitch = self:ViewSwitch(bar, "composition")
   cp.viewSwitch:SetPoint("RIGHT", 0, 0)
@@ -1145,16 +1146,6 @@ function UI:BuildCompPage()
   -- Whose group: your party (when you're in one or listed) or the planner.
   cp.modeBtn = Dropdown(bar, 150, 26, function(btn) UI:OpenModeMenu(btn) end)
   cp.modeBtn:SetPoint("RIGHT", cp.bestKeyBtn, "LEFT", -6, 0)
-  cp.dungeonNote = Text(bar, 11, C.muted); cp.dungeonNote:SetPoint("LEFT", cp.dungeonBtn, "RIGHT", 10, 0)
-  cp.dungeonNote:SetPoint("RIGHT", cp.modeBtn, "LEFT", -8, 0); cp.dungeonNote:SetWordWrap(false)
-  MakeFit(cp.dungeonNote, function() return cp.dungeonNote:GetWidth() or 0 end)
-  -- Hover the short note for the full sentence (issue #16: the note has ~160px at the smallest window).
-  cp.noteBtn = CreateFrame("Button", nil, bar)
-  cp.noteBtn:SetPoint("TOPLEFT", cp.dungeonNote, "TOPLEFT", 0, 4); cp.noteBtn:SetPoint("BOTTOMRIGHT", cp.dungeonNote, "BOTTOMRIGHT", 0, -4)
-  cp.noteBtn:SetScript("OnEnter", function(btn)
-    if btn.tip and GameTooltip then GameTooltip:SetOwner(btn, "ANCHOR_BOTTOM"); GameTooltip:SetText(btn.tip, 1, 1, 1, 1, true); GameTooltip:Show() end
-  end)
-  cp.noteBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
 
   -- Summary strip: dungeon + counts, one chip per key need (click to jump), biggest risks.
   local sum = Panel(page)
@@ -1523,7 +1514,7 @@ function UI:RefreshComp()
   local members, slotMembers, slotRoles, live = self:GroupInputs(true)
   if not (live and ns.Tracker.hosting) then cp.steady:Reset() end   -- no applicants to hold still
   cp.modeBtn.text:SetText(self:ModeLabel())
-  local dungeonKey, source = ns:GetEffectiveDungeon()
+  local dungeonKey = ns:GetEffectiveDungeon()
   local r = Analysis:Analyze(members, dungeonKey, settings)
   -- Previewing an applicant (hosting, panel view): show the group as it would be with them.
   local panel = self:AppPanelOn(live)
@@ -1549,30 +1540,8 @@ function UI:RefreshComp()
   end
 
   -- Dungeon bar
-  if dungeonKey and DD.list[dungeonKey] then
-    cp.dungeonBtn.text:SetText(self:DungeonLabel(dungeonKey))
-  else
-    cp.dungeonBtn.text:SetText(HEX.muted .. "No dungeon selected|r")
-  end
-  -- Short note beside the picker; the full sentence on hover.
-  local note, full = "", nil
-  local autoKey = ns:AutoDungeon()
-  if source == "auto" then
-    if ns.state.autoSource == "listing" then note, full = "From your listing", "Auto: from your Group Finder listing."
-    else note, full = "You're in it", "Auto: the dungeon you're in." end
-  elseif source == "keystone" then
-    local _, lvl = ns:OwnKeystoneDungeon()
-    local lv = lvl and (" (+" .. lvl .. ")") or ""
-    note, full = "From your keystone" .. lv, "Auto: your keystone" .. lv .. "."
-  elseif source == "manual" and autoKey and autoKey ~= dungeonKey then
-    note, full = "Your pick; Auto: " .. DD.list[autoKey].name, "Your pick. Auto would be " .. DD.list[autoKey].name .. "."
-  elseif not dungeonKey and source == nil then
-    if live then note, full = "Nothing detected; pick one", "No listing or dungeon detected; pick one."
-    else note, full = "No keystone; pick one", "No keystone found; pick a dungeon." end
-  end
-  cp.dungeonNote:SetText(note)
-  cp.noteBtn.tip = full
-  cp.noteBtn:SetShown(full ~= nil)
+  self:SyncDungeonPicker(cp.dungeonBtn)
+  self:SyncKeyLevel(cp.key, dungeonKey)
   local ess = self:IsEssentials("composition")
   cp.viewSwitch:Sync()
   cp.expandBtn:SetShown(not ess); cp.collapseBtn:SetShown(not ess)
@@ -1733,15 +1702,18 @@ function UI:BuildPlanPage()
   local bar = CreateFrame("Frame", nil, page)
   bar:SetPoint("TOPLEFT", 12, -10); bar:SetPoint("TOPRIGHT", -12, -10); bar:SetHeight(30)
   local lbl = Text(bar, 12, C.muted); lbl:SetPoint("LEFT", 0, 0); lbl:SetText("Plan for:")
-  pl.dungeonBtn = Dropdown(bar, 230, 28, function(btn) UI:OpenDungeonMenu(btn) end)
-  pl.dungeonBtn:SetPoint("LEFT", lbl, "RIGHT", 10, 0)
-  SetFontSize(pl.dungeonBtn.text, 13)
+  pl.dungeonBtn = Dropdown(bar, 240, 28, function(btn) UI:OpenDungeonMenu(btn) end)
+  pl.dungeonBtn:SetPoint("LEFT", lbl, "RIGHT", 8, 0)
+  pl.key = self:KeyLevelControl(bar, "plan", pl.dungeonBtn)
   pl.viewSwitch = self:ViewSwitch(bar, "plan")
   pl.viewSwitch:SetPoint("RIGHT", 0, 0)
   pl.modeBtn = Dropdown(bar, 150, 26, function(btn) UI:OpenModeMenu(btn) end)
   pl.modeBtn:SetPoint("RIGHT", pl.viewSwitch, "LEFT", -8, 0)
-  pl.note = Text(bar, 11, C.muted); pl.note:SetPoint("LEFT", pl.dungeonBtn, "RIGHT", 10, 0)
+  -- How many players the plan is for (about 90px at the smallest window; the button beside it says
+  -- whose group, and the panel below how to add players).
+  pl.note = Text(bar, 11, C.muted, "RIGHT"); pl.note:SetPoint("LEFT", pl.key, "RIGHT", 8, 0)
   pl.note:SetPoint("RIGHT", pl.modeBtn, "LEFT", -8, 0); pl.note:SetWordWrap(false)
+  MakeFit(pl.note, function() return pl.note:GetWidth() or 0 end)
 
   local left = Panel(page)
   left:SetPoint("TOPLEFT", 12, -48); left:SetPoint("BOTTOMLEFT", 12, 12); left:SetWidth(400)
@@ -1789,10 +1761,10 @@ function UI:RefreshPlan()
   local dungeonKey = ns:GetEffectiveDungeon()
   local r = Analysis:Analyze(members, dungeonKey, ns.db.settings)
   self.cp.lastAnalysis, self.cp.lastMembers = r, members
-  pl.dungeonBtn.text:SetText(dungeonKey and DD.list[dungeonKey] and self:DungeonLabel(dungeonKey) or (HEX.muted .. "No dungeon selected|r"))
+  self:SyncDungeonPicker(pl.dungeonBtn)
+  self:SyncKeyLevel(pl.key, dungeonKey)
   pl.modeBtn.text:SetText(self:ModeLabel())
-  pl.note:SetText(r.filled == 0 and (live and "No party yet." or "No players in the planner yet: add them on Composition.")
-    or ((live and "Your party" or "The planner's group") .. ": " .. r.filled .. " player" .. (r.filled == 1 and "" or "s") .. "."))
+  pl.note:SetText(r.filled == 0 and (live and "No party yet" or "No players") or (r.filled .. " player" .. (r.filled == 1 and "" or "s")))
   local assign = (r.filled > 0 and r.dungeon and not r.dungeon.unknown) and ns.Assignments:Build(r) or nil
   local ess = self:IsEssentials("plan")
   pl.viewSwitch:Sync()
@@ -2493,7 +2465,7 @@ function UI:RenderAffixLine(list, d, oneLine)
   end
   local lvl = "+" .. (level or AF.ASSUMED_LEVEL)
   list:Add(HEX.text .. "Affixes at " .. lvl .. ":|r " .. (#active > 0 and self:AffixIcons(active) or (HEX.muted .. "none|r"))
-    .. (assumed and (HEX.muted .. "  (key level unknown: assuming " .. lvl .. "; set it on Applicants)|r") or ""),
+    .. (assumed and (HEX.muted .. "  (key level unknown: assuming " .. lvl .. "; set it above)|r") or ""),
     { size = 11, gap = 2 })
   if not oneLine then
     for _, a in ipairs(active) do
@@ -4370,19 +4342,8 @@ function UI:BuildApplicantsPage()
   local lbl = Text(bar, 12, C.muted); lbl:SetPoint("LEFT", 0, 0); lbl:SetText("Key:")
   ap.dungeonBtn = Dropdown(bar, 240, 28, function(btn) UI:OpenDungeonMenu(btn) end)
   ap.dungeonBtn:SetPoint("LEFT", lbl, "RIGHT", 8, 0)
-  ap.minus = Button(bar, "-", 24, 24, function() UI:StepKeyLevel(-1, "applicants") end)
-  ap.minus:SetPoint("LEFT", ap.dungeonBtn, "RIGHT", 10, 0)
-  ap.level = Text(bar, 13, C.text, "CENTER"); ap.level:SetPoint("LEFT", ap.minus, "RIGHT", 4, 0); ap.level:SetWidth(44)
-  ap.plus = Button(bar, "+", 24, 24, function() UI:StepKeyLevel(1, "applicants") end)
-  ap.plus:SetPoint("LEFT", ap.level, "RIGHT", 4, 0)
-  ap.auto = Button(bar, "Auto", 48, 24, function() UI:AutoKeyLevel("applicants") end)
-  ap.auto:SetPoint("LEFT", ap.plus, "RIGHT", 6, 0)
-  ap.auto.tooltip = "Drop the level you set and use your own keystone's when it matches this dungeon"
-  for _, b in ipairs({ ap.minus, ap.plus }) do
-    if b.SetMotionScriptsWhileDisabled then b:SetMotionScriptsWhileDisabled(true) end  -- the tooltip says why it's off
-  end
-  ap.levelNote = Text(bar, 11, C.muted); ap.levelNote:SetPoint("LEFT", ap.auto, "RIGHT", 8, 0); ap.levelNote:SetWidth(120)
-  ap.levelNote:SetWordWrap(false)
+  local key = self:KeyLevelControl(bar, "applicants", ap.dungeonBtn)
+  ap.key, ap.minus, ap.level, ap.plus, ap.auto, ap.levelNote = key, key.minus, key.level, key.plus, key.auto, key.note
   -- Legend (color + icon + word).
   local legend = Text(bar, 11, C.text); legend:SetPoint("RIGHT", 0, 0); legend:SetJustifyH("RIGHT")
   local parts = {}
@@ -4510,16 +4471,103 @@ function UI:AutoKeyLevel(tab)
   return ns:ClearKeyLevel((self:KeyLevelTarget(tab)))
 end
 
--- The - and + beside a level: off while a key is running in that dungeon, since its own level counts.
-function UI:SyncKeyLevelButtons(minus, plus, dungeonKey)
-  local running = select(3, ns:KeyLevel(dungeonKey)) == "running"
-  for _, b in ipairs({ minus, plus }) do
-    if running then b:Disable() else b:Enable() end
-    b:SetAlpha(running and 0.5 or 1)
-    b.tooltip = running and "This key is running: its own level counts."
-      or ((b == minus and "One level lower" or "One level higher")
-        .. ". A level you set lasts until the dungeon or your listing changes, or a key starts.")
+-- The key level beside a dungeon picker, the same on Composition, Applicants, Dungeon and Plan
+-- (1.8.0): [-] +12 [+], with where the level comes from under the number and, for one set by
+-- hand, an Auto button beside that. It never changes size, so - and + stay under the mouse.
+-- Room at the smallest window (928px between the page's edges) with 125% text: Composition,
+-- label 33 + picker 240 + this 160 + the mode, Best key and view buttons 405; Dungeon (no label),
+-- 228 + 160 + the role filter and view buttons 517; Plan, 74 + 240 + 160 + 325, the rest its note.
+UI.KEY_LEVEL_W, UI.KEY_LEVEL_CELL, UI.KEY_LEVEL_AUTO = 160, 104, 36
+function UI:KeyLevelControl(bar, tab, picker)
+  local f = CreateFrame("Frame", nil, bar)
+  f.tab = tab
+  f:SetSize(self.KEY_LEVEL_W, 32)
+  f:SetPoint("LEFT", picker, "RIGHT", 8, 0)
+  f.minus = Button(f, "-", 24, 24, function() UI:StepKeyLevel(-1, tab) end)
+  f.minus:SetPoint("LEFT", 0, 0)
+  f.plus = Button(f, "+", 24, 24, function() UI:StepKeyLevel(1, tab) end)
+  f.plus:SetPoint("RIGHT", 0, 0)
+  for _, b in ipairs({ f.minus, f.plus }) do
+    if b.SetMotionScriptsWhileDisabled then b:SetMotionScriptsWhileDisabled(true) end  -- the tooltip says why it's off
   end
+  -- The number and its source; hovering them says what the level is taken from.
+  local cell = CreateFrame("Button", nil, f)
+  cell:SetSize(self.KEY_LEVEL_CELL, 32); cell:SetPoint("CENTER", 0, 0)
+  cell:SetScript("OnEnter", function(btn)
+    if btn.tip and GameTooltip then GameTooltip:SetOwner(btn, "ANCHOR_BOTTOM"); GameTooltip:SetText(btn.tip, 1, 1, 1, 1, true); GameTooltip:Show() end
+  end)
+  cell:SetScript("OnLeave", TooltipHide)
+  f.cell = cell
+  f.level = Text(cell, 13, C.text, "CENTER"); f.level:SetPoint("TOPLEFT", 0, 0); f.level:SetPoint("TOPRIGHT", 0, 0)
+  f.level:SetWordWrap(false)
+  f.note = Text(cell, 10, C.muted, "CENTER"); f.note:SetPoint("BOTTOMLEFT", 0, 2); f.note:SetWidth(self.KEY_LEVEL_CELL)
+  f.note:SetWordWrap(false)
+  MakeFit(f.note, function() return f.note:GetWidth() or 0 end)
+  f.auto = Button(cell, "Auto", self.KEY_LEVEL_AUTO, 16, function() UI:AutoKeyLevel(tab) end)
+  SetFontSize(f.auto.text, 10)
+  f.auto:SetPoint("BOTTOMRIGHT", 0, 0)
+  f.auto:Hide()
+  return f
+end
+
+-- Show the level a dungeon has now (dungeonKey nil = none picked). - and + are off while a key is
+-- running in it, since its own level counts, and with no dungeon to check a level against. On
+-- Applicants a level counts without one too: pick ratings and Fill group go by it.
+function UI:SyncKeyLevel(f, dungeonKey)
+  local level, source, kind = ns:KeyLevel(dungeonKey)
+  local none = not dungeonKey and f.tab ~= "applicants"
+  if none then level, source, kind = nil, "pick a dungeon", nil end
+  local assumed = "+" .. ns.Affixes.ASSUMED_LEVEL
+  local own, ownLevel = ns:OwnKeystoneDungeon()
+  local back = dungeonKey and own == dungeonKey and ownLevel and ("your keystone's +" .. ownLevel)
+  f.level:SetText(level and ("+" .. level) or "+?")
+  f.level:SetTextColor(unpack(level and C.text or C.muted))
+  local hand = kind == "hand"
+  f.auto:SetShown(hand)
+  f.auto.tooltip = "Back to the automatic level: " .. (back or ("nothing gives one for this key, so the affixes assume " .. assumed))
+  f.note:SetWidth(self.KEY_LEVEL_CELL - (hand and (self.KEY_LEVEL_AUTO + 2) or 0))
+  f.note:SetText(source or "level unknown")
+  local lasts = " A level you set lasts until the dungeon or your listing changes, or a key starts."
+  f.cell.tip = (none and "The key level counts for one dungeon: pick one first.")
+    or (kind == "running" and "The level of the key that's running.")
+    or (hand and ("You set this level." .. lasts))
+    or (kind == "keystone" and "Your own keystone is for this dungeon.")
+    or ("Nothing says which level this key is, so the affixes assume " .. assumed .. ". Set it with - and +.")
+  local off = none or kind == "running"
+  for _, b in ipairs({ f.minus, f.plus }) do
+    if off then b:Disable() else b:Enable() end
+    b:SetAlpha(off and 0.5 or 1)
+    b.tooltip = (none and "Pick a dungeon first.")
+      or (kind == "running" and "This key is running: its own level counts.")
+      or ((b == f.minus and "One level lower." or "One level higher.") .. lasts)
+  end
+end
+
+-- A dungeon picker's text and hover sentence on Composition, Applicants and Plan: "auto" beside a
+-- dungeon that was found for you, and where it came from on hover. live: see
+-- ns:GetEffectiveDungeon.
+function UI:SyncDungeonPicker(btn, live)
+  if live == nil then live = ns.state.mode == "live" end
+  local key, source = ns:GetEffectiveDungeon(live)
+  local autoKey = ns:AutoDungeon(live)
+  local tip
+  if source == "auto" then
+    tip = ns.state.autoSource == "listing" and "Auto: from your Group Finder listing." or "Auto: the dungeon you're in."
+  elseif source == "keystone" then
+    local _, level = ns:OwnKeystoneDungeon()
+    tip = "Auto: your keystone" .. (level and (" (+" .. level .. ")") or "") .. "."
+  elseif source == "manual" then
+    tip = (key and "Your pick." or "You picked no dungeon: generic checks only.")
+      .. (autoKey and autoKey ~= key and (" Auto would be " .. DD.list[autoKey].name .. ".") or "")
+  elseif ns.db.settings.liveAutoDungeon == false then tip = "Pick a dungeon. (\"Pick the dungeon automatically\" is off in Settings > General.)"
+  else tip = live and "No listing or dungeon detected; pick one." or "No keystone found; pick a dungeon." end
+  self:SetDungeonPicker(btn, key, source == "auto" or source == "keystone", tip)
+end
+
+function UI:SetDungeonPicker(btn, key, auto, tip)
+  btn.text:SetText(key and DD.list[key] and (self:DungeonLabel(key) .. (auto and (HEX.muted .. "  auto|r") or ""))
+    or (HEX.muted .. "No dungeon selected|r"))
+  btn.tooltip = tip
 end
 
 function UI:RefreshApplicants()
@@ -4528,12 +4576,8 @@ function UI:RefreshApplicants()
   local ctx, evals = ns.ApplicantFit:ForLiveGroup()
   local dungeonKey = ctx.dungeonKey
 
-  local _, dsrc = ns:GetEffectiveDungeon(true)
-  ap.dungeonBtn.text:SetText(dungeonKey and (self:DungeonLabel(dungeonKey) .. (dsrc == "auto" and (HEX.muted .. "  auto|r") or ""))
-    or (HEX.muted .. "No dungeon selected|r"))
-  ap.level:SetText(ctx.keyLevel and ("+" .. ctx.keyLevel) or "+?")
-  ap.levelNote:SetText(ctx.keyLevel and (ctx.keyLevelSource or "") or "level unknown")
-  self:SyncKeyLevelButtons(ap.minus, ap.plus, dungeonKey)
+  self:SyncDungeonPicker(ap.dungeonBtn, true)
+  self:SyncKeyLevel(ap.key, dungeonKey)
 
   -- Context: who is in, what's open, ideal pick.
   local open = ctx.open
@@ -6099,8 +6143,7 @@ function UI:BuildPrimerPage()
   self.pp = pp
   local bar = CreateFrame("Frame", nil, page)
   bar:SetPoint("TOPLEFT", 12, -10); bar:SetPoint("TOPRIGHT", -12, -10); bar:SetHeight(30)
-  local lbl = Text(bar, 12, C.muted); lbl:SetPoint("LEFT", 0, 0); lbl:SetText("Dungeon:")
-  pp.dungeonBtn = Dropdown(bar, 220, 28, function(btn)
+  pp.dungeonBtn = Dropdown(bar, 228, 28, function(btn)
     local det, why = UI:PrimerDetected()
     local items = {
       { text = det and ("Auto: " .. DD.list[det].name .. "  " .. HEX.muted .. "(" .. why .. ")|r")
@@ -6114,7 +6157,8 @@ function UI:BuildPrimerPage()
     end
     UI:ShowMenu(btn, items)
   end)
-  pp.dungeonBtn:SetPoint("LEFT", lbl, "RIGHT", 8, 0)
+  pp.dungeonBtn:SetPoint("LEFT", 0, 0)
+  pp.key = self:KeyLevelControl(bar, "dungeons", pp.dungeonBtn)
   pp.viewSwitch = self:ViewSwitch(bar, "dungeons")
   pp.viewSwitch:SetPoint("RIGHT", 0, 0)
   -- Role filter: boss notes and needs for one role (plus everyone's).
@@ -6132,16 +6176,6 @@ function UI:BuildPrimerPage()
     prev = b
   end
   local rl = Text(bar, 11, C.muted); rl:SetPoint("RIGHT", prev, "LEFT", -6, 0); rl:SetText("Show:")
-  pp.note = Text(bar, 11, C.muted); pp.note:SetPoint("LEFT", pp.dungeonBtn, "RIGHT", 10, 0); pp.note:SetPoint("RIGHT", rl, "LEFT", -10, 0)
-  pp.note:SetWordWrap(false)
-  MakeFit(pp.note, function() return pp.note:GetWidth() or 0 end)
-  -- Hover the short note for the full sentence (the note has about 90px at the smallest window).
-  pp.noteBtn = CreateFrame("Button", nil, bar)
-  pp.noteBtn:SetPoint("TOPLEFT", pp.note, "TOPLEFT", 0, 4); pp.noteBtn:SetPoint("BOTTOMRIGHT", pp.note, "BOTTOMRIGHT", 0, -4)
-  pp.noteBtn:SetScript("OnEnter", function(btn)
-    if btn.tip and GameTooltip then GameTooltip:SetOwner(btn, "ANCHOR_BOTTOM"); GameTooltip:SetText(btn.tip, 1, 1, 1, 1, true); GameTooltip:Show() end
-  end)
-  pp.noteBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
   local top, colH = -48, H - 41 - 48 - 12
   -- Left: Your brief, with the boss window and Best classes buttons under it.
   local left = Panel(page)
@@ -6445,7 +6479,9 @@ end
 function UI:RefreshPrimer()
   local pp = self.pp
   local key, autoWhy = self:PrimerResolve()
-  pp.dungeonBtn.text:SetText(self:DungeonLabel(key))
+  self:SetDungeonPicker(pp.dungeonBtn, key, autoWhy ~= nil,
+    (autoWhy and ("Auto: " .. autoWhy .. ".") or "The dungeon you picked.") .. " In the guides' order. No group needed.")
+  self:SyncKeyLevel(pp.key, key)
   local explainOn = ns.db.settings.explain ~= false
   local ess = self:IsEssentials("dungeons")
   pp.viewSwitch:Sync()
@@ -6454,9 +6490,6 @@ function UI:RefreshPrimer()
   for k, b in pairs(pp.roleBtns) do b:SetActive(k == picked) end
   pp.roleBtns.YOU.text:SetText("You: " .. (WALK_ROLE_WORD[ns.BossCards:MyRole()] or "DPS"))
   local level = ns.Affixes and ns.Affixes:KeyLevel(key)
-  -- Short: the note has about 110px beside the role filter (the full sentence is on hover).
-  pp.note:SetText(autoWhy and (autoWhy:gsub("^%l", string.upper)) or "Your pick")
-  pp.noteBtn.tip = (autoWhy and ("Auto: " .. autoWhy .. ".") or "The dungeon you picked.") .. " In the guides' order. No group needed."
   pp.walkTitle:SetText("Walkthrough" .. HEX.muted .. (role ~= "ALL" and (" for " .. (role == "DPS" and "DPS" or WALK_ROLE_WORD[role]:lower()) .. ",") or "")
     .. " in the order you meet it|r")
 
