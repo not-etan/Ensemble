@@ -1423,7 +1423,7 @@ function Verify:BuildSeason()
         for i, b in ipairs(bosses) do
           local card = cards[i]
           local mark = (not key) and "" or (card and card.name == b.name and "" or ("  <- addon card: " .. (card and card.name or "none")))
-          add(string.format("  boss %d: %s (encounter %s)%s", i, b.name, tostring(b.encounterID), mark))
+          add(string.format("  boss %d: %s (encounter %s)%s", i, tostring(b.name), tostring(b.encounterID), mark))
           if #b.spells > 0 then add("    " .. table.concat(b.spells, ", ")) end
         end
       else
