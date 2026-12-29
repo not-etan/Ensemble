@@ -240,9 +240,10 @@ function Links:Decorate(text, typeKey, dungeonKey, extra)
     if matched then
       out[#out + 1] = text:sub(plainStart, i - 1)
       local e = registry[matched] or extra[matched]
-      local t = (e.side == "e" and typeKey) or e.type or "utility"
       local id = e.id
       local d = dungeonKey and ns.Dungeons and ns.Dungeons.list[dungeonKey]
+      -- The dungeon's own spell of a shared name can be another kind of ability too (`spellTypes`).
+      local t = (e.side == "e" and (typeKey or d and d.spellTypes and d.spellTypes[matched])) or e.type or "utility"
       if e.side == "e" and d and d.spellIds then
         -- The dungeon's own spell; the caster named right after it can have another one.
         local caster = text:match("^ %b()", i + #matched)

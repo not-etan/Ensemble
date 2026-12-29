@@ -42,6 +42,19 @@
 -- leaves on the tank, medium (Icy Veins: the healer can dispel the follow-up Poison effect; Method
 -- names the tank buster without the Poison).
 --
+-- Data check (December 29, 2026, for 1.7.2): Altar of Fangs, Murder Row, Voidscar Arena and The
+-- Blinding Vale, every row against Method.gg (Aug 18 - Oct 14), Icy Veins (Nov 30), Raider.IO's
+-- boss guides (Aug 20-25) and the hotfix posts reread through December 21 (still the newest).
+--   Murder Row  Trash sections were one boss late: Warehouse Workers and Taskmasters lead to
+--           Zaen; imps, Flayers, Invokers, Warlocks, Doomguards and Lucsei to Xathuux; only Defiled
+--           Golems to Lithiel (both guides; Blizzard, Aug 18, puts a Warlock and Flayer pack
+--           "before Xathuux"). Massive Felwyrms cast Corroding Spittle before Kystia. Doom Bolt is
+--           the Doomguard's, not Lithiel's. Defiled Slam joins the group defensive row (Important).
+--   The Blinding Vale  Petalwings and Saptors are also before Ruia (Icy Veins; Method: "familiar"
+--           mobs there). Grievous Thrash and Thornspike join the bleeds (Method: bleed cleanse).
+--   Voidscar Arena  Before Atroxus Method recommends the right-hand path in general, more so with
+--           several Poison dispels (the note said only with them). Rows name their mobs.
+--
 -- Hotfix cross-check (October 12, 2026): every Blizzard hotfix post from 12.1.0's release
 -- (August 11) through October 6, read via Wowhead's blue tracker / Blizzard's hotfix page
 -- and Icy Veins' weekly summaries. Changes that touch this file:
@@ -257,7 +270,8 @@ DD.HEURISTICS = {
 -- two dungeons use the same name for different spells, the dungeon's own `spellIds` table
 -- overrides it (e.g. Lightning Bolt in Den of Nalorakk vs Temple of Sethraliss). Two casters in one
 -- dungeon with different spells of the same name: `spellIds` can also name the caster the way
--- `source` does ("Light Bolt (Radiant Spellsower)"). An ability missing here
+-- `source` does ("Light Bolt (Radiant Spellsower)"). `spellTypes` = { [name] = a Links.TYPES key }
+-- says what the ability is in that dungeon, where no requirement of its own does. An ability missing here
 -- still shows color-coded, with a "?" icon and a name-only tooltip.
 DD.SPELL_IDS = {
   -- Kings' Rest
@@ -285,10 +299,12 @@ DD.SPELL_IDS = {
   -- Altar of Fangs
   ["Paralyzing Shots"] = 1294569, ["Envenom"] = 1307571, ["Corrosive Fangs"] = 1294845,
   ["Toxic Atrophy"] = 1310358, ["Regurgitate"] = 1296058, ["Ravenous Claws"] = 1306338,
+  ["Blood Sacrifice"] = 1306641, ["Rattle"] = 1294849,
+  ["Death Rattle"] = 1299053,   -- the Coil's; listed so "Rattle" in it isn't linked as the trash cast
   -- Murder Row
   ["Fel Missiles"] = 1216570, ["Seduction"] = 1201554, ["Heartstop Poison"] = 1216590,
   ["Corroding Spittle"] = 1217633, ["Mirror Images"] = 1264095, ["Felfire Burst"] = 1223204,
-  ["Doom Bolt"] = 1258420, ["Chaos Bolt"] = 474375,
+  ["Doom Bolt"] = 1258420, ["Chaos Bolt"] = 474375, ["Defiled Slam"] = 1294824,
   -- Den of Nalorakk
   ["Starvation Effigy"] = 1238760, ["Toxic Spores"] = 1234846, ["Winter's Shroud"] = 1235829,
   ["Earth Bolt"] = 1241214, ["Glacial Torment"] = 1235548,
@@ -316,7 +332,7 @@ DD.SPELL_IDS = {
   ["Razor Dive"] = 1238439, ["Shred Armor"] = 1311695, ["Frostbite"] = 1265402,
   -- The Blinding Vale
   ["Light Bolt Volley"] = 1301834, ["Disorienting Screech"] = 1238294, ["Call The Grove"] = 1267029,
-  ["Hunting Leap"] = 270500, ["Thornblade"] = 1238076, ["Grievous Gash"] = 1242135,
+  ["Hunting Leap"] = 270500, ["Thornblade"] = 1238076, ["Grievous Gash"] = 1242135, ["Grievous Thrash"] = 1241058, ["Thornspike"] = 1247685,
   ["Earthrupture Strike"] = 1237855, ["Spouting Floret"] = 1271385, ["Potad-Toss"] = 1250829, ["Bloodthorn Roots"] = 1236658,
   -- Ruby Life Pools
   ["Steel Barrage"] = 372047, ["Crushing Smash"] = 372730, ["Searing Blows"] = 372858, ["Fire Maw"] = 392394,
@@ -353,6 +369,7 @@ end
 -- Altar of Fangs (new in 12.1)
 ---------------------------------------------------------------------------
 add("AltarOfFangs", {
+  spellTypes = { ["Death Rattle"] = "boss" },
   name = "Altar of Fangs",
   bosses = { "Rav'i", "The Writhing Coil", "Zul'jan" },
   requirements = {
@@ -372,7 +389,7 @@ add("AltarOfFangs", {
       note = "Tank defensives; an external is the backup.", confidence = V },
     { id = "AOF_TOXIC_ATROPHY", need = "interrupt", severity = "high", minProviders = 2,
       source = "Toxic Atrophy (The Writhing Coil)",
-      note = "Interruptible (Method ability tracker). One carry guide reports needing three interrupts in a row.",
+      note = "Three casts back to back; interrupt all three. The Writhes cast it too: interrupt or CC them.",
       confidence = V },
     { id = "AOF_FREEDOM", need = "freedom", severity = "medium", minProviders = 1,
       source = "Regurgitate (Rav'i), Toxic Atrophy (The Writhing Coil)", note = "Freedom effects remove the CC.",
@@ -398,6 +415,8 @@ add("AltarOfFangs", {
 -- Murder Row
 ---------------------------------------------------------------------------
 add("MurderRow", {
+  -- Zaen's Envenom is a tank hit, not the Altar of Fangs cast of the same name.
+  spellIds = { ["Envenom"] = 1222795 }, spellTypes = { ["Envenom"] = "tank" },
   name = "Murder Row",
   bosses = { "Kystia Manaheart", "Zaen Bladesorrow", "Xathuux the Annihilator", "Lithiel Cinderfury" },
   requirements = {
@@ -408,13 +427,13 @@ add("MurderRow", {
     { id = "MR_HEARTSTOP", need = "dispel_poison", alt = { "external_defensive" }, severity = "high", minProviders = 1,
       source = "Heartstop Poison (Street Sneak, on the tank)", note = "Poison dispel or defensives.", confidence = V },
     { id = "MR_CORRODING", need = "dispel_magic", severity = "high", minProviders = 1,
-      source = "Corroding Spittle (random player)", note = "Magic dispel, or the target uses a personal defensive.",
+      source = "Corroding Spittle (Massive Felwyrm, Nibbles; random player)", note = "Magic dispel, or the target uses a personal defensive.",
       confidence = V },
     { id = "MR_MIRROR_IMAGES", need = "interrupt", alt = { "aoe_stop" }, severity = "high", minProviders = 2,
       source = "Mirror Images (boss; five spawn periodically)", note = "Interrupts or CC while they are burned down.",
       confidence = V },
     { id = "MR_SPARE", need = "interrupt", severity = "medium", minProviders = 3,
-      source = "Felfire Burst, Doom Bolt (Lithiel Cinderfury)", note = "Spare interrupts.", confidence = V },
+      source = "Felfire Burst (Unleashed Imp, Lithiel's Wild Imps), Doom Bolt (Doomguard)", note = "Spare interrupts.", confidence = V },
     { id = "MR_CHAOS_BOLT", note = "Lithiel's bolt; keep an interrupt rotation on it.", need = "interrupt", severity = "high", minProviders = 2,
       source = "Chaos Bolt (Lithiel Cinderfury)", confidence = V },
     { id = "MR_FEL_CRAZED", note = "Buff on the Felonious Mage; purge it off if you have a purge.", need = "purge", severity = "medium", minProviders = 1,
@@ -425,13 +444,13 @@ add("MurderRow", {
       source = "Back to Work! (Keen Taskmaster), Fel Rage (Wrathguard Flayer)",
       note = "Fel Rage can also be interrupted.", confidence = V },
     { id = "MR_BLEEDS", need = "dispel_bleed", alt = { "external_defensive" }, severity = "medium", minProviders = 1,
-      source = "Cutpurse, Glaive Toss, Sharp Nail, Flay", note = "Bleed cleanse or defensives.", confidence = V },
+      source = "Cutpurse (Row Hooligan), Glaive Toss (Bribed Guard / Captain), Sharp Nail (Warehouse Worker), Flay (Wrathguard Flayer)", note = "Bleed cleanse or defensives.", confidence = V },
     { id = "MR_TANK", note = "Shield Bash stacks on the tank and Glaive Toss cleaves; defensive as stacks climb.", need = "external_defensive", category = "tank", severity = "medium", minProviders = 1,
       source = "Shield Bash stacks, Glaive Toss (Bribed Guard / Captain)", confidence = V },
     { id = "MR_CURSE_OF_DOOM", need = "dispel_curse", severity = "high", minProviders = 1,
-      source = "Curse of Doom (Corrupted Warlock)", note = "Curse (confirmed on Wowhead).", confidence = V },
+      source = "Curse of Doom (Corrupted Warlock)", note = "Curse dispel it, or stack as a group to share the hit.", confidence = V },
     { id = "MR_BLADE_DANCE", need = "group_defensive", severity = "medium", minProviders = 1,
-      source = "Blade Dance (Felmaster Lucsei)", note = "Group defensives or healing cooldowns.", confidence = V },
+      source = "Blade Dance (Felmaster Lucsei), Defiled Slam (Defiled Golem)", note = "Group defensives or healing cooldowns.", confidence = V },
   },
 })
 
@@ -488,6 +507,7 @@ add("TheBlindingVale", {
   spellIds = {
     ["Hunting Leap"] = 1303039,                   -- not Kings' Rest's Hunting Leap
     ["Light Bolt"] = 1235616, ["Light Bolt (Radiant Spellsower)"] = 1238063,   -- Kezkitt's; the trash's own
+    ["Thornblade"] = 1235640, ["Thornblade (Underbrush Stalker)"] = 1238076,          -- Lekshi's; the trash's own
   },
   name = "The Blinding Vale",
   bosses = { "Lightblossom Trinity", "Ikuzz the Light Hunter", "Lightwarden Ruia", "Ziekket" },
@@ -495,16 +515,16 @@ add("TheBlindingVale", {
     { id = "BV_TOXIC_SPEW", note = "Poison DoT on the whole group; Poison dispel as many as you can.", need = "dispel_poison", severity = "high", minProviders = 1,
       source = "Toxic Spew (Potatoad Matriarch, mini-boss before Ziekket; group DoT)", confidence = V },
     { id = "BV_WARDENS_WRATH", note = "Hits the tank hard; keep interrupts on it to cut tank damage.", need = "interrupt", severity = "high", minProviders = 2,
-      source = "Warden's Wrath (tank damage)", confidence = V },
+      source = "Warden's Wrath (Lightwarden Ruia, in Moonkin form)", confidence = V },
     { id = "BV_LIGHTSPORE", need = "interrupt", alt = { "stop" }, severity = "high", minProviders = 2,
-      source = "Lightspore Shot (adds)", note = "Interrupts and CC.", confidence = V },
+      source = "Lightspore Shot (Lightspawn Lasher, Ziekket's adds)", note = "Interrupts and CC.", confidence = V },
     { id = "BV_SPARE", need = "interrupt", severity = "medium", minProviders = 2,
       source = "Light Bolt (Radiant Spellsower), Seed Shot (Leafy Grovecrawler)", note = "Spare interrupts.", confidence = V },
     { id = "BV_LIGHT_BOLT", note = "Random-target bolt; keep an interrupt rotation on it.", need = "interrupt", severity = "high", minProviders = 2,
       source = "Light Bolt (Kezkitt)", confidence = V },
     { id = "BV_SPORE_SPINES", need = "dispel_magic", alt = { "freedom", "external_defensive" }, category = "tank",
       severity = "medium", minProviders = 1,
-      source = "Spore Spines (tank DoT)", note = "Defensives, freedom, or Magic dispel.", confidence = V },
+      source = "Spore Spines (Lasher, tank DoT)", note = "Defensives, freedom, or Magic dispel.", confidence = V },
     { id = "BV_LIGHT_BOLT_VOLLEY", need = "interrupt", severity = "high", minProviders = 2,
       source = "Light Bolt Volley (Radiant Spellsower)", note = "Interrupt every cast.", confidence = V },
     { id = "BV_SCREECH", need = "interrupt", severity = "high", minProviders = 2,
@@ -517,8 +537,8 @@ add("TheBlindingVale", {
       source = "Potad-Toss (Newborn Potadpole)", note = "Random-target hit with a push; brace for it, and break eggs before they hatch.", confidence = V },
     { id = "BV_FREEDOM", need = "freedom", severity = "medium", minProviders = 1,
       source = "Bloodthorn Roots (Ikuzz the Light Hunter)", note = "Freedom effects remove the roots.", confidence = V },
-    { id = "BV_BLEEDS", note = "Thornblade bleeds a random player, Grievous Gash the tank; Bleed cleanse them.", need = "dispel_bleed", alt = { "external_defensive" }, severity = "medium", minProviders = 1,
-      source = "Thornblade (Underbrush Stalker), Grievous Gash (Luminous Thornmaw, tank)", confidence = V },
+    { id = "BV_BLEEDS", note = "Thornblade and Grievous Thrash bleed players, Grievous Gash and Thornspike the tank; Bleed cleanse them.", need = "dispel_bleed", alt = { "external_defensive" }, severity = "medium", minProviders = 1,
+      source = "Thornblade (Underbrush Stalker), Grievous Gash (Luminous Thornmaw), Grievous Thrash (Lightwarden Ruia), Thornspike (Ziekket)", confidence = V },
     { id = "BV_TANK", note = "Tank-buster that leaves a puddle; tank defensive and drop it away from the group.", need = "external_defensive", category = "tank", severity = "medium", minProviders = 1,
       source = "Earthrupture Strike (Virid Grovekeeper)", confidence = V },
     { id = "BV_SPOUTING_FLORET", need = "group_defensive", severity = "low", minProviders = 1,
@@ -534,18 +554,19 @@ add("VoidscarArena", {
   bosses = { "Taz'Rah", "Atroxus", "Charonus" },
   requirements = {
     { id = "VA_VOLLEY", need = "interrupt", severity = "critical", minProviders = 3,
-      source = "Shadowbolt Volley", note = "Interrupt every cast.", confidence = V },
+      source = "Shadowbolt Volley (Voidtouched Magi, right-hand path at the start)",
+      note = "Interrupt every cast. The left-hand path needs fewer interrupts.", confidence = V },
     { id = "VA_CORROSIVE", need = "dispel_poison", severity = "high", minProviders = 2,
-      source = "Corrosive Essence (debuffs 3 players)",
-      note = "Poison dispels or defensives; the right-hand path is recommended only with multiple Poison dispels.",
+      source = "Corrosive Essence (Agitated Voidscythe, debuffs 3 players)",
+      note = "Poison dispels or defensives. On the right-hand path before Atroxus, the better one with several Poison dispels.",
       confidence = V },
     { id = "VA_HULKING_CLAW", note = "Tank-buster that leaves a Poison; dispel it off the tank.", need = "dispel_poison", severity = "medium", minProviders = 1,
       source = "Hulking Claw (Atroxus, Poison on the tank)", confidence = V },
     { id = "VA_LAVA_BOLT", need = "interrupt", severity = "medium", minProviders = 2,
-      source = "Lava Bolt", note = "Spare interrupts.", confidence = V },
+      source = "Lava Bolt (Enthralled Shaman)", note = "Spare interrupts.", confidence = V },
     { id = "VA_MELT_ARMOR", need = "dispel_magic", alt = { "external_defensive" }, category = "tank",
       severity = "medium", minProviders = 1,
-      source = "Melt Armor (stacking tank debuff)", note = "Magic dispel or defensives.", confidence = V },
+      source = "Melt Armor (Sycophantic Tarasek, stacking tank debuff)", note = "Magic dispel or defensives.", confidence = V },
     { id = "VA_DEMORALIZING_SHOUT", need = "interrupt", severity = "high", minProviders = 2,
       source = "Demoralizing Shout (Dominated Brawler)", note = "Interrupt every cast.", confidence = V },
     { id = "VA_VIOLENT_SAND", need = "interrupt", severity = "high", minProviders = 2,
@@ -563,7 +584,7 @@ add("VoidscarArena", {
     { id = "VA_BLEEDS", note = "Savage Leap bleeds a random player, Rip And Slice the tank; Bleed cleanse them.", need = "dispel_bleed", alt = { "external_defensive" }, severity = "medium", minProviders = 1,
       source = "Savage Leap (Feral Saberon), Rip And Slice (Agitated Voidscythe)", confidence = V },
     { id = "VA_TANK", note = "Tank busters (one knocks back, one amplifies damage); tank needs defensives.", need = "external_defensive", category = "tank", severity = "medium", minProviders = 1,
-      source = "Shred Defense, Head Bash, Brutalize, Bloodsurge", confidence = V },
+      source = "Shred Defense (Savage Shredclaw), Head Bash (Brutok), Brutalize (Devouring Brutalizer), Bloodsurge (Dominated Brawler)", confidence = V },
   },
 })
 
@@ -821,8 +842,8 @@ DD.AREAS = {
   },
   MurderRow = {
     MR_SEDUCTION = { 1 }, MR_FEL_MISSILES = { 1 }, MR_FEL_CRAZED = { 1 }, MR_HEARTSTOP = { 1 }, MR_TANK = { 1 },
-    MR_BLEEDS = { 1, 3, 4 }, MR_SOOTHE = { 3, 4 }, MR_HEALTH_FUNNEL = { 4 }, MR_CURSE_OF_DOOM = { 4 },
-    MR_BLADE_DANCE = { 4 }, MR_SPARE = { 4 },
+    MR_CORRODING = { 1 }, MR_BLEEDS = { 1, 2, 3 }, MR_SOOTHE = { 2, 3 }, MR_HEALTH_FUNNEL = { 3 }, MR_CURSE_OF_DOOM = { 3 },
+    MR_SPARE = { 3 }, MR_BLADE_DANCE = { 3, 4 },
   },
   DenOfNalorakk = {
     DN_EFFIGY_CURSE = { 1 }, DN_EARTH_BOLT = { 1 }, DN_HEALING_BREEZE = { 1 }, DN_BREEZE_PURGE = { 1 },
@@ -830,8 +851,8 @@ DD.AREAS = {
     DN_FREEDOM = { 2 }, DN_TANK = { 2, 3 }, DN_ARC_LIGHTNING = { 3 },
   },
   TheBlindingVale = {
-    BV_SPORE_SPINES = { 1 }, BV_LIGHT_BOLT_VOLLEY = { 1 }, BV_SCREECH = { 1 }, BV_CALL_THE_GROVE = { 1 },
-    BV_HUNTING_LEAP = { 1 }, BV_TANK = { 1 }, BV_SPOUTING_FLORET = { 1 }, BV_SPARE = { 1 }, BV_BLEEDS = { 1, 3 },
+    BV_SPORE_SPINES = { 1 }, BV_LIGHT_BOLT_VOLLEY = { 1 }, BV_SCREECH = { 1, 3 }, BV_CALL_THE_GROVE = { 1 },
+    BV_HUNTING_LEAP = { 1, 3 }, BV_TANK = { 1 }, BV_SPOUTING_FLORET = { 1 }, BV_SPARE = { 1 }, BV_BLEEDS = { 1, 3 },
     BV_TOXIC_SPEW = { 4 }, BV_POTAD_TOSS = { 4 },
   },
   VoidscarArena = {

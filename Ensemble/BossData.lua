@@ -11,6 +11,9 @@
 -- Rechecked against patch 12.1.5's dungeon tuning (October 13, 2026): no line needed
 -- changing (damage, health and cooldown numbers; Living Bomb is trash, in DungeonData).
 -- Patch 12.1.7 (December 1, 2026) and the hotfixes through November 24 change no dungeon.
+-- Altar of Fangs, Murder Row, Voidscar Arena and The Blinding Vale rechecked December 29, 2026
+-- against Method.gg, Icy Veins, Raider.IO and the hotfixes through December 21: Xathuux's tank line
+-- now asks for a defensive on Legion Strike (Icy Veins and Raider.IO); nothing else needed changing.
 --
 -- Card fields
 --   name     boss name as the game shows it (also used to match encounters by name)
@@ -74,7 +77,7 @@ BD.list.MurderRow = {
   { name = "Xathuux the Annihilator", reqs = {}, lines = {
     L("ALL", "Spread loosely for Infernal Crush."),
     L("ALL", "Axe Toss on you: bring it to the boss."),
-    L("TANK", "Tank at the edge, facing out."),
+    L("TANK", "Defensive for Legion Strike; tank at the edge, facing out."),
     L("TANK", "Demonic Rage: kite slowly along the edge."),
     L("HEAL", "Cooldown for Demonic Rage plus Infernal Crush."),
     L("DPS", "Kill the Legion Axe fast; burst during Demonic Rage."),
@@ -128,7 +131,7 @@ BD.list.TheBlindingVale = {
     L("TANK", "Keep Ikuzz near rooted players."),
     L("HEAL", "Save cooldowns for 50%; external a caught Gaze target."),
   } },
-  { name = "Lightwarden Ruia", reqs = { "BV_WARDENS_WRATH" }, lines = {
+  { name = "Lightwarden Ruia", reqs = { "BV_WARDENS_WRATH", "BV_BLEEDS" }, lines = {
     L("ALL", "Moonkin: dodge Lightfall; Lightfire players stack away."),
     L("ALL", "Bear: marked players hold still; others spread."),
     L("ALL", "Below 40%: expect every ability, fast."),
@@ -136,7 +139,7 @@ BD.list.TheBlindingVale = {
     L("HEAL", "Heal Grievous Thrash targets to full."),
     L("DPS", "Kick Warden's Wrath."),
   } },
-  { name = "Ziekket", reqs = { "BV_LIGHTSPORE" }, lines = {
+  { name = "Ziekket", reqs = { "BV_LIGHTSPORE", "BV_BLEEDS" }, lines = {
     L("ALL", "Soak Lightbloom's Essence orbs; spread the stacks."),
     L("ALL", "Fight at the platform edge."),
     L("TANK", "Defensive for Thornspike; group the Lashers."),

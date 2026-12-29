@@ -14578,7 +14578,49 @@ end
 --- (slot 110)
 
 -- 111. Data check: Altar of Fangs, Murder Row, Voidscar Arena, The Blinding Vale
---- (slot 111)
+-- (December 29, 2026: Method.gg, Icy Veins, Raider.IO's boss guides and every hotfix post since 12.1.)
+do
+  EnsembleDB = nil
+  local e = boot()
+  local DD, WT, BC, Lx = e.Dungeons, e.Walkthrough, e.BossCards, e.Links
+  ok(#DD:Validate() == 0, "data check A: the data validates")
+  local function req(key, id) for _, r in ipairs(DD.list[key].requirements) do if r.id == id then return r end end end
+  -- The trash sections (by the boss they lead to) the walkthrough shows a row in.
+  local function sections(key, id)
+    local out = {}
+    for _, st in ipairs(WT:Build(key).steps) do
+      if st.kind == "trash" then for _, q in ipairs(st.reqs) do if q.id == id then out[#out + 1] = st.boss end end end
+    end
+    return table.concat(out, ",")
+  end
+  -- Murder Row: Warehouse Workers and Taskmasters lead to Zaen; imps, Flayers, Invokers,
+  -- Warlocks, Doomguards and Lucsei to Xathuux; only Defiled Golems to Lithiel.
+  for id, want in pairs({ MR_CORRODING = "1", MR_TANK = "1", MR_BLEEDS = "1,2,3", MR_SOOTHE = "2,3", MR_HEALTH_FUNNEL = "3",
+      MR_CURSE_OF_DOOM = "3", MR_SPARE = "3", MR_BLADE_DANCE = "3,4" }) do
+    ok(sections("MurderRow", id) == want, "Murder Row: " .. id .. " in trash section " .. want .. " (got " .. sections("MurderRow", id) .. ")")
+  end
+  ok(req("MurderRow", "MR_BLADE_DANCE").source:find("Defiled Slam (Defiled Golem)", 1, true), "Defiled Slam asks for the same group defensives")
+  ok(req("MurderRow", "MR_SPARE").source:find("Doom Bolt (Doomguard)", 1, true), "Doom Bolt is the Doomguard's, not Lithiel's")
+  -- The Blinding Vale: Petalwings and Saptors are on the way to Ruia too.
+  ok(sections("TheBlindingVale", "BV_SCREECH") == "1,3" and sections("TheBlindingVale", "BV_HUNTING_LEAP") == "1,3",
+    "The Blinding Vale: Screech and Hunting Leap before the first boss and before Ruia")
+  -- Every row that names a trash cast to kick names its mob, so the plan can say who casts it.
+  for _, x in ipairs({ { "VoidscarArena", "VA_VOLLEY", "Voidtouched Magi" }, { "VoidscarArena", "VA_LAVA_BOLT", "Enthralled Shaman" },
+      { "MurderRow", "MR_SPARE", "Unleashed Imp" }, { "TheBlindingVale", "BV_LIGHTSPORE", "Lightspawn Lasher" } }) do
+    ok(e.Assignments.MobName(req(x[1], x[2])) == x[3], x[2] .. ": cast by the " .. x[3])
+  end
+  -- Shared names link to this dungeon's spell, and as what it is here: Zaen's Envenom is a tank
+  -- hit, not Altar of Fangs' interruptible cast; Lekshi's Thornblade isn't the Stalker's.
+  local card = BC:Decorate("MurderRow", "Defensive for Envenom.")
+  ok(card:find(":1222795:tank:Envenom|h", 1, true), "Zaen's card links his own Envenom: " .. card)
+  ok(Lx:Decorate("Envenom (High Evolutionist)", nil, "AltarOfFangs"):find(":1307571:interrupt:Envenom|h", 1, true), "Altar of Fangs' Envenom is unchanged")
+  ok(BC:Decorate("TheBlindingVale", "Heal Thornblade targets"):find(":1235640:bleed:Thornblade|h", 1, true)
+    and Lx:Decorate(req("TheBlindingVale", "BV_BLEEDS").source, "bleed", "TheBlindingVale"):find(":1238076:bleed:Thornblade|h", 1, true),
+    "the Trinity's Thornblade and the Stalker's each link their own spell")
+  local dr = BC:Decorate("AltarOfFangs", "Death Rattle: run")
+  ok(dr:find(":1299053:boss:Death Rattle|h", 1, true) and not dr:find("1294849", 1, true), "Death Rattle isn't linked as the trash Rattle: " .. dr)
+  EnsembleDB = nil
+end
 
 -- 112. Data check: Den of Nalorakk, Kings' Rest, Ruby Life Pools, Temple of Sethraliss, affixes
 --- (slot 112)
