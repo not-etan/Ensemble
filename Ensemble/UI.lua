@@ -7545,7 +7545,20 @@ function UI:BuildSettings_bosses(f)
   row("Show every role's notes", function() return bw().showAll end, function(v) bw().showAll = v end,
     "Off: your role's notes and everyone's. On: tank, healer and DPS notes too. The window's footer button switches this as well.")
   row("Fade in combat", function() return bw().fadeInCombat ~= false end, function(v) bw().fadeInCombat = v end,
-    "Make the window see-through while you're in combat so it never hides the fight.")
+    "Make the window a little see-through while you're in combat, so it never hides the fight. The slider sets how much.")
+  local fl = Text(f, 12, C.text); fl:SetPoint("TOPLEFT", 30, y - 2); fl:SetText("Visible in combat")
+  local fade = SliderCtl(f, 180, ns.BossWindow.FADE_MIN, ns.BossWindow.FADE_MAX, 5,
+    function() return ns.BossWindow:CombatAlpha() end,
+    function(v) bw().combatAlpha = v; ns.BossWindow:ApplyCombatFade() end, "%d%%")
+  fade:SetPoint("TOPLEFT", 190, y - 5)
+  -- With the mouse on the slider, the boss window (if it's open) shows what the setting does.
+  local function preview(on) ns.BossWindow.preview = on; ns.BossWindow:ApplyCombatFade() end
+  fade:SetScript("OnEnter", function() preview(true) end)
+  fade:SetScript("OnLeave", function() preview(nil) end)
+  fade:SetScript("OnHide", function() preview(nil) end)
+  table.insert(self.settingsSliders, fade)
+  self.bossFade = { slider = fade, label = fl }
+  y = y - 26
   row("Lock the window", function() return bw().locked end, function(v) bw().locked = v end,
     "Stop moving and resizing the boss window.")
   y = y - 6
@@ -7629,6 +7642,11 @@ function UI:RefreshSettings()
   if self.RefreshSavedPlayers then self:RefreshSavedPlayers() end
   if self.fillFailedBtn then
     self.fillFailedBtn.text:SetText(({ off = "No change", lower = "Lower priority", skip = "Skip" })[ns.db.settings.fill.failedWith or "off"] or "No change")
+  end
+  if self.bossFade then   -- off: nothing to set
+    local on = (ns.db.settings.bossWindow or {}).fadeInCombat ~= false
+    self.bossFade.slider:EnableMouse(on); self.bossFade.slider:EnableMouseWheel(on)
+    self.bossFade.slider:SetAlpha(on and 1 or 0.4); self.bossFade.label:SetAlpha(on and 1 or 0.4)
   end
   if self.bossFontLabel then
     self.bossFontLabel:SetText("Text size: " .. tostring((ns.db.settings.bossWindow or {}).fontSize or 12) .. " px")

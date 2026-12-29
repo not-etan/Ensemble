@@ -11739,8 +11739,62 @@ end
 -- (slot 102 end)
 
 -- 103. Boss window: fade and trash posts
--- (slot 103 start)
--- (slot 103 end)
+-- The combat fade: a readable default and a slider that takes effect at once.
+do
+  ROSTER = { player = { guid = "P", name = "Etan", class = "PALADIN", spec = 70, role = "DAMAGER" } }
+  EnsembleDB = nil
+  local e = boot()
+  local BW, UI, BC = e.BossWindow, e.UI, e.BossCards
+  local bw = function() return e.db.settings.bossWindow end
+  BW:Open("AltarOfFangs"); RunTimers()
+  local function alpha() return BW.frame:GetAlpha() end
+  ok(alpha() == 1, "103: full outside combat")
+  e:Fire("BOSS_COMBAT", true)
+  ok(alpha() == 0.8, "103: a new player's window stays readable in combat (" .. alpha() .. ")")
+  BW:Step(1); ok(alpha() == 0.8, "103: paging keeps the fade")
+  BW.view = { dk = "AltarOfFangs", index = 2, phase = "trash" }; BW:Refresh()
+  ok(BW.shownPhase == "trash" and alpha() == 0.8, "103: a trash page fades the same")
+  -- The slider: in Settings > Boss cards, its range can't hide the window, and it needs no /reload.
+  UI:OpenSettings("bosses"); RunTimers()
+  local fade = UI.bossFade.slider
+  local function drag(v) fade:GetScript("OnValueChanged")(fade, v) end
+  ok(fade.label:GetText() == "80%" and BW.FADE_MIN >= 25 and BW.FADE_MAX <= 100, "103: the slider shows its value: " .. tostring(fade.label:GetText()))
+  drag(60)
+  ok(bw().combatAlpha == 60 and alpha() == 0.6 and fade.label:GetText() == "60%", "103: a drag applies at once, in combat too")
+  bw().combatAlpha = 1; BW:ApplyCombatFade()
+  ok(alpha() == BW.FADE_MIN / 100, "103: a value under the range still can't hide the window")
+  bw().combatAlpha = 60
+  -- Out of combat, the mouse on the slider previews it on the open window.
+  e:Fire("BOSS_COMBAT", false); ok(alpha() == 1, "103: back after combat")
+  fade:GetScript("OnEnter")(fade); ok(alpha() == 0.6, "103: the mouse on the slider previews it")
+  fade:GetScript("OnLeave")(fade); ok(alpha() == 1, "103: and only while it's there")
+  fade:GetScript("OnEnter")(fade); fade:Hide(); ok(alpha() == 1, "103: closing the settings ends the preview")
+  fade:Show()
+  -- Off: no fade, and the slider is dimmed.
+  bw().fadeInCombat = false; e:Fire("SETTINGS_CHANGED"); RunTimers()
+  e:Fire("BOSS_COMBAT", true)
+  ok(alpha() == 1 and fade:GetAlpha() < 1 and UI.bossFade.label:GetAlpha() < 1, "103: with the fade off the window stays full, and the slider is dimmed")
+  ok(table.concat(e.Report:ChangedSettings(), " "):find("bossWindow.combatAlpha=60", 1, true), "103: the report names a changed fade")
+  UI:ResetSettingsSection("bosses"); RunTimers()
+  ok(bw().fadeInCombat and bw().combatAlpha == 80 and alpha() == 0.8 and fade:GetAlpha() == 1, "103: Reset section puts the default back at once")
+  e:Fire("BOSS_COMBAT", false)
+  UI:Hide(); BW:Hide(true)
+  -- Saved data from before the slider: untouched gets the new default, off stays off.
+  local function upgrade(fadeOn)
+    e.db.settings.bossWindow = { autoOpen = true, showAll = false, fadeInCombat = fadeOn, locked = false, fontSize = 12 }
+    local n = boot()
+    n.BossWindow:Open("AltarOfFangs"); RunTimers()
+    n:Fire("BOSS_COMBAT", true)
+    local a = n.BossWindow.frame:GetAlpha()
+    n.BossWindow:Hide(true)
+    e = n
+    return a
+  end
+  ok(upgrade(true) == 0.8, "103: a player who never touched it gets the new default")
+  ok(upgrade(false) == 1, "103: a player who turned it off keeps it off")
+end
+
+-- (slot 103 trash posts)
 
 -- 104. Report: cooldown check
 -- (slot 104 start)

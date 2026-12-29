@@ -20,6 +20,8 @@ ns.BossWindow = BW
 local MIN_W, MIN_H, MAX_W, MAX_H = 250, 120, 760, 640
 BW.MIN_W, BW.MIN_H = MIN_W, MIN_H
 BW.FONT_MIN, BW.FONT_MAX = 9, 20
+-- How visible the window stays in combat, in percent: never low enough to disappear.
+BW.FADE_MIN, BW.FADE_MAX = 30, 95
 
 local ROLE_TAG = {
   ALL = "|cffb4b8c4ALL|r", TANK = "|cff6fa8ffTANK|r", HEAL = "|cff61cc78HEAL|r", DPS = "|cffee6161DPS|r",
@@ -472,11 +474,18 @@ function BW:Refresh()
   self:ApplyCombatFade()
 end
 
+-- The percent "Fade in combat" fades to (Settings > Boss cards), kept inside the slider's range.
+function BW:CombatAlpha()
+  local v = S() and S().combatAlpha or ns.DEFAULTS.settings.bossWindow.combatAlpha
+  return math.max(self.FADE_MIN, math.min(self.FADE_MAX, v))
+end
+
+-- `preview`: the mouse is on the setting's slider, so the open window shows what it does.
 function BW:ApplyCombatFade()
   if not self.frame then return end
   local s = S()
-  local fade = s and s.fadeInCombat ~= false and self.inCombat
-  self.frame:SetAlpha(fade and 0.35 or 1)
+  local fade = s and s.fadeInCombat ~= false and (self.inCombat or self.preview)
+  self.frame:SetAlpha(fade and self:CombatAlpha() / 100 or 1)
 end
 
 function BW:Post()

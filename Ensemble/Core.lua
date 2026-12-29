@@ -273,8 +273,9 @@ ns.DEFAULTS = {
     window = { point = "CENTER", relPoint = "CENTER", x = 0, y = 0, width = 952, height = 630, locked = false },
     -- Text size in percent (80-125), independent of the window size.
     textSize = 100,
-    -- Boss-card window: opens in Season dungeons, follows the current boss.
-    bossWindow = { autoOpen = true, showAll = false, fadeInCombat = true, locked = false, fontSize = 12 },
+    -- Boss-card window: opens in Season dungeons, follows the current boss. combatAlpha: how
+    -- visible it stays in combat, in percent, while fadeInCombat is on (up to 1.7.2 a fixed 35).
+    bossWindow = { autoOpen = true, showAll = false, fadeInCombat = true, combatAlpha = 80, locked = false, fontSize = 12 },
     -- Composition and Plan: "auto" (your party when grouped or listed, else the planner),
     -- "planner" or "party".
     compMode = "auto",
