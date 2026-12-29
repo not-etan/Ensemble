@@ -2398,12 +2398,13 @@ local function ChatLocked()
 end
 UI.ChatLocked = ChatLocked
 
--- Send several lines to party/raid chat a moment apart (so chat doesn't throttle them).
--- Not in a group: printed for you. Chat locked by the game (it can be inside a key):
--- the text opens in the copy window instead, so it can still be pasted by hand.
 local function GroupChannel()
   return (IsInRaid and IsInRaid() and "RAID") or (IsInGroup and IsInGroup() and "PARTY") or nil
 end
+
+-- Send several lines to party/raid chat a moment apart (so chat doesn't throttle them).
+-- Not in a group: printed for you. Chat locked by the game (it can be inside a key):
+-- the text opens in the copy window instead, so it can still be pasted by hand.
 function UI:SendLines(lines, what)
   if not lines or #lines == 0 then return end
   local channel = GroupChannel()
