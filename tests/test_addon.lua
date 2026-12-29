@@ -194,7 +194,7 @@ do
   local bad = {}
   for id, p in pairs(UD.specs) do
     for _, e in ipairs(p.caps.interrupt or {}) do
-      if e.talent and not e.core and e.name ~= "Avenger's Shield" and not e.name:find("Fel Ravager", 1, true) then bad[#bad + 1] = id .. ":" .. e.name end
+      if e.talent and not e.core and e.name ~= "Avenger's Shield" then bad[#bad + 1] = id .. ":" .. e.name end
     end
   end
   ok(#bad == 0, "primary interrupts are reliable: " .. table.concat(bad, " "))
@@ -9436,14 +9436,12 @@ do
   for _, a in ipairs(asked) do if a ~= "SHAMAN:HEALER" then other = a end end
   ok(asked[1] and not other, "an applicant whose spec isn't known is rated on the role they apply for: " .. tostring(other or asked[1]))
 
-  -- A Demonology Warlock: the analysis and the kick plan read the same kick.
-  local _, rd = plan("KingsRest", 266)
-  local pd = rd.caps.interrupt[1].entry
-  ok(pd.name == "Spell Lock (Fel Ravager)" and rd.interrupts.short == 1, "Demonology: Spell Lock (24 s) is its kick, in Needs as in the plan")
-  set.countTalentSources = false
-  _, rd = plan("KingsRest", 266)
-  ok(rd.caps.interrupt[1].entry.name == "Axe Toss (Felguard)" and rd.interrupts.long == 1, "with optional talents off it's Axe Toss, a long-cooldown one")
-  set.countTalentSources = nil
+  -- A Demonology Warlock: Axe Toss is its only kick, and Fel Ravager purges (since 12.0.5).
+  local pd, rd = plan("KingsRest", 73, 266)
+  local dk, dp = UD:GetSpec(266).caps.interrupt, UD:GetSpec(266).caps.purge
+  ok(#dk == 1 and dk[1].name == "Axe Toss (Felguard)" and dk[1].long and rd.interrupts.long == 1 and rd.interrupts.short == 1, "Demonology: Axe Toss (30 s) is its only kick, a long-cooldown one")
+  ok(pd.byReq.KR_BIND_SOUL.kickers[2].ability == "Axe Toss (Felguard)", "and what the kick plan gives it")
+  ok(#dp == 1 and dp[1].name == "Devour Magic (Fel Ravager)" and dp[1].talent and not dp[1].core and UD:SpellID(dp[1].name) == 19505, "Demonology: Grimoire: Fel Ravager purges, an optional talent")
 
   -- Mass Dispel: too slow to hold a debuff alone, and the plan says how slow.
   p = plan("TempleOfSethraliss", 73, 258)

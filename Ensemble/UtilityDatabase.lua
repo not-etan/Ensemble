@@ -214,7 +214,7 @@ UD.SPELL_IDS = {
 UD.COOLDOWNS = {
   -- interrupts
   ["Mind Freeze"] = 15, ["Disrupt"] = 15, ["Quell"] = 20, ["Counter Shot"] = 24, ["Counterspell"] = 25,
-  ["Spear Hand Strike"] = 15, ["Kick"] = 15, ["Wind Shear"] = 12, ["Spell Lock (Felhunter)"] = 24, ["Spell Lock (Fel Ravager)"] = 24, ["Avenger's Shield"] = 15,
+  ["Spear Hand Strike"] = 15, ["Kick"] = 15, ["Wind Shear"] = 12, ["Spell Lock (Felhunter)"] = 24, ["Avenger's Shield"] = 15,
   ["Pummel"] = 15, ["Solar Beam"] = 60, ["Skull Bash"] = 15, ["Muzzle"] = 15, ["Rebuke"] = 15,
   ["Silence"] = 30, ["Axe Toss (Felguard)"] = 30,
   -- dispels
@@ -223,7 +223,7 @@ UD.COOLDOWNS = {
   ["Nature's Cure"] = 8, ["Poison Cleansing Totem"] = 120, ["Purify Disease"] = 8, ["Purify Spirit"] = 8,
   ["Remove Corruption"] = 8, ["Remove Curse"] = 8, ["Singe Magic (Imp)"] = 15,
   -- purge / soothe
-  ["Consume Magic"] = 10, ["Dispel Magic"] = 0, ["Purge"] = 0, ["Spellsteal"] = 0, ["Devour Magic (Felhunter)"] = 15,
+  ["Consume Magic"] = 10, ["Dispel Magic"] = 0, ["Purge"] = 0, ["Spellsteal"] = 0, ["Devour Magic (Felhunter)"] = 15, ["Devour Magic (Fel Ravager)"] = 15,
   ["Tranquilizing Shot"] = 10, ["Paralysis (Pressure Points)"] = 45, ["Oppressing Roar (Overawe)"] = 120, ["Shiv"] = 30, ["Soothe"] = 10,
 }
 -- Where one spec's cooldown isn't the class's: [spec ID] = { [ability] = seconds }.
@@ -686,12 +686,13 @@ local SPECS = {
               dispel_poison = { A("Poison Cleansing Totem", TAL) },
               group_defensive = { A("Spirit Link Totem", CORE) },
             } },
-  -- Warlock (Demonology uses a Felguard: Axe Toss stun-interrupt; no Felhunter purge.
-  -- Grimoire: Fel Ravager gives a second interrupt.)
+  -- Warlock. Demonology uses a Felguard: Axe Toss (a stun and interrupt) is its only kick. Since
+  -- 12.0.5 Grimoire: Fel Ravager purges instead of interrupting, and "turns into Devour Magic
+  -- while on cooldown" (Blizzard's 12.0.5 notes); it's a choice with Grimoire: Imp Lord.
   [265] = { class = "WARLOCK", name = "Affliction",  role = "DAMAGER", range = "ranged" },
   [266] = { class = "WARLOCK", name = "Demonology",  role = "DAMAGER", range = "ranged",
-            set = { interrupt = { A("Axe Toss (Felguard)", { pet = true }), A("Spell Lock (Fel Ravager)", TAL) } },
-            remove = { "purge" } },
+            set = { interrupt = { A("Axe Toss (Felguard)", { pet = true }) },
+                    purge = { A("Devour Magic (Fel Ravager)", TAL) } } },
   [267] = { class = "WARLOCK", name = "Destruction", role = "DAMAGER", range = "ranged" },
   -- Warrior
   [71] = { class = "WARRIOR", name = "Arms",       role = "DAMAGER", range = "melee" },
