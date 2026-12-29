@@ -10628,6 +10628,16 @@ do
   local g
   for _, r in ipairs(fp.rows) do if r:IsShown() and who(r.top:GetText()) == "Birch" then g = r end end
   ok(g and g.top:GetText():find("GONE", 1, true) and g._scripts.OnClick == nil, "97: Group Finder panel: the one who left is marked")
+  -- At 125% text the button is as wide as its label, and the dungeon line beside it fits what's left.
+  fp.sub.GetWidth = function(fs) local x = 0; for _, p in ipairs(rawget(fs, "_points")) do if p[1] == "RIGHT" then x = p[2] end end return 270 + x end
+  fp.sub.GetUnboundedStringWidth = function(fs) return 130 * fs._fontSize / 13 end
+  fp.new.text.GetUnboundedStringWidth = function(fs) return 150 * fs._fontSize / 14 end
+  n.db.settings.textSize = 125; UI:ApplyTextSize()
+  UI:RefreshFinderPanel()
+  ok(fp.new.text._fontSize == 14 and fp.new:GetWidth() == 164 and fp.sub._fontSize == 10, "97: Group Finder panel: + 2 new and the dungeon beside it at 125% ("
+    .. tostring(fp.new.text._fontSize) .. ", " .. tostring(fp.new:GetWidth()) .. ", " .. tostring(fp.sub._fontSize) .. ")")
+  fp.sub.GetWidth, fp.sub.GetUnboundedStringWidth, fp.new.text.GetUnboundedStringWidth = nil, nil, nil
+  n.db.settings.textSize = 100; UI:ApplyTextSize(); UI:RefreshFinderPanel()
   fp.new:Click(); RunTimers()
   ok(frows() ~= held and frows():find("Ember") and not frows():find("Birch") and not fp.new:IsShown(), "97: Group Finder panel: a click on it sorts now (" .. frows() .. ")")
   held = frows()

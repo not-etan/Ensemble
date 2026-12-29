@@ -5174,6 +5174,7 @@ function UI:BuildFinderPanel()
   fp.gear = UI:GearButton(fp, "finder", "Group Finder settings")
   fp.sub = Text(fp, 10, C.muted); fp.sub:SetPoint("TOPLEFT", 10, -24); fp.sub:SetPoint("RIGHT", -10, 0)
   fp.sub:SetWordWrap(false)
+  MakeFit(fp.sub, function() return fp.sub:GetWidth() or 0 end)   -- "+ 2 new" can take part of its line
   -- "+ 2 new" (or "Full group ready") at the right end of that line, so the rows keep their place.
   fp.steady = UI.Steady:New({ area = function() return fp end, key = UI.Steady.PickKey,
     redraw = function() UI:QueueFinderRefresh() end })
@@ -5661,6 +5662,7 @@ function UI:RefreshFinderPanel()
   end
   fp.new:SetWidth(math.max(84, math.ceil(StatusWidth(fp.new.text)) + 14))
   fp.sub:SetPoint("RIGHT", fp.new:IsShown() and -(fp.new:GetWidth() + 12) or -10, 0)
+  FitLabel(fp.sub)
   for i = 1, FP_ROWS do
     local r, row = fp.rows[i], i <= shown and list[i] or nil
     local ev = row and row.ev
