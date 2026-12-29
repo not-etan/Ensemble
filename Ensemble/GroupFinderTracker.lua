@@ -553,13 +553,13 @@ function Tracker:GetApplicantGroups()
   return groups
 end
 
--- Members as analysis input: { specID?, classFile, pending, label }
+-- Members as analysis input: { specID?, classFile, pending, label, guid?, full? }
 function Tracker:GetComp()
   local out = {}
   for i = 1, math.min(#self.members, ns.NUM_SLOTS) do
     local m = self.members[i]
     out[#out + 1] = { specID = m.specID, classFile = m.classFile, pending = m.pending, label = m.name, role = m.role,
-                      isPlayer = m.isPlayer, full = m.full }
+                      isPlayer = m.isPlayer, full = m.full, guid = m.guid }
   end
   return out
 end

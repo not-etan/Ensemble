@@ -1452,6 +1452,7 @@ function UI:CopyLiveToBuilder()
     ns.db.currentComp[s] = (m and m.specID) or 0
     ns.db.currentPeople[s] = false   -- the real party, never a saved player's name (R1)
   end
+  ns.Assignments:CopyToPlanner(slots)   -- the same group: assignments you changed come along
   ns:Fire("COMP_CHANGED", "copy")
   self:SetCompMode("planner")
   self:SetTab("composition")
@@ -1490,7 +1491,7 @@ function UI:GroupInputs(withReserved)
         -- person: a saved player picked for this slot (shown on the slot only; the analysis and
         -- every post keep the spec label, so names never reach chat).
         local who = ns.Players:PlannerPerson(s)
-        slotMembers[s] = { specID = id, person = who and who.full or nil }
+        slotMembers[s] = { specID = id, person = who and who.full or nil, slot = s }
         members[#members + 1] = slotMembers[s]
       end
     end
@@ -1791,10 +1792,10 @@ function UI:RefreshPlan()
   if ess then self:RenderBigOnes(L, dungeonKey, r, assign)
   else self:RenderCheatSheet(L, dungeonKey, r, assign, true) end
   self:RenderPlanSkipped(L, assign)
-  if ns.Assignments:OverrideCount() > 0 then
+  if ns.Assignments:OverrideCount(r) > 0 then
     L:Space(4)
     L:Add(HEX.accent .. "> Reset all assignments to automatic|r", { size = 11, gap = 3,
-      onClick = function() ns.Assignments:ClearOverrides() end,
+      onClick = function() ns.Assignments:ClearOverrides(r) end,
       tooltip = "Drop the changes you made by hand (they only last this session anyway)" })
   end
   self:RenderPostGaps(L, r)
@@ -2106,8 +2107,8 @@ function UI:OpenAssignMenu(anchor, row)
         AS:SetOverride(r, row.req.id, kind, list)
       end }
   end
-  if AS:HasOverride(row.req.id) then
-    items[#items + 1] = { text = "Back to automatic", onClick = function() AS:ClearOverride(row.req.id) end }
+  if AS:HasOverride(r, row.req.id) then
+    items[#items + 1] = { text = "Back to automatic", onClick = function() AS:ClearOverride(r, row.req.id) end }
   end
   if anchor then self:ShowMenu(anchor, items) end
   return items

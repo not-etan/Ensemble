@@ -148,14 +148,15 @@ function BC:Members()
   return {}
 end
 
--- The plan is cached on everything it depends on (dungeon, group, affixes, key level), so
+-- The plan is cached on everything it depends on (dungeon, group, affixes, key level; who the
+-- players are, since it names them and your own assignment changes follow the player), so
 -- paging, text size and the combat fade don't re-run the analysis; settings clear it.
 local planCache = {}
 local function PlanSig(dk, members)
   local t = { dk }
   for _, m in ipairs(members) do
     t[#t + 1] = tostring(m.specID or m.classFile) .. ":" .. tostring(m.role) .. ":" .. (m.pending and "p" or "")
-      .. (m.isPlayer and "me" or "")
+      .. (m.isPlayer and "me" or "") .. ":" .. tostring(m.guid or m.full) .. ":" .. tostring(m.label)
   end
   local AF = ns.Affixes
   if AF then t[#t + 1] = AF:Signature() .. "@" .. tostring(AF:KeyLevel(dk)) end

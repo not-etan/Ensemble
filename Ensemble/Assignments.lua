@@ -91,15 +91,25 @@ end
 
 ---------------------------------------------------------------------------
 -- Your own changes: who kicks or dispels a cast, picked by hand (Plan tab). Kept for this
--- session only and checked against the group: an override names each player by slot AND
--- spec, so it stops applying the moment that player changes or leaves.
---   AS.overrides[reqId] = { kind = "kick", who = { {index, spec}, ... } }   (kick order)
---                       | { kind = "dispel", who = { {index, spec} } }      (primary)
+-- session only. An edit names each player, not their place in the list, which changes whenever
+-- somebody joins, leaves or changes role: by GUID, else by full name ("Name-Realm": a GUID the
+-- game hides, a saved player in a planner slot), else by planner slot. It applies while every
+-- player it names is in the group with the spec they had, and comes back when they do.
+--   AS.overrides[place][reqId] = { kind = "kick", who = { player, ... } }   (kick order)
+--                              | { kind = "dispel", who = { player } }      (primary)
+--   place  = "party" or "planner": each keeps its own edits
+--   player = { guid, full, slot, spec, index }   (index: only when none of the first three is known)
 ---------------------------------------------------------------------------
 AS.overrides = {}
 AS.overrideVersion = 0
 
 local function MemberSpec(m) return tostring(m and (m.specID or m.classFile) or "?") end
+
+-- The planner's members carry their slot; the party's don't.
+local function PlaceOf(r)
+  for _, m in ipairs(r and r.members or {}) do if m.slot then return "planner" end end
+  return "party"
+end
 
 local function Changed()
   AS.overrideVersion = AS.overrideVersion + 1
@@ -107,30 +117,132 @@ local function Changed()
   if ns.Fire then ns:Fire("ASSIGNMENTS_CHANGED") end
 end
 
--- Members (in order) an override names who are still in the group with that spec, else nil.
+-- Is member `m` the player `w` an edit names? nil = can't tell (the game hides who they are).
+local function SamePlayer(w, m)
+  if w.guid and m.guid then return w.guid == m.guid end
+  if w.full and m.full then return w.full:lower() == m.full:lower() end
+  if w.slot or m.slot then return w.slot == m.slot and not w.full end   -- a slot nobody was named for
+  return nil
+end
+
+-- Same spec as when the edit was made. A spec that wasn't read yet then is filled in once it is.
+local function SameSpec(w, m)
+  if w.spec ~= MemberSpec(m) and m.specID and w.spec == m.classFile then w.spec = MemberSpec(m) end
+  return w.spec == MemberSpec(m)
+end
+
+-- Where the player `w` is in the group now, or nil. Someone whose GUID and name are hidden is
+-- taken for them only when nobody else hidden has that spec.
+local function FindPlayer(r, w, used)
+  local maybe = {}
+  for i, m in ipairs(r.members) do
+    local same = SamePlayer(w, m)
+    if same then return not used[i] and SameSpec(w, m) and i or nil end
+    if same == nil and not used[i] and SameSpec(w, m) then maybe[#maybe + 1] = i end
+  end
+  if #maybe == 1 then return maybe[1] end
+  if not (w.guid or w.full) then
+    for _, i in ipairs(maybe) do if i == w.index then return i end end
+  end
+  return nil
+end
+
+-- Members (in order) an edit names when all of them are still in the group with that spec, else nil.
 local function OverrideWho(r, o)
-  local out = {}
+  local out, used = {}, {}
   for _, w in ipairs(o.who or {}) do
-    local m = r.members[w.index]
-    if not m or MemberSpec(m) ~= w.spec then return nil end
-    out[#out + 1] = w.index
+    local i = FindPlayer(r, w, used)
+    if not i then return nil end
+    used[i] = true
+    out[#out + 1] = i
   end
   return #out > 0 and out or nil
 end
 
-function AS:HasOverride(reqId) return self.overrides[reqId] ~= nil end
+-- The edit that counts for a cast in this group and who it names: the party's own (or the
+-- planner's own) first, then the other one's, which counts when it names people by full name
+-- who are here too (saved players planned for, then grouped with).
+local function OverrideFor(r, reqId)
+  local place = PlaceOf(r)
+  for _, p in ipairs({ place, place == "party" and "planner" or "party" }) do
+    local o = AS.overrides[p] and AS.overrides[p][reqId]
+    local who = o and OverrideWho(r, o)
+    if who then return o, who end
+  end
+  return nil
+end
+
+function AS:HasOverride(r, reqId) return OverrideFor(r, reqId) ~= nil end
+
+-- Drop what counts for a cast in this group now, whichever place it was made in, and this
+-- place's own edit even while someone it names is away: the newest decision stands.
+local function Drop(r, reqId)
+  local place = PlaceOf(r)
+  for p, edits in pairs(AS.overrides) do
+    if edits[reqId] and (p == place or OverrideWho(r, edits[reqId])) then edits[reqId] = nil end
+  end
+end
 
 function AS:SetOverride(r, reqId, kind, indexes)
-  if not indexes or #indexes == 0 then self.overrides[reqId] = nil; Changed(); return end
-  local who = {}
-  for _, i in ipairs(indexes) do who[#who + 1] = { index = i, spec = MemberSpec(r.members[i]) } end
-  self.overrides[reqId] = { kind = kind, who = who }
+  Drop(r, reqId)
+  if indexes and #indexes > 0 then
+    local who = {}
+    for _, i in ipairs(indexes) do
+      local m = r.members[i]
+      who[#who + 1] = { guid = m.guid, full = m.full, slot = m.slot, spec = MemberSpec(m), index = i }
+    end
+    local place = PlaceOf(r)
+    self.overrides[place] = self.overrides[place] or {}
+    self.overrides[place][reqId] = { kind = kind, who = who }
+  end
   Changed()
 end
 
-function AS:ClearOverride(reqId) self.overrides[reqId] = nil; Changed() end
-function AS:ClearOverrides() self.overrides = {}; Changed() end
-function AS:OverrideCount() local n = 0 for _ in pairs(self.overrides) do n = n + 1 end return n end
+function AS:ClearOverride(r, reqId) Drop(r, reqId); Changed() end
+
+-- r: the group whose edits go (the other place keeps its own); left out = all of them.
+function AS:ClearOverrides(r)
+  if r then
+    local ids = {}
+    for _, edits in pairs(self.overrides) do for reqId in pairs(edits) do ids[reqId] = true end end
+    for reqId in pairs(ids) do Drop(r, reqId) end
+  else
+    self.overrides = {}
+  end
+  Changed()
+end
+
+-- How many casts are set by hand and count for this group (r left out: every edit kept).
+function AS:OverrideCount(r)
+  local seen, n = {}, 0
+  for _, edits in pairs(self.overrides) do
+    for reqId in pairs(edits) do
+      if not seen[reqId] and (r == nil or OverrideFor(r, reqId)) then n = n + 1 end
+      seen[reqId] = true
+    end
+  end
+  return n
+end
+
+-- The party was copied into the planner (slots: slot -> party member): its edits come along,
+-- naming the planner's slots now, in place of the ones made for the group that was there.
+function AS:CopyToPlanner(slots)
+  local party, slotOf = { members = {} }, {}
+  for s = 1, ns.NUM_SLOTS do
+    if slots[s] then party.members[#party.members + 1] = slots[s]; slotOf[#party.members] = s end
+  end
+  local out = {}
+  for reqId, o in pairs(self.overrides.party or {}) do
+    local who = {}
+    for _, i in ipairs(OverrideWho(party, o) or {}) do
+      local m = party.members[i]
+      who[#who + 1] = { slot = slotOf[i], spec = MemberSpec(m), index = i }
+    end
+    if #who > 0 then out[reqId] = { kind = o.kind, who = who } end
+  end
+  self.overrides.planner = out
+  Changed()
+end
 
 -- Everyone in the group who could take this cast: { {index, label, ability, cd} } (shortest cooldown first).
 function AS:Choices(r, req, settings)
@@ -202,15 +314,13 @@ function AS:Build(r, settings)
       for i, e in ipairs(pool) do if not e.c.long then short = i; break end end
       if short and short > n then table.insert(pool, n, table.remove(pool, short)) end
       local chosen = {}
-      local o = self.overrides[req.id]
-      local forced = o and o.kind == "kick" and OverrideWho(r, o)
-      if forced then
+      local o, forced = OverrideFor(r, req.id)
+      if forced and o.kind == "kick" then
         local byIndex = {}
         for _, e in ipairs(pool) do byIndex[e.c.index] = e end
         for _, idx in ipairs(forced) do if byIndex[idx] then chosen[#chosen + 1] = byIndex[idx].c end end
-        if #chosen == 0 then forced = nil end
       end
-      if forced then
+      if #chosen > 0 then
         -- your order stands; the backup is the best of the rest
         local used = {}
         for _, c in ipairs(chosen) do used[c.index] = true end
@@ -295,9 +405,8 @@ function AS:Build(r, settings)
         if math.abs(a.cost - b.cost) > 1e-6 then return a.cost < b.cost end
         return a.c.index < b.c.index
       end)
-      local o = self.overrides[req.id]
-      local forced = o and o.kind == "dispel" and OverrideWho(r, o)
-      if forced then
+      local o, forced = OverrideFor(r, req.id)
+      if forced and o.kind == "dispel" then
         for i, e in ipairs(pool) do
           if e.c.index == forced[1] then table.remove(pool, i); table.insert(pool, 1, e); row.manual = true; break end
         end

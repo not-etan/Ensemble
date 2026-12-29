@@ -2927,7 +2927,9 @@ do
   ROSTER = { player = { guid = "P", name = "Me", class = "WARRIOR", spec = 73, role = "TANK" } }
   local nsO = boot()
   local AS = nsO.Assignments
-  local members = { { specID = 73, isPlayer = true }, { specID = 256 }, { specID = 63 }, { specID = 71 }, { specID = 260 } }
+  -- slot: the planner's members, whose edits go by slot (1.7.2; the Plan tab below shows them).
+  local members = { { specID = 73, isPlayer = true, slot = 1 }, { specID = 256, slot = 2 }, { specID = 63, slot = 3 },
+    { specID = 71, slot = 4 }, { specID = 260, slot = 5 } }
   local r = nsO.Analysis:Analyze(members, "KingsRest", nsO.db.settings)
   local plan = AS:Build(r)
   local row = plan.byReq.KR_HEX_VOLLEY
@@ -10030,6 +10032,200 @@ do
   ok(at("DenOfNalorakk") == "7 your keystone", "4: /ens reset forgets it")
   UI:Hide(); RunTimers()
   ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL, ACTIVE_CHALLENGE, ACTIVE_KEY_LEVEL, ACTIVE_KEY_AFFIXES, INSTANCE, CURRENT_AFFIXES = unpack(saved, 1, 10)
+end
+
+-- Proposal 5: an assignment changed by hand follows the player (GUID, else full name, else the
+-- planner slot), not their place in the list.
+do
+  local saved = { ROSTER, LISTING, APPLICANTS, INSPECT_CACHE, OWNED_KEY, issecretvalue }
+  local savedInGroup = IsInGroup
+  EnsembleDB = nil
+  LISTING, APPLICANTS, INSPECT_CACHE, OWNED_KEY = nil, {}, {}, nil
+  local function P(guid, name, class, spec, role) INSPECT_CACHE[guid] = spec; return { guid = guid, name = name, class = class, spec = spec, role = role } end
+  local me = P("G-me", "Me", "WARRIOR", 73, "TANK")
+  local heal, bob = P("G-heal", "Hal", "PRIEST", 257, "HEALER"), P("G-bob", "Bob", "SHAMAN", 263, "DAMAGER")
+  local cara, zed = P("G-cara", "Cara", "MAGE", 63, "DAMAGER"), P("G-zed", "Zed", "SHAMAN", 263, "DAMAGER")
+  local dan, abe = P("G-dan", "Dan", "PRIEST", 258, "DAMAGER"), P("G-abe", "Abe", "SHAMAN", 263, "DAMAGER")
+  ROSTER = { player = me, party1 = heal, party2 = bob, party3 = cara, party4 = zed }
+  local ns5 = boot()
+  local UI, T, AS, BC = ns5.UI, ns5.Tracker, ns5.Assignments, ns5.BossCards
+  local HEX = "KR_HEX_VOLLEY"
+  ns5.db.settings.compMode = "party"
+  ns5:SetManualDungeon("KingsRest", true)
+  UI:Show("plan"); T:Rescan(); RunTimers()
+  local function party(p2, p3, p4)
+    ROSTER = { player = me, party1 = heal, party2 = p2, party3 = p3, party4 = p4 }
+    T:Rescan(); RunTimers()
+  end
+  local function row(id) return UI.cp.lastPlan.byReq[id or HEX] end
+  local function names(k)
+    local t = {}
+    for _, w in ipairs(k or row().kickers) do t[#t + 1] = w.label end
+    return table.concat(t, ",")
+  end
+  local function boss() local plan = BC:Plan("KingsRest"); return names(plan.byReq[HEX].kickers) .. (plan.byReq[HEX].manual and " (you)" or "") end
+  -- The menu, as a click on the line opens it: pick exactly these players, in this order.
+  local function pickKick(...)
+    local want = { ... }
+    local function item(name) for _, it in ipairs(UI:OpenAssignMenu(nil, row())) do if it.text:find(name, 1, true) and not it.header then return it end end end
+    local first = item(want[1])
+    if not first.selected then first.onClick(); RunTimers() end
+    for _, n in ipairs({ "Me", "Hal", "Bob", "Cara", "Zed", "Dan", "Abe" }) do
+      local it = n ~= want[1] and item(n)
+      if it and it.selected then it.onClick(); RunTimers() end
+    end
+    for i = 2, #want do item(want[i]).onClick(); RunTimers() end
+  end
+
+  pickKick("Cara")
+  ok(names() == "Cara" and row().manual, "5: the menu gives Hex Volley to Cara")
+  party(dan, cara, zed)   -- Bob leaves, Dan joins: the list re-sorts
+  ok(names() == "Cara" and row().manual, "5: still Cara's after the group changed: " .. names())
+  ok(boss() == "Cara (you)", "5: and in the boss window: " .. boss())
+  local essentials = table.concat(UI:EssentialChatLines(UI.cp.lastPlan, "KingsRest"), "\n")
+  local everything = table.concat(UI:PlanChatLines(UI.cp.lastPlan, "KingsRest"), "\n")
+  ok(essentials:find("KICK Hex Volley[^\n]*: Cara") and everything:find("Cara: KICK [^\n]*Hex Volley"), "5: both posts name Cara")
+
+  -- Two players of the same spec.
+  party(bob, cara, zed); AS:ClearOverrides(); RunTimers()
+  pickKick("Zed")
+  ok(names() == "Zed", "5: Zed, not Bob (both Enhancement)")
+  party(abe, cara, zed)   -- Bob out, Abe in: another Enhancement Shaman, sorted first
+  ok(names() == "Zed" and boss() == "Zed (you)", "5: still Zed with a new player of the same spec: " .. names())
+  party(abe, cara, bob)
+  ok(not row().manual and boss():find("(you)", 1, true) == nil, "5: Zed left: automatic, nobody inherits it: " .. names())
+  ok(UI.pl.list.pool[1] and not (function() for i = 1, UI.pl.list.used do if (UI.pl.list.pool[i]:GetText() or ""):find("Reset all assignments", 1, true) then return true end end end)(),
+    "5: nothing to reset while no edit counts")
+  party(abe, cara, zed)
+  ok(names() == "Zed" and row().manual, "5: Zed is back: it counts again")
+  -- The boss window names who is here now, also when only the player changed, not the spec.
+  AS:ClearOverrides(); RunTimers()
+  party(zed, cara, dan)
+  BC:Plan("KingsRest")
+  party(bob, cara, dan)
+  local bossPlan = BC:Plan("KingsRest")
+  local stale = false
+  for _, l in ipairs(bossPlan.labels) do if l == "Zed" then stale = true end end
+  ok(not stale, "5: the boss window's plan never keeps the name of someone who left")
+
+  -- A rotation keeps its order; a spec change ends it; a menu opened before a change still means the player it named.
+  party(bob, cara, zed)
+  pickKick("Zed", "Cara")
+  ok(names() == "Zed,Cara", "5: a rotation in the order picked: " .. names())
+  party(dan, cara, zed)
+  ok(names() == "Zed,Cara", "5: the order holds")
+  local function respec(spec)
+    zed.spec = spec; INSPECT_CACHE["G-zed"] = spec
+    for _, fr in ipairs(ALLFRAMES) do if fr._events.PLAYER_SPECIALIZATION_CHANGED then fr._scripts.OnEvent(fr, "PLAYER_SPECIALIZATION_CHANGED", "party4") end end
+    RunTimers(); T:Rescan(); RunTimers()
+  end
+  respec(262)
+  ok(not row().manual, "5: Zed changed spec: automatic again")
+  respec(263)
+  AS:ClearOverrides()
+  party(bob, cara, zed)
+  local menu = UI:OpenAssignMenu(nil, row())
+  local caraItem
+  for _, it in ipairs(menu) do if it.text:find("Cara", 1, true) and not it.header then caraItem = it end end
+  local was = caraItem.selected
+  party(dan, cara, zed)
+  caraItem.onClick(); RunTimers()
+  local has = names():find("Cara", 1, true) ~= nil
+  ok(AS:OverrideCount() == 1 and (has == not was or not row().manual) and not names():find("Dan", 1, true), "5: a menu still open while the group changes moves Cara, nobody else: " .. names())
+
+  -- A spec that wasn't read yet when it was changed isn't a spec change.
+  AS:ClearOverrides()
+  local mem = { { specID = 73, guid = "a" }, { specID = 257, guid = "b" }, { classFile = "SHAMAN", role = "DAMAGER", guid = "c" }, { specID = 63, guid = "d" } }
+  local function plan(m) return AS:Build(ns5.Analysis:Analyze(m, "KingsRest", ns5.db.settings)).byReq[HEX] end
+  AS:SetOverride(ns5.Analysis:Analyze(mem, "KingsRest", ns5.db.settings), HEX, "kick", { 3 })
+  mem[3] = { specID = 263, guid = "c" }
+  ok(plan(mem).manual, "5: the spec arrives after the edit: it stays")
+  mem[3] = { specID = 262, guid = "c" }
+  ok(not plan(mem).manual, "5: a real spec change after that ends it")
+
+  -- No GUID: the full name; neither: the only one of that spec, never a guess between two.
+  AS:ClearOverrides()
+  local a, b, c = { specID = 263, guid = "x", full = "Ann-Realm" }, { specID = 263, guid = "y", full = "Ben-Realm" }, { specID = 63, guid = "z", full = "Cy-Realm" }
+  local tank = { specID = 73, guid = "t", isPlayer = true }
+  local r1 = ns5.Analysis:Analyze({ tank, a, b, c }, "KingsRest", ns5.db.settings)
+  AS:SetOverride(r1, HEX, "kick", { 3 })
+  local pb = plan({ tank, { specID = 263, full = "ben-Realm" }, { specID = 263, full = "Ann-Realm" }, c })
+  ok(pb.manual and pb.kickers[1].index == 2, "5: found by full name when the game hides the GUID")
+  ok(not plan({ tank, { specID = 263 }, { specID = 263 }, c }).manual, "5: both hidden: not guessed")
+  AS:SetOverride(r1, HEX, "kick", { 4 })
+  local pc = plan({ tank, { specID = 63 }, { specID = 263 }, { specID = 263 } })
+  ok(pc.manual and pc.kickers[1].index == 2, "5: hidden, but the only Fire Mage: still theirs")
+
+  -- Planner and party keep their own.
+  AS:ClearOverrides()
+  party(bob, cara, zed)
+  pickKick("Zed")
+  ns5.db.currentComp = { 73, 257, 263, 63, 263 }
+  ns5:SetManualDungeon("KingsRest", false)
+  UI:SetCompMode("planner"); UI:SetTab("plan"); RunTimers()
+  ok(not row().manual, "5: the party's edit doesn't land on the planner's slots")
+  local second
+  for _, it in ipairs(UI:OpenAssignMenu(nil, row())) do if it.text:find("Enhancement Shaman (2)", 1, true) then second = it end end
+  if not second.selected then second.onClick(); RunTimers() end
+  for _ = 1, 3 do for _, it in ipairs(UI:OpenAssignMenu(nil, row())) do if it.selected and not it.text:find("(2)", 1, true) then it.onClick(); RunTimers(); break end end end
+  ok(row().manual and row().kickers[1].index == 5 and #row().kickers == 1, "5: the planner's second Shaman, slot 5")
+  ns5.db.currentComp[3] = 0; UI:Refresh()   -- the first Shaman's slot is cleared: slot 5 is now fourth in the list
+  ok(row().manual and row().kickers[1].index == 4, "5: still slot 5's when a slot above it empties")
+  ns5.db.currentComp[3] = 263; UI:Refresh()
+  ok(row().kickers[1].index == 5, "5: and when it fills again")
+  UI:SetCompMode("party"); UI:SetTab("plan"); T:Rescan(); RunTimers()
+  ok(names() == "Zed" and row().manual, "5: back on the party, its own edit is still there: " .. names())
+  -- Reset on one side leaves the other.
+  AS:ClearOverrides(UI.cp.lastAnalysis); RunTimers()
+  ok(not row().manual and AS:OverrideCount() == 1, "5: Reset on the party keeps the planner's")
+  -- Back to automatic, from the menu.
+  UI:SetCompMode("planner"); UI:SetTab("plan"); RunTimers()
+  local items = UI:OpenAssignMenu(nil, row())
+  ok(items[#items].text == "Back to automatic", "5: offered where the edit counts")
+  items[#items].onClick(); RunTimers()
+  ok(not row().manual and AS:OverrideCount() == 0, "5: and it goes back")
+
+  -- A saved player in a planner slot: by name, across slots, and into the party when they join.
+  ns5.db.currentPeople = { false, false, false, { full = "Cara-Realm", spec = 63 }, false }
+  UI:Refresh()
+  AS:SetOverride(UI.cp.lastAnalysis, HEX, "kick", { 4 }); RunTimers()
+  ns5.db.currentComp, ns5.db.currentPeople = { 73, 257, 63, 263, 263 }, { false, false, { full = "Cara-Realm", spec = 63 }, false, false }
+  UI:Refresh()
+  ok(row().manual and row().kickers[1].index == 3, "5: a saved player moved to another slot keeps it")
+  ns5.db.currentPeople[3] = false; UI:Refresh()
+  ok(not row().manual, "5: another Fire Mage in that slot doesn't get it")
+  UI:SetCompMode("party"); UI:SetTab("plan"); T:Rescan(); RunTimers()
+  ok(names() == "Cara" and row().manual, "5: planned for Cara, and Cara is in the party: " .. names())
+  items = UI:OpenAssignMenu(nil, row())
+  items[#items].onClick(); RunTimers()
+  ok(not row().manual, "5: Back to automatic works there too")
+
+  -- Copy party: the edits come along, on the slots the players went to.
+  pickKick("Zed")
+  UI:CopyLiveToBuilder(); UI:SetTab("plan"); RunTimers()
+  local zedSlot = row().kickers[1].index
+  ok(ns5.state.mode == "builder" and row().manual and #row().kickers == 1 and ns5.db.currentComp[zedSlot] == 263
+    and zedSlot == 5, "5: Copy party takes the edit to Zed's slot")
+  ns5:ResetDB(); RunTimers()
+  ok(AS:OverrideCount() == 0, "5: /ens reset drops both")
+
+  -- Dispels work the same way.
+  ns5.db.settings.compMode = "party"
+  ns5.db.settings.view.plan = "everything"
+  ns5:SetManualDungeon("KingsRest", true)
+  UI:Show("plan"); party(bob, cara, zed)
+  local did, pick
+  for _, d in ipairs(UI.cp.lastPlan.dispels) do
+    if d.primary and d.backup and (d.primary.label == "Bob" or d.primary.label == "Zed" or d.backup.label == "Bob" or d.backup.label == "Zed") then did, pick = d.req.id, d.backup; break end
+  end
+  ok(did ~= nil, "5: a dispel with a Shaman on it")
+  AS:SetOverride(UI.cp.lastAnalysis, did, "dispel", { pick.index }); RunTimers()
+  ok(row(did).primary.label == pick.label, "5: the backup takes the dispel")
+  if pick.label == "Zed" then party(abe, cara, zed) else party(abe, cara, pick.label == "Bob" and bob or zed) end
+  ok(row(did).manual and row(did).primary.label == pick.label, "5: and keeps it when the list re-sorts: " .. tostring(row(did).primary.label))
+  UI:Hide(); RunTimers()
+  ROSTER, LISTING, APPLICANTS, INSPECT_CACHE, OWNED_KEY, issecretvalue = unpack(saved, 1, 6)
+  IsInGroup = savedInGroup
 end
 
 -- 97. Applicants: steady list and compare

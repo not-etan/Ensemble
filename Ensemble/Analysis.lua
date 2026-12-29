@@ -47,6 +47,9 @@ local function Resolve(members)
         applicant = m.applicant or nil,   -- passthrough so applicant-fit can find "their" providers
         isPlayer = m.isPlayer or nil,      -- passthrough so the plan can say "your assignments"
         reserved = m.reserved or nil,      -- a reserved slot (1.5.0): counts like a member
+        -- Who they are, for the assignments you change by hand (1.7.2): GUID and "Name-Realm" of a
+        -- party member, the planner slot (and the saved player in it). Never shown or posted.
+        guid = m.guid, full = m.full or m.person, slot = m.slot,
       })
     end
   end
