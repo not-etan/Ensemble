@@ -163,11 +163,14 @@ function FG:SuggestedItemLevel(keyLevel)
 end
 
 -- Your listing's own minimums: GetActiveEntryInfo().requiredDungeonScore / requiredItemLevel.
--- Each is nil when the listing sets none (or the fields are missing).
+-- Each is nil when the listing sets none (or the fields are missing). Third return: true when
+-- the game hides them (secret values, during a key or a boss fight).
 function FG:ListingMinimums()
   if not (C_LFGList and C_LFGList.GetActiveEntryInfo) then return nil, nil end
   local ok, entry = pcall(C_LFGList.GetActiveEntryInfo)
-  if not ok or type(entry) ~= "table" then return nil, nil end
+  local Hidden = ns.ListingFit.Hidden
+  if not ok or Hidden(entry) or type(entry) ~= "table" then return nil, nil end
+  if Hidden(entry.requiredDungeonScore) or Hidden(entry.requiredItemLevel) then return nil, nil, true end
   local r = tonumber(entry.requiredDungeonScore)
   local i = tonumber(entry.requiredItemLevel)
   return (r and r > 0) and r or nil, (i and i > 0) and math.floor(i) or nil
@@ -187,11 +190,11 @@ function FG:Filters(settings, keyLevel)
     if out.source == "custom" then v = tonumber(conf.value)
     elseif out.source == "listing" then
       if not listing then
-        local r, i = self:ListingMinimums()
-        listing = { rating = r, ilvl = i }
+        local r, i, hidden = self:ListingMinimums()
+        listing = { rating = r, ilvl = i, hidden = hidden }
       end
       v = listing[kind]
-      if not v then why = "your listing sets none" end
+      if not v then why = listing.hidden and "hidden by the game right now" or "your listing sets none" end
     else
       v = suggested
       if not v then

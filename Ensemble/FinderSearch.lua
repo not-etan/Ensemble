@@ -142,7 +142,7 @@ function FS:UpdateButton(button)
   if not button then return end
   local s = S()
   local id = rawget(button, "resultID")
-  if not s or not id or s.listingMarker == "off" then HideAll(buttons[button]); return end
+  if not s or ns.ListingFit.Hidden(id) or not id or s.listingMarker == "off" then HideAll(buttons[button]); return end
   local res = ns.ListingFit:Cached(id)
   if res then Apply(button, res); return end
   HideAll(buttons[button])
@@ -179,7 +179,7 @@ end
 
 function FS:AddTooltip(tooltip, resultID)
   local s = S()
-  if not s or s.listingTooltip == false or not tooltip or not resultID then return end
+  if not s or s.listingTooltip == false or not tooltip or ns.ListingFit.Hidden(resultID) or not resultID then return end
   local ok, res = pcall(ns.ListingFit.ForResult, ns.ListingFit, resultID)
   if not ok or not res then return end
   local r = res.rating

@@ -63,6 +63,9 @@ local function Util_Count(t) local n = 0 for _ in pairs(t) do n = n + 1 end retu
 -- that something exists, so the report counts it (as that many) instead of printing it; false =
 -- always printed; nil = decided by Verify.Folds.
 local function Add(status, text, fold)
+  -- One value the game hides (a secret) makes the whole line one, and reading that would lose the
+  -- report: say so instead.
+  if ns.ListingFit.Hidden(text) then text = "(hidden by the game right now)" end
   counts[status] = (counts[status] or 0) + 1
   lines[#lines + 1] = string.format("[%s] %s", status, text)
   local sec = sections[#sections]
@@ -75,6 +78,7 @@ local function Section(title, word)
   sections[#sections + 1] = { title = title, word = word or "present", items = {} }
 end
 local function Note(text)
+  if ns.ListingFit.Hidden(text) then text = "(hidden by the game right now)" end
   lines[#lines + 1] = "      " .. text
   local sec = sections[#sections]
   if sec then sec.items[#sec.items + 1] = { status = "NOTE", text = text } end
@@ -853,9 +857,9 @@ local function CheckFill()
   elseif okH and has then
     local okE, entry = pcall(C_LFGList.GetActiveEntryInfo)
     if okE and type(entry) == "table" then
-      local r, i = entry.requiredDungeonScore, entry.requiredItemLevel
-      Add((r ~= nil or i ~= nil) and "OK" or "INFO", string.format("listing minimums: rating %s, item level %s%s", tostring(r), tostring(i),
-        (r == nil and i == nil) and " (none set, or the fields are named differently: \"From my listing\" finds nothing)" or ""))
+      local r, i = Verify.SafeValue(entry.requiredDungeonScore), Verify.SafeValue(entry.requiredItemLevel)
+      Add((r ~= "nil" or i ~= "nil") and "OK" or "INFO", string.format("listing minimums: rating %s, item level %s%s", r, i,
+        (r == "nil" and i == "nil") and " (none set, or the fields are named differently: \"From my listing\" finds nothing)" or ""))
     end
   else
     Add("SKIP", "listing minimums: not hosting, not checked")
@@ -963,12 +967,16 @@ local function CheckSearch()
   local tested, specKnown, specTotal, dungeonHits, firstShown = 0, 0, 0, 0, false
   local titleLevels, titleBlocked = 0, 0
   local titleNil, titleEmpty, titleText, titleCoded = 0, 0, 0, 0
+  local hidden = 0
   for _, id in ipairs(list) do
     if tested >= 10 then break end
     tested = tested + 1
     local key = LFt:DungeonFor(id)
     if key then dungeonHits = dungeonHits + 1 end
     local okI, rinfo = pcall(C_LFGList.GetSearchResultInfo, id)
+    local secret = okI and LFt.Hidden(rinfo)
+    if secret then rinfo = nil end
+    if secret or (okI and rinfo ~= nil and not LFt.ResultInfo(id)) then hidden = hidden + 1 end
     local lvl, why = LFt:LevelFromTitle(okI and rinfo or nil)
     if lvl then titleLevels = titleLevels + 1 elseif why == "encoded" then titleCoded = titleCoded + 1 elseif why then titleBlocked = titleBlocked + 1 end
     if not why then
@@ -1009,6 +1017,10 @@ local function CheckSearch()
         Add("FAIL", "evaluating result " .. id .. " errored: " .. tostring(res))
       end
     end
+  end
+  if hidden == tested then
+    Add("SKIP", "search results: hidden by the game right now (during a key or a boss fight), not checked")
+    return
   end
   Add(dungeonHits > 0 and "OK" or "WARN", string.format("Season dungeons recognized in %d of %d results checked", dungeonHits, tested))
   -- Informational only: listing fit is designed to work without the title (dungeon needs

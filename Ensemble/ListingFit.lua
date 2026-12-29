@@ -114,12 +114,30 @@ LF.SpecFromName = SpecFromName
 ---------------------------------------------------------------------------
 -- Reading a search result
 ---------------------------------------------------------------------------
-local function ResultInfo(resultID)
-  if not (C_LFGList and C_LFGList.GetSearchResultInfo) then return nil end
-  local ok, info = pcall(C_LFGList.GetSearchResultInfo, resultID)
-  if ok and type(info) == "table" then return info end
-  return nil
+-- During a key or a boss fight the game hides search results from addons (secret values): one
+-- can't be compared, tested or used as a table key, so a hidden result reads as no result.
+local function Hidden(v)
+  if not issecretvalue then return false end
+  local ok, secret = pcall(issecretvalue, v)
+  return not ok or secret and true or false
 end
+LF.Hidden = Hidden
+
+local function HiddenFields(info)
+  if Hidden(info.isDelisted) or Hidden(info.numMembers) or Hidden(info.activityID) or Hidden(info.activityIDs) then return true end
+  for _, id in ipairs(type(info.activityIDs) == "table" and info.activityIDs or {}) do if Hidden(id) then return true end end
+  return false
+end
+
+local function ResultInfo(resultID)
+  if not (C_LFGList and C_LFGList.GetSearchResultInfo) or Hidden(resultID) then return nil end
+  local ok, info = pcall(C_LFGList.GetSearchResultInfo, resultID)
+  if not ok or Hidden(info) or type(info) ~= "table" then return nil end
+  local okF, hidden = pcall(HiddenFields, info)
+  if not okF or hidden then return nil end
+  return info
+end
+LF.ResultInfo = ResultInfo   -- also for the report
 
 function LF:DungeonFor(resultID, info)
   Init()
@@ -180,7 +198,11 @@ function LF:Members(resultID, info)
     local m
     if C_LFGList.GetSearchResultPlayerInfo then
       local ok, p = pcall(C_LFGList.GetSearchResultPlayerInfo, resultID, i)
-      if ok and type(p) == "table" then
+      if ok and not Hidden(p) and type(p) == "table" then
+        -- One hidden member would make a different group: no answer rather than a wrong one.
+        for _, k in ipairs({ "classFilename", "classFile", "assignedRole", "specID", "specName" }) do
+          if Hidden(p[k]) then return nil end
+        end
         local cls = p.classFilename or p.classFile
         m = { classFile = cls, role = p.assignedRole,
               specID = (type(p.specID) == "number" and p.specID > 0 and p.specID) or SpecFromName(cls, p.specName) }
@@ -188,6 +210,7 @@ function LF:Members(resultID, info)
     end
     if not m and C_LFGList.GetSearchResultMemberInfo then
       local ok, role, cls, _, specName = pcall(C_LFGList.GetSearchResultMemberInfo, resultID, i)
+      if Hidden(role) or Hidden(cls) or Hidden(specName) then return nil end
       if ok and cls then m = { classFile = cls, role = role, specID = SpecFromName(cls, specName) } end
     end
     if m and m.classFile then
