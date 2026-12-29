@@ -8293,7 +8293,7 @@ do
   -- Consolidation: existence-only checks fold into a count; value lines stay; not-applicable parts are one line.
   local checks = table.concat(rep.checks, "\n")
   ok(checks:find("Dungeons: 8 matched", 1, true) and not checks:find("Kings' Rest (map", 1, true), "checks: eight matched dungeons fold into a count")
-  ok(checks:find("class spells: 134 OK, 0 missing", 1, true) and checks:find("applicants with a spec ID: 1 of 1", 1, true), "checks: a line with a value to compare stays")
+  ok(checks:find("class spells: 133 OK, 0 missing", 1, true) and checks:find("applicants with a spec ID: 1 of 1", 1, true), "checks: a line with a value to compare stays")
   ok(not text:find("re-run", 1, true) and not text:find("Re-run", 1, true) and not text:find("/ens verify", 1, true), "report: no \"run it again\" hints and no old command")
   ok(r.Verify.Folds({ status = "OK", text = "GameTooltip:SetSpellByID" }) and not r.Verify.Folds({ status = "OK", text = "28 boss cards" })
     and not r.Verify.Folds({ status = "OK", text = "chat send: SendChatMessage" }) and not r.Verify.Folds({ status = "WARN", text = "x" })
@@ -14618,6 +14618,19 @@ do
     ok(src(id, "movement", "Zephyr") and src(id, "group_defensive", "Zephyr"), "classes: Evoker " .. id .. ": Zephyr is speed and a group defensive")
   end
   ok(not finding({ 1467 }, "No group movement-speed cooldown"), "classes: so an Evoker's group has a speed cooldown")
+
+  -- Mistweaver's Tiger's Lust is a talent like the other Monks'.
+  for _, id in ipairs({ 268, 269, 270 }) do ok(src(id, "freedom", "Tiger's Lust") and src(id, "freedom", "Tiger's Lust").talent, "classes: Monk " .. id .. ": Tiger's Lust is a talent") end
+
+  -- Demonology dispels Magic with its Imp Lord talent: an Imp would cost the Felguard, its kick.
+  local singe = src(266, "dispel_magic", "Singe Magic (Imp Lord)")
+  ok(singe and singe.talent and not singe.pet and #UD:GetSpec(266).caps.dispel_magic == 1, "classes: Demonology's Magic dispel is the Imp Lord's")
+  local cd, known = UD:Cooldown("Singe Magic (Imp Lord)", "dispel_magic", 266)
+  ok(cd == 15 and known and src(265, "dispel_magic", "Singe Magic (Imp)").pet, "classes: every 15 s; the other Warlocks still need the Imp out")
+
+  -- Paladin: Repentance left the game in 12.0.
+  for _, id in ipairs({ 65, 66, 70 }) do ok(not src(id, "stop", "Repentance") and src(id, "stop", "Hammer of Justice"), "classes: Paladin " .. id .. ": no Repentance") end
+  ok(UD:SpellID("Repentance") == nil, "classes: nor its icon")
 end
 
 -- 111. Data check: Altar of Fangs, Murder Row, Voidscar Arena, The Blinding Vale

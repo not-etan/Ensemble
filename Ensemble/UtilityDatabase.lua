@@ -191,7 +191,7 @@ UD.SPELL_IDS = {
   ["Paralysis"] = 115078, ["Ring of Peace"] = 116844, ["Life Cocoon"] = 116849,
   ["Blessing of Freedom"] = 1044, ["Blessing of Protection"] = 1022, ["Blessing of Sacrifice"] = 6940,
   ["Cleanse Toxins"] = 213644, ["Cleanse"] = 4987, ["Hammer of Justice"] = 853, ["Blinding Light"] = 115750,
-  ["Repentance"] = 20066, ["Intercession"] = 391054, ["Aura Mastery"] = 31821, ["Rebuke"] = 96231,
+  ["Intercession"] = 391054, ["Aura Mastery"] = 31821, ["Rebuke"] = 96231,
   ["Dispel Magic"] = 528, ["Mass Dispel"] = 32375, ["Psychic Scream"] = 8122, ["Mind Control"] = 605,
   ["Purify"] = 527, ["Improved Purify"] = 390632, ["Pain Suppression"] = 33206, ["Power Word: Barrier"] = 62618,
   ["Guardian Spirit"] = 47788, ["Holy Word: Chastise"] = 88625, ["Silence"] = 15487, ["Purify Disease"] = 213634,
@@ -229,7 +229,7 @@ UD.COOLDOWNS = {
   ["Cauterizing Flame"] = 60, ["Cleanse Spirit"] = 8, ["Cleanse Toxins"] = 8, ["Cleanse"] = 8, ["Detox"] = 8,
   ["Expunge"] = 8, ["Improved Purify"] = 8, ["Purify"] = 8, ["Mass Dispel"] = 120, ["Naturalize"] = 8,
   ["Nature's Cure"] = 8, ["Poison Cleansing Totem"] = 120, ["Purify Disease"] = 8, ["Purify Spirit"] = 8,
-  ["Remove Corruption"] = 8, ["Remove Curse"] = 8, ["Singe Magic (Imp)"] = 15,
+  ["Remove Corruption"] = 8, ["Remove Curse"] = 8, ["Singe Magic (Imp)"] = 15, ["Singe Magic (Imp Lord)"] = 15,
   -- purge / soothe
   ["Consume Magic"] = 10, ["Dispel Magic"] = 0, ["Purge"] = 0, ["Spellsteal"] = 0, ["Devour Magic (Felhunter)"] = 15, ["Devour Magic (Fel Ravager)"] = 15,
   ["Tranquilizing Shot"] = 10, ["Paralysis (Pressure Points)"] = 45, ["Oppressing Roar (Overawe)"] = 120, ["Shiv"] = 30, ["Soothe"] = 10,
@@ -493,8 +493,8 @@ local CLASSES = {
     },
     cc = {
       CC("Hammer of Justice", "stun", { stop = true }),
+      -- Repentance was removed in Midnight (12.0.0, Warcraft Wiki).
       CC("Blinding Light", "disorient", { aoe = true, stop = true, talent = true }),
-      CC("Repentance", "incapacitate", { stop = true, talent = true }),
     },
   },
   PRIEST = {
@@ -657,7 +657,8 @@ local SPECS = {
               dispel_poison = { A("Detox", CORE) },
               dispel_disease = { A("Detox", CORE) },
               external_defensive = { A("Life Cocoon", CORE) },
-              freedom = { A("Tiger's Lust") },   -- baseline for Mistweaver
+              -- Tiger's Lust is the class talent it is for every Monk: only Paralysis and Rising Sun
+              -- Kick are "learned by default" (Wowhead's 12.1.7 Mistweaver guide).
             } },
   -- Paladin
   [65] = { class = "PALADIN", name = "Holy",        role = "HEALER",  range = "ranged",
@@ -710,10 +711,13 @@ local SPECS = {
             } },
   -- Warlock. Demonology uses a Felguard: Axe Toss (a stun and interrupt) is its only kick. Since
   -- 12.0.5 Grimoire: Fel Ravager purges instead of interrupting, and "turns into Devour Magic
-  -- while on cooldown" (Blizzard's 12.0.5 notes); it's a choice with Grimoire: Imp Lord.
+  -- while on cooldown" (Blizzard's 12.0.5 notes); it's a choice with Grimoire: Imp Lord, which
+  -- "transforms into Singe Magic while on cooldown" (Warcraft Wiki; Icy Veins' 12.1.7 Mythic+ page
+  -- uses it too), so its Magic dispel doesn't cost the Felguard and its kick.
   [265] = { class = "WARLOCK", name = "Affliction",  role = "DAMAGER", range = "ranged" },
   [266] = { class = "WARLOCK", name = "Demonology",  role = "DAMAGER", range = "ranged",
             set = { interrupt = { A("Axe Toss (Felguard)", { pet = true }) },
+                    dispel_magic = { A("Singe Magic (Imp Lord)", TAL) },
                     purge = { A("Devour Magic (Fel Ravager)", TAL) } } },
   [267] = { class = "WARLOCK", name = "Destruction", role = "DAMAGER", range = "ranged" },
   -- Warrior
