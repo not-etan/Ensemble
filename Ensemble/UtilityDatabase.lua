@@ -9,7 +9,10 @@
 -- plus long-standing class kits. Patch 12.1.5 (October 13, 2026): Blizzard's patch notes and
 -- the hotfix thread change no tracked utility (Marksmanship's Unload was removed and
 -- Merithra's Blessing lasts 30s, neither tracked here). Patch 12.1.7 (December 1, 2026): its
--- notes have no class section and the hotfixes since November 6 change no class. Any entry
+-- notes have no class section and the hotfixes since November 6 change no class. On December 29,
+-- 2026 every spec was checked again in at least one current guide: Icy Veins' 12.1.7 Mythic+ pages
+-- (November 30) and Wowhead's "Abilities and Talents" pages (December 17; a few still at 12.1.0).
+-- An entry changed then names its source beside it. Any entry
 -- tagged `verify = true` is one the maintainer could not confirm for 12.1 -- check it
 -- against Warcraft Wiki / in-game tooltips and drop the flag once confirmed.
 --
@@ -271,7 +274,7 @@ end
 UD.BUFF_INFO = {}
 for _, b in ipairs(UD.BUFFS) do UD.BUFF_INFO[b.key] = b end
 
--- Primary stat per spec (Midnight assumptions; Devourer assumed Intellect - verify).
+-- Primary stat per spec (Devourer: "Intellect is your primary stat", Icy Veins, 12.1.7).
 local SPEC_STAT = {
   [250] = "str", [251] = "str", [252] = "str",
   [577] = "agi", [581] = "agi", [1480] = "int",
@@ -535,6 +538,9 @@ local CLASSES = {
       purge = { A("Purge", CORE) },                -- choice with Greater Purge (also a purge)
       dispel_curse = { A("Cleanse Spirit", CORE) },
       dispel_poison = { A("Poison Cleansing Totem", TAL) },  -- choice with Tremor Totem; 2 min
+      -- With Jet Stream (choice with Ascending Air) the totem also removes snares, but not roots
+      -- (Warcraft Wiki, Icy Veins' 12.1.7 Enhancement page). Not listed as a freedom: that would
+      -- show Bloodthorn Roots, Glacial Tomb and Rimeshatter as covered.
       movement = { A("Wind Rush Totem", TAL) },
     },
     cc = {
@@ -593,8 +599,9 @@ local SPECS = {
             -- talent"; Sigil of Silence replaces Sigil of Misery when it's taken.
             addCC = { CC("Sigil of Silence", "silence", { aoe = true, stop = true, talent = true }),
                       CC("Sigil of Chains", "knockback", { aoe = true, stop = true }) } },
-  -- Devourer (spec 1480, confirmed by /ens verify): Void Nova replaces Chaos Nova. Range and
-  -- primary stat aren't stated in the guide; ranged Intellect is assumed.
+  -- Devourer (spec 1480, confirmed by /ens verify): Void Nova replaces Chaos Nova. An Intellect
+  -- spec that Icy Veins calls mid-range, "mixing close range abilities and spells with a 25-yard
+  -- range" (12.1.7): ranged here.
   [1480] = { class = "DEMONHUNTER", name = "Devourer", role = "DAMAGER", range = "ranged",
              removeCC = { "Chaos Nova" },
              addCC = { CC("Void Nova", "stun", { aoe = true, stop = true, talent = true }) } },
