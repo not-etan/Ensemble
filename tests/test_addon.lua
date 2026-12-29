@@ -4906,7 +4906,8 @@ do
   for _, e in ipairs(bn) do ids[#ids + 1] = e.req.id .. (e.default and "" or "-") end
   ok(table.concat(ids, ",") == "DN_TOXIC_SPORES,DN_WINTERS_SHROUD,DN_GLACIAL_TORMENT,DN_FREEDOM", "Den of Nalorakk: 4 boss needs " .. table.concat(ids, ","))
   local va = FG:BossNeeds("VoidscarArena")
-  ok(#va == 1 and va[1].req.severity == "low" and not va[1].default, "Voidscar Arena's low freedom need starts unticked")
+  ok(#va == 2 and va[1].req.id == "VA_HULKING_CLAW" and va[1].default, "Voidscar Arena: 2 boss needs, Hulking Claw's Poison ticked")   -- 1.7.2 added it
+  ok(va[2].req.id == "VA_FREEDOM" and va[2].req.severity == "low" and not va[2].default, "Voidscar Arena's low freedom need starts unticked")
   local m = FG:Musts("DenOfNalorakk")
   ok(m.lust and #m.reqs == 4 and not m.custom, "musts default: Bloodlust and the 4 boss needs")
   local lbl, where
@@ -9799,6 +9800,54 @@ do
     "/ens report: no name difference for a spell listed by its caster: " .. tostring(line))
   EnsembleDB = nil
   ROSTER, LISTING, APPLICANTS, OWNED_KEY, OWNED_LEVEL = savedRoster, savedListing, savedApps, savedKey, savedLevel
+end
+-- Atroxus asks for a Poison dispel after Hulking Claw (11); Poison was already asked for in Voidscar Arena.
+do
+  EnsembleDB = nil
+  local e = boot()
+  local A, DD, UD, FG = e.Analysis, e.Dungeons, e.UD, e.FillGroup
+  local set, VOID = e.db.settings, "VoidscarArena"
+  local function comp(ids)
+    local m = {}
+    for i, id in ipairs(ids) do local p = UD:GetSpec(id); m[i] = { specID = id, classFile = p.class, role = p.role, label = "P" .. i } end
+    return m
+  end
+  local claw
+  for _, q in ipairs(DD.list[VOID].requirements) do if q.id == "VA_HULKING_CLAW" then claw = q end end
+  ok(#DD:Validate() == 0 and claw and claw.need == "dispel_poison" and claw.severity == "medium" and claw.minProviders == 1
+    and claw.source:find("Hulking Claw (Atroxus", 1, true), "Hulking Claw: a medium Poison dispel need")
+  local at = {}
+  for _, st in ipairs(e.Walkthrough:Build(VOID).steps) do
+    for _, q in ipairs(st.reqs) do if q.id == "VA_HULKING_CLAW" then at[#at + 1] = st.kind .. tostring(st.boss) end end
+  end
+  ok(table.concat(at, ",") == "boss2", "it shows at Atroxus only: " .. table.concat(at, ","))
+  local must
+  for _, x in ipairs(FG:Musts(VOID).rows) do if x.req.id == "VA_HULKING_CLAW" then must = x end end
+  local label, sub = FG:MustLabel(must)
+  ok(must.boss and must.on and label == "Poison dispel" and sub == "Hulking Claw, Atroxus", "a default Fill group must: " .. label .. " - " .. sub)
+  local unasked = A:UnaskedDispels(VOID, set)
+  ok(not unasked.dispel_poison and not unasked.dispel_magic and unasked.dispel_curse and unasked.dispel_disease,
+    "Voidscar Arena asks for Poison and Magic, not Curse or Disease")
+  -- Nobody dispels Poison: one MISSING need, high from Corrosive Essence, both casts under it.
+  local none = A:Analyze(comp({ 73, 257, 259, 63, 253 }), VOID, set, { keyLevel = 12 })
+  local row = A:Readiness(none, set).rows.dispel_poison
+  ok(row.status == "missing" and row.severity == "high" and #row.items == 2, "no Poison dispel: MISSING, high, for both casts")
+  -- With Corrosive Essence out of the picture the boss alone keeps it a gap.
+  local kept = DD.list[VOID].requirements
+  local less = {}
+  for _, q in ipairs(kept) do if q.id ~= "VA_CORROSIVE" then less[#less + 1] = q end end
+  DD.list[VOID].requirements = less
+  local alone = A:Readiness(A:Analyze(comp({ 73, 257, 259, 63, 253 }), VOID, set, { keyLevel = 12 }), set).rows.dispel_poison
+  DD.list[VOID].requirements = kept
+  ok(alone.status == "missing" and alone.severity == "medium", "asked for by Hulking Claw alone: still a gap")
+  -- One Poison dispeller covers the claw and gets it in the plan.
+  local one = A:Analyze(comp({ 73, 264, 259, 63, 253 }), VOID, set, { keyLevel = 12 })
+  local item, owner
+  for _, it in ipairs(one.dungeon.items) do if it.req.id == "VA_HULKING_CLAW" then item = it end end
+  for _, d in ipairs(e.Assignments:Build(one, set).dispels) do if d.req.id == "VA_HULKING_CLAW" then owner = d.primary and d.primary.index end end
+  ok(item.status == "covered" and owner == 2, "one Poison dispeller covers it, and the plan names them")
+  ok(A.Decorate(claw.source, claw.need, VOID):find("e:1222642:poison:Hulking Claw", 1, true), "it links to its spell, as a Poison")
+  EnsembleDB = nil
 end
 
 -- 96. Key level and assignments

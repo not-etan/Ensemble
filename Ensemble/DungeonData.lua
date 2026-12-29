@@ -38,7 +38,9 @@
 -- Blinding Vale) split out of the spare-kick row the same way (Method: "Keep an interrupt rotation
 -- on Kezkitt's random target Light Bolt"; Icy Veins: interrupt it when possible). Method links it
 -- as its own spell, apart from the Radiant Spellsower's Light Bolt in the trash ("use spare
--- interrupts"), which stays in BV_SPARE.
+-- interrupts"), which stays in BV_SPARE. New VA_HULKING_CLAW: the Poison Atroxus's Hulking Claw
+-- leaves on the tank, medium (Icy Veins: the healer can dispel the follow-up Poison effect; Method
+-- names the tank buster without the Poison).
 --
 -- Hotfix cross-check (October 12, 2026): every Blizzard hotfix post from 12.1.0's release
 -- (August 11) through October 6, read via Wowhead's blue tracker / Blizzard's hotfix page
@@ -296,6 +298,7 @@ DD.SPELL_IDS = {
   ["Mending Void"] = 1310324, ["Bolster"] = 1310319, ["Feral Rage"] = 1249661, ["Bloodsurge"] = 1254826,
   ["Savage Leap"] = 1267894, ["Rip And Slice"] = 1311778, ["Shred Defense"] = 1233535, ["Head Bash"] = 1245186,
   ["Brutalize"] = 1300243, ["Gravitic Orbs"] = 1223298, ["Shell Guard"] = 1250021,
+  ["Hulking Claw"] = 1222642,
   -- (second pass) Altar of Fangs
   ["Piercing Hiss"] = 1294557, ["Mass Envenom"] = 1307567, ["Evolve"] = 1306385, ["Dismember"] = 1306911,
   ["Noxious Spray"] = 1294934,
@@ -532,6 +535,8 @@ add("VoidscarArena", {
       source = "Corrosive Essence (debuffs 3 players)",
       note = "Poison dispels or defensives; the right-hand path is recommended only with multiple Poison dispels.",
       confidence = V },
+    { id = "VA_HULKING_CLAW", note = "Tank-buster that leaves a Poison; dispel it off the tank.", need = "dispel_poison", severity = "medium", minProviders = 1,
+      source = "Hulking Claw (Atroxus, Poison on the tank)", confidence = V },
     { id = "VA_LAVA_BOLT", need = "interrupt", severity = "medium", minProviders = 2,
       source = "Lava Bolt", note = "Spare interrupts.", confidence = V },
     { id = "VA_MELT_ARMOR", need = "dispel_magic", alt = { "external_defensive" }, category = "tank",

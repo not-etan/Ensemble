@@ -153,7 +153,7 @@ BD.list.VoidscarArena = {
     L("TANK", "Defensive for Void Blast; don't land in puddles."),
     L("HEAL", "Cooldown for Dark Bloom; heal Nether Dash targets."),
   } },
-  { name = "Atroxus", reqs = {}, lines = {
+  { name = "Atroxus", reqs = { "VA_HULKING_CLAW" }, lines = {
     L("ALL", "Stay close to the boss; sidestep Noxious Breath."),
     L("ALL", "Avoid Poison Splash pools."),
     L("TANK", "Kite the Toxic Creeper; defensive for Hulking Claw."),
