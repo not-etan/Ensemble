@@ -9279,8 +9279,50 @@ end
 -- (slot 93 end)
 
 -- 94. Class data: cooldowns per spec
--- (slot 94 start)
--- (slot 94 end)
+-- /ens report never shows another player's words: no listing title, no name, no note or comment,
+-- whatever field the game puts it in (it used to print one stranger's listing title).
+do
+  EnsembleDB = nil
+  local e = boot()
+  local V = e.Verify
+  local oldRoster, oldApps, oldListing = ROSTER, APPLICANTS, LISTING
+  local oldInfo, oldPI, oldRes, oldMember = C_LFGList.GetSearchResultInfo, C_LFGList.GetSearchResultPlayerInfo,
+    C_LFGList.GetSearchResults, C_LFGList.GetApplicantMemberInfo
+  ROSTER = { player = { guid = "P", name = "Me", class = "WARRIOR", spec = 73, role = "TANK" } }
+  LISTING = "Temple of Sethraliss (Mythic Keystone)"
+  APPLICANTS = { [7] = { { name = "Secretname-Realm", class = "SHAMAN", role = "DAMAGER", spec = 262 } } }
+  -- A later patch could add a text return (a comment, say) after the ones known today.
+  C_LFGList.GetApplicantMemberInfo = function(...)
+    local t = { oldMember(...) }
+    t[18] = "whisper Hiddenalt first"
+    return unpack(t, 1, 18)
+  end
+  C_LFGList.GetSearchResults = function() return 1, { 61 } end
+  C_LFGList.GetSearchResultInfo = function() return { activityIDs = { 9001 }, numMembers = 1,
+    name = "+12 with Strangerboss", comment = "Commentguy only", leaderName = "Leadername-Realm" } end
+  C_LFGList.GetSearchResultPlayerInfo = function() return { classFilename = "PALADIN", className = "Paladin", specName = "Holy",
+    assignedRole = "HEALER", level = 90, isLeader = true, name = "Membername-Realm", note = "Notetext here", lfgRoles = {} } end
+  local rep = e.Report:Build()
+  local full = V:Build()
+  C_LFGList.GetSearchResultInfo, C_LFGList.GetSearchResultPlayerInfo, C_LFGList.GetSearchResults, C_LFGList.GetApplicantMemberInfo =
+    oldInfo, oldPI, oldRes, oldMember
+  ROSTER, APPLICANTS, LISTING = oldRoster, oldApps, oldListing
+  for _, w in ipairs({ "Strangerboss", "Commentguy", "Leadername", "Membername", "Notetext", "Secretname", "Hiddenalt" }) do
+    ok(not rep:find(w, 1, true) and not full:find(w, 1, true), "9d: /ens report leaves out another player's text: " .. w)
+  end
+  ok(rep:find("first readable title: 21 characters (left out of the report)", 1, true), "9d: a readable title is reported by its length only")
+  ok(full:find("first member fields: assignedRole=HEALER, classFilename=PALADIN, className=Paladin, isLeader=true, level=90, lfgRoles=<table>, name=<name>, note=<text>, specName=Holy", 1, true),
+    "9d: the member's fields, classes, specs and roles still show")
+  ok(full:find("first applicant returns: <name> | SHAMAN | SHAMAN | 90 |", 1, true) and full:find("| 262 | false | <text>", 1, true),
+    "9d: the applicant's class, numbers and spec still show, an unknown text doesn't")
+  local oldSecret = issecretvalue
+  issecretvalue = function(v) return v == "hush" end
+  ok(V.SafeValue("hush", "specName") == "<hidden>", "9d: a hidden value isn't touched")
+  issecretvalue = oldSecret
+  ok(V.SafeValue(nil) == "nil" and V.SafeValue(3) == "3" and V.SafeValue("Elemental") == "Elemental" and V.SafeValue("Bob") == "<text>",
+    "9d: numbers and known words pass, anything else doesn't")
+  EnsembleDB = nil
+end
 
 -- 95. Dungeon needs: dispels nothing asks for
 -- (slot 95 start)

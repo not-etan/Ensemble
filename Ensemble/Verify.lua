@@ -22,6 +22,39 @@ function Verify.IsNameField(k)
     or l:find("activity", 1, true) or l:find("map", 1, true) or l:find("zone", 1, true))
 end
 
+-- A class, spec or role as the game writes it: the only text from another player's data that a
+-- report may show.
+local function KitWord(s)
+  if s == "" or s == "TANK" or s == "HEALER" or s == "DAMAGER" or s == "NONE" then return true end
+  for classFile, c in pairs(ns.UD.classes) do
+    if s == classFile or s == c.name or s == ns.UD:ClassName(classFile) then return true end
+  end
+  for id, p in pairs(ns.UD.specs) do
+    if s == p.name or s == ns.UD:SpecName(id) then return true end
+  end
+  return false
+end
+
+-- One value of another player's data (an applicant, a listing's member) for a line that's pasted
+-- in public. Numbers and yes/no print as they are; text prints only when it's a class, a spec or
+-- a role (by its field name `k`, or by the text itself). A name, a listing title, a note or a
+-- comment never prints, whatever field a later patch puts it in.
+function Verify.SafeValue(v, k)
+  if v ~= nil and issecretvalue then
+    local ok, secret = pcall(issecretvalue, v)
+    if not ok or secret then return "<hidden>" end
+  end
+  local t = type(v)
+  if t == "nil" or t == "number" or t == "boolean" then return tostring(v) end
+  if t ~= "string" then return "<" .. t .. ">" end
+  if k ~= nil then
+    if Verify.IsNameField(k) then return "<name>" end
+    local l = tostring(k):lower()
+    if l:find("spec", 1, true) or l:find("class", 1, true) or l:find("role", 1, true) then return v end
+  end
+  return KitWord(v) and v or "<text>"
+end
+
 local lines, counts, sections
 local function Util_Count(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
 
@@ -554,7 +587,7 @@ local function CheckGroupFinder()
         if total == 1 then
           -- The first return is the applicant's name: never in a report people paste in public.
           local shown = { "<name>" }
-          for i = 3, #res do shown[#shown + 1] = tostring(res[i]) end
+          for i = 3, #res do shown[#shown + 1] = Verify.SafeValue(res[i]) end
           Note("first applicant returns: " .. table.concat(shown, " | "))
         end
       end
@@ -791,9 +824,10 @@ local function CheckSearch()
       elseif type(nm) == "string" and nm:find("|K", 1, true) then titleCoded = titleCoded + 1
       else
         titleText = titleText + 1
-        -- One sample, escaped, so the report shows what a "readable" title looks like.
+        -- A listing's title is another player's text: its length only, never the words (it can
+        -- hold a name).
         if titleText == 1 then
-          Note(string.format("sample title (%d chars): %s", #nm, (nm:sub(1, 40):gsub("|", "||"))))
+          Note(string.format("first readable title: %d characters (left out of the report)", #nm))
         end
       end
     end
@@ -806,7 +840,7 @@ local function CheckSearch()
       local okP, info = pcall(C_LFGList.GetSearchResultPlayerInfo, id, 1)
       if okP and type(info) == "table" then
         local keys = {}
-        for k, v in pairs(info) do keys[#keys + 1] = tostring(k) .. "=" .. (Verify.IsNameField(k) and "<name>" or tostring(v)) end
+        for k, v in pairs(info) do keys[#keys + 1] = tostring(k) .. "=" .. Verify.SafeValue(v, k) end
         table.sort(keys)
         Note("first member fields: " .. table.concat(keys, ", "))
         firstShown = true
