@@ -580,6 +580,14 @@ local function ApplicantProvides(providers)
   return false
 end
 
+-- The picked dungeon doesn't ask for this need: a dispel none of its rows takes, or a need nobody
+-- in the group brings that no row asks for or takes as another answer.
+local function NotAsked(ctx, key)
+  if ctx.base.unasked[key] then return true end
+  local row = ctx.baseReady.rows[key]
+  return ctx.base.dungeon and not ctx.base.dungeon.unknown and row and row.status == "none" and not row.altFor or false
+end
+
 local function ShortSource(src)
   if not src then return "" end
   return (src:gsub("%s*%(.-%)", ""))
@@ -767,8 +775,8 @@ function Fit:Evaluate(ctx, group)
     local before, now = base.caps[key] or {}, after.caps[key] or {}
     if ApplicantProvides(now) then
       local label = UD:CapLabel(key)
-      if after.unasked[key] then
-        -- A dispel nothing in this dungeon asks for: listed, never a reason to invite.
+      if NotAsked(ctx, key) then
+        -- Nothing in this dungeon asks for it: listed, never a reason to invite.
         if #before == 0 then
           ev.complements[#ev.complements + 1] = { weight = 0, cap = key, text = "Adds " .. label .. " (nothing here asks for it)" }
         end
@@ -1201,7 +1209,7 @@ function Fit:Compare(ctx, a, b)
   for _, key in ipairs(KEY_CAPS) do
     local before = ctx.base.caps[key] or {}
     local pa, pb = ApplicantProvides(a.after.caps[key]), ApplicantProvides(b.after.caps[key])
-    local unasked, label = ctx.base.unasked[key], nil
+    local unasked, label = NotAsked(ctx, key), nil
     if #before == 0 then label = UD:CapLabel(key)
     elseif #before == 1 and BACKUP_CAPS[key] and not unasked then label = "second " .. UD:CapLabel(key) end
     if label and (pa or pb) then
