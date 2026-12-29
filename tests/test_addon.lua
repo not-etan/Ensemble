@@ -10100,13 +10100,20 @@ do
   ok(names() == "Zed" and row().manual, "5: Zed is back: it counts again")
   -- The boss window names who is here now, also when only the player changed, not the spec.
   AS:ClearOverrides(); RunTimers()
-  party(zed, cara, dan)
-  BC:Plan("KingsRest")
-  party(bob, cara, dan)
-  local bossPlan = BC:Plan("KingsRest")
-  local stale = false
-  for _, l in ipairs(bossPlan.labels) do if l == "Zed" then stale = true end end
-  ok(not stale, "5: the boss window's plan never keeps the name of someone who left")
+  party(abe, cara, dan)
+  ok(BC:Plan("KingsRest").labels[3] == "Abe", "5: Abe's place in the plan")
+  party(bob, cara, dan)   -- the same place, the same spec
+  ok(BC:Plan("KingsRest").labels[3] == "Bob", "5: the boss window's plan never keeps the name of someone who left: " .. tostring(BC:Plan("KingsRest").labels[3]))
+
+  -- The game hides both Shamans' names but not their GUIDs: still Zed.
+  party(bob, cara, zed)
+  pickKick("Zed")
+  issecretvalue = function(v) return v == "Bob" or v == "Zed" end
+  party(abe, bob, zed)
+  local hidden = UI.cp.lastAnalysis.members[row().kickers[1].index]
+  ok(row().manual and hidden.guid == "G-zed" and hidden.full == nil, "5: found by GUID when the name is hidden")
+  issecretvalue = saved[6]
+  AS:ClearOverrides(); RunTimers()
 
   -- A rotation keeps its order; a spec change ends it; a menu opened before a change still means the player it named.
   party(bob, cara, zed)
@@ -10194,6 +10201,9 @@ do
   ok(row().manual and row().kickers[1].index == 3, "5: a saved player moved to another slot keeps it")
   ns5.db.currentPeople[3] = false; UI:Refresh()
   ok(not row().manual, "5: another Fire Mage in that slot doesn't get it")
+  ns5.db.currentComp, ns5.db.currentPeople = { 73, 257, 263, 63, 263 }, { false, false, false, false, false }
+  UI:Refresh()
+  ok(not row().manual, "5: not in the slot it was made in either, without Cara")
   UI:SetCompMode("party"); UI:SetTab("plan"); T:Rescan(); RunTimers()
   ok(names() == "Cara" and row().manual, "5: planned for Cara, and Cara is in the party: " .. names())
   items = UI:OpenAssignMenu(nil, row())
