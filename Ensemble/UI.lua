@@ -6933,7 +6933,7 @@ function UI:RefreshHistory()
   for ri = 1, shown do
     local run = list[ri]
     local d = run.key and DD.list[run.key]
-    local name = d and self:DungeonLabel(run.key, 16) or ("Unknown dungeon (map " .. tostring(run.mapID) .. ")")
+    local name = d and self:DungeonLabel(run.key, 16) or ("Unknown dungeon" .. (run.mapID and (" (map " .. run.mapID .. ")") or ""))
     local upgrade = (run.result == "timed" and run.upgrade and run.upgrade > 0) and (" " .. HEX.good .. "+" .. run.upgrade .. "|r") or ""
     L:Add(name .. "  " .. HEX.text .. "+" .. tostring(run.level or "?") .. "|r   " .. (RESULT_TAG[run == away and "away" or run.result] or RESULT_TAG.abandoned) .. upgrade,
       { size = 12, gap = 1 })

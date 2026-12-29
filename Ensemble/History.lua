@@ -463,8 +463,10 @@ function H:SameKey(run)
   return t + H.CLOCK_SLACK >= Now() - run.started
 end
 
-local function Begin(at)
-  local mapID = ActiveMap()
+-- eventMap: the challenge map that came with the start event, for when the game doesn't show its
+-- active key yet.
+local function Begin(at, eventMap)
+  local mapID = ActiveMap() or (type(eventMap) == "number" and eventMap > 0 and eventMap) or nil
   local key = mapID and ns.Dungeons:KeyForChallengeMap(mapID)
   local level, affixes = ActiveKeystone()
   ns.db.activeRun = {
@@ -517,7 +519,7 @@ local function Record(run, result, info)
   ns:Fire("HISTORY_CHANGED")
 end
 
-function H:OnStart()
+function H:OnStart(eventMap)
   local run = OnRecord()
   if run and ActiveMap() and self:SameKey(run) ~= false then
     -- The dungeon and level of the key on record: a second key there, or the game announcing the
@@ -528,7 +530,7 @@ function H:OnStart()
     return
   end
   if run then Record(run, "abandoned") end
-  if Enabled() then Begin() end
+  if Enabled() then Begin(nil, eventMap) end
 end
 
 -- The key on record is over: completed, or the group voted to abandon it.
@@ -693,7 +695,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5, a6)
     if window then pcall(BC.SyncObjectives, BC, list) end
   elseif event == "ENCOUNTER_END" then
     if ns.db.activeRun then pcall(H.OnEncounterEnd, H, Plain(a1), Plain(a2), Plain(a5), a6) end
-  elseif event == "CHALLENGE_MODE_START" then H:OnStart()
+  elseif event == "CHALLENGE_MODE_START" then H:OnStart(Plain(a1))
   elseif event == "CHALLENGE_MODE_COMPLETED" then H:OnCompleted()
   elseif event == "CHALLENGE_MODE_DEATH_COUNT_UPDATED" then
     if ns.db.activeRun then ReadDeaths(ns.db.activeRun) end
