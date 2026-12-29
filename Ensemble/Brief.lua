@@ -41,7 +41,8 @@ end
 
 local function Entry(row, extra)
   local AS = ns.Assignments
-  local e = { req = row.req, cast = row.cast, mob = AS.MobName(row.req), severity = row.severity, big = BIG[row.severity] or false, row = row }
+  local all = AS.AllCasts(row.req)   -- two casts, two mobs: the hover says which is whose
+  local e = { req = row.req, cast = all or row.cast, mob = not all and AS.MobName(row.req) or nil, severity = row.severity, big = BIG[row.severity] or false, row = row }
   for k, v in pairs(extra or {}) do e[k] = v end
   return e
 end
@@ -121,7 +122,7 @@ function Brief:Build(dk, r, plan)
       elseif BIG[row.severity] then
         -- A big kick that isn't yours is still worth knowing: who takes it, and whether you
         -- could cover it (1.7.0 review, R3: it used to be only in the "+ N more" count).
-        local names = AS:OwnerNames({ kind = "kick", row = row })
+        local names = AS:OwnerWords({ kind = "kick", row = row })
         local why
         if AS.StopsInstead(row) then
           why = "Nobody here can kick it; " .. names .. " stop" .. (#row.stoppers == 1 and "s" or "") .. " it instead."
@@ -156,7 +157,7 @@ function Brief:Build(dk, r, plan)
       local can = #(UD:Sources(m.profile, row.key, Settings()) or {}) > 0
       local verb = (row.type == "Purge" and "a purge") or (row.type == "Soothe" and "a soothe") or ("a " .. row.type .. " dispel")
       local who = row.primary and (AS.ShortName(row.primary.label) .. " takes it.")
-        or (AS.StopsInstead(row) and ("Nobody here can remove it; " .. AS:OwnerNames({ kind = "dispel", row = row }) .. " stop" .. (#row.stoppers == 1 and "s" or "") .. " it instead."))
+        or (AS.StopsInstead(row) and ("Nobody here can remove it; " .. AS:OwnerWords({ kind = "dispel", row = row }) .. " stop" .. (#row.stoppers == 1 and "s" or "") .. " it instead."))
         or "Nobody here can: use defensives."
       if solo then who = can and "" or "Bring someone who can, or use defensives." end
       b.notYours[#b.notYours + 1] = Entry(row, { type = row.type,
@@ -193,7 +194,7 @@ function Brief:Build(dk, r, plan)
         local e = Entry(row, { aoe = req.need == "aoe_stop" })
         if e.big then b.stop.mine[#b.stop.mine + 1] = e else b.stop.also[#b.stop.also + 1] = e end
       elseif BIG[row.severity] then
-        local names = AS:OwnerNames({ kind = "other", row = row })
+        local names = AS:OwnerWords({ kind = "other", row = row })
         b.notYours[#b.notYours + 1] = Entry(row, { why = "Needs " .. (req.need == "aoe_stop" and "an AoE stop" or "a stop") .. "; your spec has none."
           .. (names and (" Covered by " .. names .. ".") or " Nobody here has one.") })
       end
@@ -202,7 +203,7 @@ function Brief:Build(dk, r, plan)
       if mine then
         b.notYours[#b.notYours + 1] = Entry(row, { yours = true, why = "You can answer it (" .. label .. ")." })
       else
-        local names = AS:OwnerNames({ kind = "other", row = row })
+        local names = AS:OwnerWords({ kind = "other", row = row })
         b.notYours[#b.notYours + 1] = Entry(row, { why = "Needs " .. label .. "." .. (names and (" Covered by " .. names .. ".") or (solo and "" or " Nobody here has it.")) })
       end
     elseif mine then
@@ -210,7 +211,8 @@ function Brief:Build(dk, r, plan)
     end
   end
   SortEntries(b.stop.mine); SortEntries(b.stop.also); SortEntries(b.defense.mine); SortEntries(b.notYours); SortEntries(b.answer)
-  b.defense.label = m.role == "TANK" and "tank busters" or "tank busters: heal through them or use an external"
+  b.defense.label = m.role == "TANK" and (b.defense.count == 1 and "tank buster" or "tank busters")
+    or ("heal through " .. (b.defense.count == 1 and "it" or "them") .. " or use an external")
 
   -- What the brief doesn't spell out: the medium and low rows that aren't yours. Every
   -- critical and high row is listed above (yours, a backup, a stop, or "not yours"), so the

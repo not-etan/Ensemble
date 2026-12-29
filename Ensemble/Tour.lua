@@ -46,8 +46,8 @@ end
 Tour.STEPS = {
   { tab = "composition", title = "Composition: who should we bring?",
     target = function() return cp().slotRows[1], cp().slotRows[#cp().slotRows] end,
-    text = "Pick the dungeon at the top (Auto follows your keystone, your listing or the dungeon you're in). Click a slot to try a spec; in a party, the slots show your real group. The strip says whether the group is ready; beside it is only what's missing, in plain words, with who brings it. Essentials / Everything (top right, on this tab, Dungeon and Plan) switches to every need, who covers it and why.",
-    everything = "Pick the dungeon at the top (Auto follows your keystone, your listing or the dungeon you're in). Click a slot to try a spec; in a party, the slots show your real group. The strip says whether the group is ready; beside it is every need, who covers it and why. Essentials / Everything (top right, on this tab, Dungeon and Plan) switches to only what's missing, in plain words, with who brings it." },
+    text = "Pick the dungeon at the top (Auto follows your listing or the dungeon you're in; while you plan alone, your keystone). Click a slot to try a spec; in a party, the slots show your real group. The strip says whether the group is ready; beside it is only what's missing, in plain words, with who brings it. Essentials / Everything (top right, on this tab, Dungeon and Plan) switches to every need, who covers it and why.",
+    everything = "Pick the dungeon at the top (Auto follows your listing or the dungeon you're in; while you plan alone, your keystone). Click a slot to try a spec; in a party, the slots show your real group. The strip says whether the group is ready; beside it is every need, who covers it and why. Essentials / Everything (top right, on this tab, Dungeon and Plan) switches to only what's missing, in plain words, with who brings it." },
   { tab = "applicants", title = "Applicants: who's applying?",
     target = function() return UI.ap and UI.ap.left end,
     text = "While you host a key, each applicant is rated on what they add to your group and their experience in this dungeon (\"Why 78?\" shows how). Fill group finds a full group that covers the key and invites it when you click; Reserve a slot holds a spot for a friend. When you apply instead, the Group Finder's listings show how well you fit each group." },
@@ -253,6 +253,8 @@ function Tour:KeepPlace()
   if self.navigating or self.starting then return end
   local s = self:IsActive() and (self.steps or self.STEPS)[self.step]
   if not (s and Shown(self.frame)) then return end
+  -- The step says what the page shows: Essentials or Everything may have been picked meanwhile.
+  self.frame.body:SetText(s.everything and not UI:IsEssentials(s.tab) and s.everything or s.text)
   local first, last = s.target()
   self:PlaceCallout(self.frame, first, last, UI.frame)
 end

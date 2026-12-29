@@ -2247,17 +2247,17 @@ do
       if l:find("Guardian Spirit", 1, true) then defLine = l else curseLine = l end
     elseif l:find("Guardian Spirit", 1, true) then playerHasDef = true end
   end
-  ok(defLine and defLine:find("Bleed (Cutpurse)", 1, true) and defLine:find(": use defensives (", 1, true) and not playerHasDef,
+  ok(defLine and defLine:find("Bleed (Cutpurse / Glaive Toss / Sharp Nail / Flay)", 1, true) and defLine:find(": use defensives (", 1, true) and not playerHasDef,
     "defensives named in the group line, not as a job: " .. tostring(defLine))
-  ok(curseLine == "Nobody can remove Curse (Curse of Doom), and nobody has a defensive for it.",
+  ok(curseLine == "Nobody can remove Curse (Curse of Doom), and nobody has an external defensive for it: use your own.",
     "a cast with no defensive gets its own line: " .. tostring(curseLine))
   -- With no defensive for it, the line says so instead of "use defensives".
   local saved = {}
   for i, row in ipairs(mr.dispels) do saved[i] = row.defensives; row.defensives = nil end
   local noDef
   for _, l in ipairs(nsF.Assignments:ChatLines(mr, "Murder Row", "full")) do if l:find("^Nobody can remove") then noDef = l end end
-  ok(noDef and not noDef:find("use defensives", 1, true) and noDef:find("Bleed (Cutpurse)", 1, true) and noDef:find("Curse (Curse of Doom)", 1, true)
-    and noDef:find("nobody has a defensive for them.", 1, true),
+  ok(noDef and not noDef:find("use defensives", 1, true) and noDef:find("Bleed (Cutpurse / Glaive Toss / Sharp Nail / Flay)", 1, true) and noDef:find("Curse (Curse of Doom)", 1, true)
+    and noDef:find("nobody has an external defensive for them: use your own.", 1, true),
     "no defensive in the group: said plainly: " .. tostring(noDef))
   for i, row in ipairs(mr.dispels) do row.defensives = saved[i] end
   ok(nsF.Assignments:Priority(mr) ~= nil and mrl:find("Kick first if two cast at once:", 1, true), "priority line")
@@ -3456,7 +3456,9 @@ do
           sawStakes = true
           local spread = ev.best - ev.worst
           local rel = spread > 1e-6 and math.min(1, math.max(0, (ev.gain - ev.worst) / spread)) or 0.5
-          if st.value ~= ev.fitScore or st.value ~= math.floor(ev.stakes * rel * 100 + (1 - ev.stakes) * 70 + 0.5)
+          -- Both shares are whole percents, as printed.
+          local p, w = math.floor(rel * 100 + 0.5), math.floor(ev.stakes * 100 + 0.5)
+          if st.value ~= ev.fitScore or st.value ~= math.floor((w * p + (100 - w) * 70) / 100 + 0.5)
              or not st.text:find("= " .. st.value .. ".", 1, true) or ev.stakes >= 1 then
             bad = bad + 1; print("  stakes " .. label)
           end
@@ -5094,7 +5096,7 @@ do
   -- The band opens the Fill plan.
   ap.band:Click(); RunTimers()
   local function detail() local t = {} for i = 1, ap.detail.used do t[#t + 1] = ap.detail.pool[i]:GetText() end return table.concat(t, "\n") end
-  ok(ap.detailTitle:GetText() == "FILL PLAN" and detail():find("4 invites, sent together with one click", 1, true)
+  ok(ap.detailTitle:GetText() == "FILL PLAN" and detail():find("4 players, invited together with one click", 1, true)
     and detail():find("WHY THIS GROUP", 1, true) and detail():find("(you)", 1, true) and detail():find("SKIPPED (1)", 1, true)
     and detail():find("Ensemble only invites when you click.", 1, true), "Fill plan: the group, why, who was skipped, the invite rule")
   ap.cards[1]:Click(); RunTimers()
@@ -5105,7 +5107,7 @@ do
   ok(FG:InviteMode() == "all", "first fill on a build: one click for the whole plan")
   PRINTED = ""
   ap.band.fill:Click()
-  ok(#invited == 4 and FG.lastFill.sent == 4 and PRINTED:find("Invited 4 of 4.", 1, true), "Fill group: four invites from one click")
+  ok(#invited == 4 and FG.lastFill.sent == 4 and PRINTED:find("Invited 4 of 4 players.", 1, true), "Fill group: four invites from one click")
   ok(FG:LastFillText():find("4 of 4 invites sent", 1, true), "the last fill is recorded for /ens verify")
   -- The game took only the first one: from now on, one per click on this build.
   APPLICANT_STATUS = { [invited[1]] = "invited" }
@@ -8414,7 +8416,7 @@ do
   for _, st in ipairs(WT:Build(TOS).steps) do
     for _, q in ipairs(st.reqs) do rows = rows + 1; if not st.also[q.id] then full = full + 1 end end
   end
-  ok(rows == 22 and full == 16, "D1: Temple of Sethraliss prints 22 need rows for 16 needs; each need is first shown once (" .. rows .. " / " .. full .. ")")
+  ok(rows == 24 and full == 16, "D1: Temple of Sethraliss prints 24 need rows for 16 needs; each need is first shown once (" .. rows .. " / " .. full .. ")")
   ok(not step("trash", 1).also.TOS_LIGHTNING_BOLT and step("trash", 3).also.TOS_LIGHTNING_BOLT and step("boss", 4).also.TOS_FLAME_SHOCK,
     "D1: a later section marks a need an earlier one already showed")
   ok(WT:HideRow(TOS, "TOS_ACCUMULATE", 3) and fired == 1 and not has(step("trash", 3), "TOS_ACCUMULATE")
@@ -8526,7 +8528,7 @@ do
     "verdict strip: " .. clean(cp.sumTitle:GetText()) .. " / " .. clean(cp.sumRisks:GetText()))
   ok(cp.sumRight:IsShown() and clean(cp.sumRight:GetText()) == " 14 of 17 needs covered\n1 slot open" and not cp.chipBar:IsShown() and not cp.riskBtn:IsShown(),
     "verdict strip: how much is covered and the open slots on the right, no chips")
-  ok(cp.midTitle:GetText() == "WHAT THIS GROUP IS MISSING (3)" and not cp.expandBtn:IsShown() and cp.viewSwitch.btns.essentials.active and not cp.viewSwitch.btns.everything.active,
+  ok(cp.midTitle:GetText() == "WHAT'S MISSING (2) AND THIN (1)" and not cp.expandBtn:IsShown() and cp.viewSwitch.btns.essentials.active and not cp.viewSwitch.btns.everything.active,
     "the right panel is titled by what's missing; the switch shows Essentials")
   local needs = dump(cp.ready)
   ok(needs:find("MISSING  Battle resurrection  HIGH", 1, true) and needs:find("Nobody here has it. Brings a dead player back during combat. Brings it: Death Knight, Druid, Paladin, Warlock.", 1, true)
@@ -8571,11 +8573,11 @@ do
   ok(own and own.tip:find("1st Vengeance Demon Hunter - Disrupt 15s", 1, true) and own.tip:find("Click to choose who takes it.", 1, true), "the exact order and cooldowns are on hover; clicking changes who takes it")
   button(pl.list, "+ 9 more assignments"):Click(); RunTimers()
   ok(dump(pl.list):find("MEDIUM  Dispel (Curse)   Addle Mind (Faithless Subjugator)", 1, true) and dump(pl.list):find("- 9 more assignments", 1, true), "+ N more opens the rest with who takes each")
-  ok(mine:find("As Vengeance Demon Hunter.", 1, true) and mine:find("Yours to kick (Disrupt)\n", 1, true) and mine:find("Essence Disruption Temple Disruptor  with Ret Paladin", 1, true)
+  ok(mine:find("For Vengeance Demon Hunter.", 1, true) and mine:find("Yours to kick (Disrupt)\n", 1, true) and mine:find("Essence Disruption Temple Disruptor  with Ret Paladin", 1, true)
     and mine:find("Flame Shock Twisted Hexxer  with Fire Mage", 1, true) and mine:find("Backup on Lightning Bolt, Venom Bolt.", 1, true) and mine:find("Your defensives (4 tank busters)", 1, true) and mine:find("BLOODLUST", 1, true)
-    and select(2, mine:gsub("1st of 2", "")) == 1 and mine:find("The exact order is under Everything.", 1, true), "Your plan: yours, who shares each, backups; the Bloodlust plan under it:\n" .. mine)
+    and not mine:find("1st of 2", 1, true) and mine:find("The exact order is under Everything.", 1, true), "Your plan: yours, who shares each, backups; the Bloodlust plan under it:\n" .. mine)
   ok(pl.postEssBtn:IsEnabled() and pl.postEssBtn.text:GetText() == "Post essentials" and pl.postEssBtn.tooltip:find("KICK Flame Shock + Poison Spit: Vengeance Demon Hunter, Fire Mage", 1, true)
-    and pl.postCount:GetText() == "8 lines in party chat" and pl.postPlanBtn.text:GetText() == "Post everything" and pl.postGapsBtn:IsEnabled(),
+    and pl.postCount:GetText() == "8 lines (essentials)" and pl.postPlanBtn.text:GetText() == "Post everything" and pl.postGapsBtn:IsEnabled(),
     "three post buttons; the default one previews its text and says how long it is")
   ROSTER.party1 = { guid = "H", name = "Hal", class = "SHAMAN", role = "HEALER" }
   SENT = {}
@@ -8603,7 +8605,7 @@ do
   U:SetPrimerPick(TOS); U:Refresh(); RunTimers()
   local pp = U.pp
   ok(pp.roleBtns.YOU.text:GetText() == "You: Tank" and pp.roleBtns.YOU.active and not pp.roleBtns.ALL.active and pp.viewSwitch.btns.essentials.active
-    and clean(pp.walkTitle:GetText()) == "WALKTHROUGH for tank, in the order you meet it" or clean(pp.walkTitle:GetText()) == "Walkthrough for tank, in the order you meet it",
+    and clean(pp.walkTitle:GetText()) == "WALKTHROUGH for tanks, in the order you meet it" or clean(pp.walkTitle:GetText()) == "Walkthrough for tanks, in the order you meet it",
     "the role filter starts on You (your spec's role): " .. clean(pp.walkTitle:GetText()))
   local brief, walk = dump(pp.brief), dump(pp.asks)
   ok(clean(pp.briefTitle:GetText()):find("VENG DEMON HUNTER", 1, true) and brief:find("Kick (Disrupt)\nFirst:  Essence Disruption Temple Disruptor", 1, true)
@@ -8614,7 +8616,7 @@ do
     "Essentials: the critical and high rows, one line each, the rest counted and named:\n" .. walk)
   ok(walk:find("TRASH BEFORE GALVAZZT\nHIGH  Purge   Accumulate Charge (Agitated Nimbus)\nCRITICAL  Magic dispel   Imbued Conduction (Imbued Stormcaller)  (not your role's, but know it)\nDispel every one or it stuns on expiry.", 1, true)
     and walk:find("Also here: Lightning Bolt (kick)", 1, true), "a critical row shows for every role; a need already shown is named on Also here")
-  ok(not walk:find("Random-target bolt", 1, true) and walk:find("> Edit this section", 1, true) and walk:find("other roles: 2", 1, true),
+  ok(not walk:find("Random-target bolt", 1, true) and walk:find("> Edit this section", 1, true) and walk:find("+ 2 for other roles", 1, true),
     "explanations move to hover; each trash section can be edited; other roles' boss lines are counted")
   local lb = button(pp.asks, "HIGH  Kick   Lightning Bolt")
   ok(lb and lb.tip:find("Random-target bolt; keep interrupts on it.", 1, true) and lb.tip:find("Interrupt:", 1, true), "hover a row for its note and what the need means")
@@ -8676,7 +8678,7 @@ do
   BW:Step(-1)
   local function winText() local t = {} for _, it in ipairs(BW.items) do t[#t + 1] = "[" .. clean(it.tag) .. "] " .. clean(it.text) end return table.concat(t, "\n") end
   ok(winTitle() == "On the way to Adderis and Aspix  1/4" and BW.post:IsShown() and BW.shownPhase == "trash", "the arrows page to the trash before it, which has a Post of its own (block 103)")
-  ok(winText() == "[STOP] HIGH   Arrow Barrage (Sandswept Hunter channel)\n[KICK] HIGH   Lightning Bolt (Storm Adept, Imbued Stormcaller)\n[TANK] Defensive:  Sunder Slam,  Lightning Bite,  Venomous Slash,  Tainted Strike\n[] + 1 more: bleed Serrated Charge\n[] + 1 for other roles (the role button shows them).\n[] Next: Adderis and Aspix \194\183 no Bloodlust planned",
+  ok(winText() == "[STOP] HIGH   Arrow Barrage (Sandswept Hunter channel)\n[KICK] HIGH   Lightning Bolt (Storm Adept, Imbued Stormcaller)\n[TANK] Defensive:  Sunder Slam,  Lightning Bite (Merektha),  Venomous Slash,  Tainted Strike (Avatar of Sethraliss)\n[] + 1 more: bleed Serrated Charge\n[] + 1 for other roles (the role button shows them).\n[] Next: Adderis and Aspix \194\183 no Bloodlust planned",
     "alone: what happens in the section, no names:\n" .. winText())
   BW:Step(1); BW:Step(1)
   ok(winTitle() == "On the way to Merektha  2/4" and winText():find("Next: Merektha \194\183 Bloodlust on pull", 1, true), "the next page is the next section, which says a Bloodlust is planned on its boss")
@@ -9191,7 +9193,7 @@ do
   ok(not can and why:find("Only 1 open spot", 1, true), "B1: two invites out leave one spot: " .. tostring(why))
   C_LFGList.GetNumInvitedApplicantMembers = function() return 3 end
   can, why = UI:CanInvite({ applicantID = 8, members = { { status = "applied" } } }, ctx)
-  ok(not can and why:find("full", 1, true), "B1: three invites out: the group counts as full")
+  ok(not can and why == "Every open slot has an invite waiting for an answer.", "B1: three invites out: no spot left, and it says why: " .. tostring(why))
   -- Without the game's count: the tracker's applicants marked invited.
   C_LFGList.GetNumInvitedApplicantMembers = nil
   local oldApps = e.Tracker.applicants
@@ -10041,7 +10043,7 @@ do
     return false
   end
   local none = comp({ 73, 71, 72, 259, 261 })          -- nobody dispels anything
-  local nAsked, nUnasked, wrong = 0, 0, {}
+  local nAsked, nUnasked, nOpen, wrong = 0, 0, 0, {}
   for _, key in ipairs(DD.order) do
     for _, lvl in ipairs({ 4, 10, 14 }) do
       local r = A:Analyze(none, key, set, { keyLevel = lvl })
@@ -10049,7 +10051,17 @@ do
       for _, cap in ipairs(DISPELS) do
         if asked(key, cap) then
           nAsked = nAsked + 1
-          if rows[cap].status ~= "missing" or not finding(r, cap) or r.unasked[cap] then wrong[#wrong + 1] = key .. " " .. cap end
+          -- (Where every cast that asks is answered another way, the row takes those casts' status; RR-1.)
+          local want, open_ = "ok", false
+          for _, it in ipairs(r.dungeon.items) do
+            local mine = it.req.need == cap
+            for _, a in ipairs(it.req.alt or {}) do mine = mine or a == cap end
+            if mine and it.status == "missing" then open_ = true end
+            if it.req.need == cap and it.status == "thin" then want = "thin" end
+          end
+          if open_ then want = "missing" end
+          nOpen = nOpen + (open_ and 1 or 0)
+          if (rows[cap].status ~= want and not (want == "ok" and rows[cap].status == "none")) or (finding(r, cap) ~= nil) ~= open_ or r.unasked[cap] then wrong[#wrong + 1] = key .. " " .. cap end
         else
           nUnasked = nUnasked + 1
           if rows[cap].status ~= "none" or finding(r, cap) or not r.unasked[cap] then wrong[#wrong + 1] = key .. " " .. cap end
@@ -10057,8 +10069,8 @@ do
       end
     end
   end
-  ok(nAsked == 3 * 20 and nUnasked == 3 * 12 and #wrong == 0,
-    "a dispel is MISSING where the dungeon asks for it and NONE where nothing does (" .. nAsked .. " / " .. nUnasked .. "): " .. table.concat(wrong, ", "))
+  ok(nAsked == 3 * 20 and nUnasked == 3 * 12 and nOpen == 45 and #wrong == 0,
+    "a dispel is MISSING where the dungeon asks for it and NONE where nothing does (" .. nAsked .. " / " .. nUnasked .. " / " .. nOpen .. "): " .. table.concat(wrong, ", "))
   local r0 = A:Analyze(none, nil, set)
   local rows0 = A:Readiness(r0, set).rows
   for _, cap in ipairs(DISPELS) do
@@ -10187,9 +10199,11 @@ do
   for _, d in ipairs(f.Affixes.DEFS) do if d.key == "PULSAR" then pulsar = d end end
   pulsar.requirements = { { need = "purge", alt = { "dispel_curse" }, severity = "medium", minProviders = 1, source = "Test affix", confidence = "verified" } }
   local opts10, opts12 = { keyLevel = 10, affixIDs = { 162 } }, { keyLevel = 12, affixIDs = { 162 } }
-  local a10 = f.Analysis:Analyze(five, RLP, f.db.settings, opts10)
+  local bare = comp({ 73, 270, 260, 259, 251 })   -- no purge and no Curse dispel
+  local a10 = f.Analysis:Analyze(bare, RLP, f.db.settings, opts10)
   ok(not a10.unasked.dispel_curse and finding(a10, "dispel_curse") and a10.unasked.dispel_disease
     and f.Analysis:Readiness(a10, f.db.settings).rows.dispel_curse.status == "missing", "asked by this week's affix alone: it still counts")
+  ok(f.Analysis:Readiness(f.Analysis:Analyze(five, RLP, f.db.settings, opts10), f.db.settings).rows.dispel_curse.status == "none", "... and a purge answers it as well")
   local jA = f.FillGroup:Judge(a10, "strict", { reqs = {} }, f.db.settings)
   local okA
   for _, x in ipairs(jA.fails) do if x.label == "Curse dispel" then okA = true end end
@@ -11439,7 +11453,7 @@ do
   -- The verdict, the brief and the best picks for the open slot follow it too.
   UI:SetAllViews("essentials")
   UI:Show("composition"); RunTimers()
-  e:SetManualDungeon("MurderRow", false); RunTimers()   -- a thin soothe there, which counts for more from +12
+  e:SetManualDungeon("TempleOfSethraliss", false); RunTimers()   -- a thin need there, which counts for more from +12
   UI.cp.key.plus:Click(); RunTimers()
   local side11, title11 = lines(UI.cp.sideList), UI.cp.sumTitle:GetText()
   UI.cp.key.plus:Click(); RunTimers()
@@ -11474,7 +11488,7 @@ do
     local c = tabs[tab].ctl()
     ok(shown(c) == "+? pick a dungeon" and not c.plus:IsEnabled() and not c.minus:IsEnabled() and c.plus.tooltip == "Pick a dungeon first." and not c.auto:IsShown(),
       "12: " .. tab .. " without a dungeon: " .. shown(c))
-    ok(tabs[tab].picker().tooltip:find("generic checks only. Auto would be Kings' Rest", 1, true), "12: and the picker says so: " .. tostring(tabs[tab].picker().tooltip))
+    ok(tabs[tab].picker().tooltip:find("only the general checks count. Auto would be Kings' Rest", 1, true), "12: and the picker says so: " .. tostring(tabs[tab].picker().tooltip))
   end
   UI:Show("applicants"); RunTimers()
   UI.ap.key.plus:Click(); RunTimers()
@@ -12517,11 +12531,11 @@ do
     "no lead: the reason stays on the Invite button")
   C_LFGList.InviteApplicant = invite0
   UnitIsGroupLeader, ROSTER.party1 = lead0, nil
-  -- Opening the tab on a listing goes straight to the columns, before the tracker has read it.
+  -- Opening the tab on a listing goes straight to the columns.
   UI:Hide(); RunTimers()
   ok(not T.hosting, "the tracker rests while the window is closed")
   UI:Show("applicants")
-  ok(not T.hosting and not ap.idle:IsShown() and all(true), "a listed key never shows the not-hosting line for a moment")
+  ok(T.hosting and not ap.idle:IsShown() and all(true), "a listed key never shows the not-hosting line for a moment")
   RunTimers()
   -- The listing ends while a player is picked: nothing of the old list is left.
   LISTING, APPLICANTS = nil, {}
@@ -12834,9 +12848,9 @@ do
   on, off = both(plan("essentials"))
   ok(on == off and #on > 100, "109: Essentials keeps its text either way, as the hover says")
   UI:Show("composition"); RunTimers()
-  UI:SetOpen("gap:dispel_curse", true)
+  UI:SetOpen("gap:dispel_poison", true)
   on, off = both(function() UI:Refresh(); return dump(UI.cp.ready) end)
-  ok(on:find("> See all needs", 1, true) and on:find("Removes Curses", 1, true) and #off < #on, "109: a gap opened in Essentials follows it")
+  ok(on:find("> See all needs", 1, true) and on:find("Removes Poisons", 1, true) and #off < #on, "109: a gap opened in Essentials follows it")
   UI:Hide()
   KEEP_VIEW = nil; EnsembleDB = nil
 end
@@ -13090,8 +13104,8 @@ do
 
   -- AN-1: "OK if the last slot brings ..." names what's still missing, and only with one slot left.
   local ev, ctx = judge(G("Vengeance DEMONHUNTER", "Marksmanship HUNTER", "Restoration SHAMAN"), "AltarOfFangs", 6, G("Fury WARRIOR"))
-  ok(ev.headline == "OK if the last slot brings Battle resurrection and Disease dispel (e.g. Retribution Paladin)", "AN-1: everything the last slot has to bring: " .. ev.headline)
-  ok(ev.groupAfter.text:find("2 missing (Battle resurrection, Disease dispel),", 1, true) and ev.groupAfter.text:find("1 slot open", 1, true), "AN-1: the same two needs as Group after: " .. ev.groupAfter.text)
+  ok(ev.headline == "OK if the last slot brings Battle resurrection (e.g. Balance Druid)", "AN-1: everything the last slot has to bring: " .. ev.headline)
+  ok(ev.groupAfter.text:find("1 missing (Battle resurrection),", 1, true) and ev.groupAfter.text:find("1 slot open", 1, true), "AN-1: the same need as Group after: " .. ev.groupAfter.text)
   ev = judge(G("Windwalker MONK", "Protection WARRIOR", "Elemental SHAMAN"), "VoidscarArena", 3, G("Mistweaver MONK"))
   ok(ev.headline == "OK if the last slot brings Battle resurrection (e.g. Feral Druid)", "AN-1: not \"brings no battle rez\": " .. ev.headline)
   ev = judge(G("Vengeance DEMONHUNTER", "Fire MAGE", "Subtlety ROGUE"), "RubyLifePools", 10, G("Elemental SHAMAN"))
@@ -13325,7 +13339,7 @@ do
   ok(t:find("Interrupt (Flame Shock, still missing)", 1, true) and t:find("3 missing: Bloodlust / Heroism, Interrupt (Flame Shock)", 1, true),
     "AN-6: Silence helps, the need is still missing: " .. t)
   res, t = listing("Fury WARRIOR", "KingsRest", "Arms WARRIOR")
-  ok(t:find("Curse dispel, ", 1, true) and not t:find("Curse dispel (Hex", 1, true), "AN-7: Hex gets kicked: it isn't why Curse dispel is missing: " .. t)
+  ok(#t > 0 and not t:find("Curse dispel", 1, true), "AN-7: Hex gets kicked: Curse dispel isn't missing: " .. t)
   ok(t:find("Magic dispel (Frost Shock slow)", 1, true), "AN-7: a cast nobody answers is named")
   -- AN-19 k: a need only your own unlearned talent would make OK isn't passed over in silence.
   for _, x in ipairs({ { "Holy PRIEST", "MurderRow", "Restoration SHAMAN", "dispel_poison", "Poison dispel" },
@@ -13365,12 +13379,12 @@ do
   end
   local v
   t, v = plan("KingsRest", 15, "Protection PALADIN", "Shadow PRIEST", "Arcane MAGE")
-  ok(t:find("Only Protection Paladin, Shadow Priest, Arcane Mage bring it (2 of 3 rotational interrupts)", 1, true), "AN-8: why Interrupt is thin: " .. t)
+  ok(t:find("Only Protection Paladin, Shadow Priest (Silence, long cooldown), and Arcane Mage bring it (2 of 3 rotational interrupts)", 1, true), "AN-8: why Interrupt is thin: " .. t)
   ok(t:find("Interrupt  HIGH", 1, true) and v:find("Interrupt, Battle rez", 1, true), "AN-8: with its severity, before battle rez: " .. v)
   t = plan("NONE", nil, "Shadow PRIEST", "Discipline PRIEST")
   ok(t:find("Only Shadow Priest's Silence, a long cooldown.", 1, true), "AN-9: Silence isn't \"nobody\": " .. t)
   t = plan("KingsRest", 10, "Fire MAGE", "Protection WARRIOR")
-  ok(t:find("Nobody brings either: Freedom", 1, true) and t:find("(also answers Embalming Fluid + 3 more)", 1, true), "AN-16: Freedom beside the gap it answers: " .. t)
+  ok(t:find("Nobody brings, but it would help too: Freedom", 1, true) and t:find("(also answers Embalming Fluid + 3 more)", 1, true), "AN-16: Freedom beside the gap it answers: " .. t)
   ok(not (t:match("nothing here asks for[^\n]*") or ""):find("Freedom", 1, true), "AN-16: and not among the needs nothing asks for")
   local brings, answers = t:match("Magic dispel or freedom removes it%. Brings it: ([^\n]-)%. A freedom effect also answers Frost Shock slow: ([^\n]*)")
   ok(answers and answers:find("Hunter", 1, true) and not brings:find("Hunter", 1, true), "AN-17: a Hunter answers Frost Shock, but doesn't bring Magic dispel: " .. tostring(brings))
@@ -13992,12 +14006,12 @@ do
     return text(out)
   end
   local va = nobody("VoidscarArena", { 73, 65, 258, 63, 252 })
-  ok(va:find("Nobody can soothe Bolster.", 1, true) and not va:find("Soothe (", 1, true), "an enrage nobody can soothe: " .. va)
+  ok(va:find("Nobody can soothe Bolster / Feral Rage / Bloodsurge.", 1, true) and not va:find("Soothe (", 1, true), "an enrage nobody can soothe: " .. va)
   local mr = nobody("MurderRow", { 73, 270, 251, 260, 71 })
   ok(mr:find("Nobody can purge Fel Crazed.", 1, true), "a buff nobody can purge: " .. mr)
   ok((mr .. "\n"):find("Nobody can soothe Back to Work!\n", 1, true) or not mr:find("Back to Work", 1, true), "no second full stop after a cast that ends in one")
   local dn = nobody("DenOfNalorakk", { 66, 65, 70, 258, 252 })
-  ok(dn:find("Nobody can soothe Mother's Wrath: use defensives (Blessing of Protection).", 1, true), "a soothe whose row lists a defensive names yours: " .. dn)
+  ok(dn:find("Nobody can soothe Mother's Wrath / Bestial Wrath: use defensives (Blessing of Protection).", 1, true), "a soothe whose row lists a defensive names yours: " .. dn)
   local trash = AS:SectionLines(planOf("MurderRow", { 66, 65, 70, 258, 252 }), DD.list.MurderRow.requirements, "[Ensemble] On the way - ", "full")
   ok(text(trash):find("Nobody can soothe Back to Work!", 1, true) and not text(trash):find("remove Soothe", 1, true), "the trash post says the same")
 
@@ -14277,7 +14291,7 @@ do
   dk, how = UI:FillMustsDungeon()
   ok(dk == "TempleOfSethraliss" and how == "your listing", "UI-4: also with nothing reading the roster: " .. dk .. ", " .. how)
   UI:Show("applicants")
-  ok(kept() == "2,3/3" and not T.hosting, "UI-7: open again, before the listing is read: " .. kept())
+  ok(kept() == "2,3/3" and T.hosting, "UI-7: open again, with the listing read before the page is drawn: " .. kept())
   RunTimers()
   ok(kept() == "2,3/3" and T.hosting, "UI-7: and after: " .. kept())
   -- One of them leaves while you look elsewhere: only that pin goes.
@@ -14406,7 +14420,7 @@ do
   -- UI-13: nobody picked the dungeon the tab starts on.
   fresh()
   UI:Show("dungeons"); RunTimers()
-  ok(UI.pp.dungeonBtn.tooltip:find("Nothing detected, so pick one.", 1, true) and not UI.pp.dungeonBtn.tooltip:find("you picked", 1, true), "UI-13: " .. UI.pp.dungeonBtn.tooltip)
+  ok(UI.pp.dungeonBtn.tooltip:find("Nothing detected, so this is the first dungeon on the list", 1, true) and not UI.pp.dungeonBtn.tooltip:find("you picked", 1, true), "UI-13: " .. UI.pp.dungeonBtn.tooltip)
   UI:SetPrimerPick("KingsRest"); RunTimers()
   ok(UI.pp.dungeonBtn.tooltip:find("The dungeon you picked.", 1, true) ~= nil, "UI-13: a pick is one")
   UI:Hide()
@@ -14741,7 +14755,7 @@ do
   ok(cs and cs.role == "ALL" and #cs.text <= 60, "112: whoever has Chillstorm drops it away from the group")
 
   -- What a missed kick does, and how to remove it.
-  ok(req("KingsRest", "KR_WRETCHED").note:find("Disease dispel", 1, true) and req("KingsRest", "KR_POISON_NOVA").note:find("Poison dispel", 1, true)
+  ok(req("KingsRest", "KR_WRETCHED").note:find("Disease DoT", 1, true) and req("KingsRest", "KR_POISON_NOVA").note:find("Poison DoT", 1, true)
     and req("KingsRest", "KR_DEATHLY_ROAR").note:find("fear", 1, true), "112: Kings' Rest's kicks say what lands")
 
   -- Lindormi's Guidance: keystone levels 2-5 (Blizzard), so +5 has it beside the Bargain.
@@ -14823,6 +14837,217 @@ do
   C_LFGList.GetActivityInfoTable, C_LFGList.GetActiveEntryInfo = activity0, entry0
   ROSTER, LISTING, LISTING_INFO, APPLICANTS, APPLICANT_STATUS, INSTANCE = ROSTER0, LISTING0, INFO0, APPLICANTS0, STATUS0, INSTANCE0
   EnsembleDB = nil
+end
+
+-- 114. Interface review: what you opened, the tour's text, History's place
+do
+  local ROSTER0, LISTING0, APPLICANTS0, INSTANCE0 = ROSTER, LISTING, APPLICANTS, INSTANCE
+  EnsembleDB, LISTING, APPLICANTS, INSTANCE, TIMERS = nil, nil, {}, nil, {}
+  KEEP_VIEW = true   -- Essentials is where gaps open
+  ROSTER = { player = { guid = "P-me", name = "Me", class = "PALADIN", spec = 70, role = "DAMAGER" },
+    party1 = { guid = "P-1", name = "Tank", class = "WARRIOR", spec = 73, role = "TANK" },
+    party2 = { guid = "P-2", name = "Heal", class = "PRIEST", spec = 257, role = "HEALER" } }
+  local n = boot(); local UI = n.UI
+  UI:Show("composition"); RunTimers()
+  -- RU-1: a gap you opened is still open after a look at a tab that doesn't read the group.
+  UI:SetOpen("gap:bloodlust", true); RunTimers()
+  ok(UI.expand["gap:bloodlust"] == true, "RU-1: a gap opens")
+  for _, tab in ipairs({ "settings", "history", "dungeons" }) do
+    UI:SetTab(tab); RunTimers(); UI:SetTab("composition"); RunTimers()
+    ok(UI.expand["gap:bloodlust"] == true, "RU-1: it stays open after a look at " .. tab)
+  end
+  UI:Hide(); RunTimers(); UI:Show("composition"); RunTimers()
+  ok(UI.expand["gap:bloodlust"] == true, "RU-1: and after closing the window")
+
+  -- RU-2: the tour's text follows the page between Essentials and Everything.
+  n.Tour:Start(); RunTimers()
+  local step, body = n.Tour.STEPS[n.Tour.step], n.Tour.frame.body
+  ok(step.everything and body:GetText() == step.text, "RU-2: the first step describes Essentials")
+  UI:SetView(step.tab, "everything"); RunTimers()
+  ok(body:GetText() == step.everything, "RU-2: and Everything once you pick it")
+  n.Tour:Stop()
+
+  -- RU-3: another dungeon's keys start at the top; a redraw keeps your place.
+  for i = 1, 6 do
+    n.db.history[i] = { key = i % 2 == 0 and "KingsRest" or "RubyLifePools", level = 10, result = "timed", time = 1500,
+      timeLimit = 1800, started = 1700000000 + i * 3600, comp = {}, gaps = {}, deaths = 1 }
+  end
+  UI:SetTab("history"); RunTimers()
+  local runs, insights = UI.hp.runs.sf, UI.hp.insights.sf
+  for _, sf in ipairs({ runs, insights }) do
+    sf.GetHeight = function() return 10 end   -- a view too small for the list
+    sf:SetVerticalScroll(30)
+  end
+  UI:Refresh()
+  ok(runs:GetVerticalScroll() == 30 and insights:GetVerticalScroll() == 30, "RU-3: a redraw of History keeps your place")
+  UI.hp.filter = "KingsRest"; UI:Refresh()
+  ok(runs:GetVerticalScroll() == 0 and insights:GetVerticalScroll() == 0, "RU-3: another dungeon starts at the top")
+
+  ROSTER, LISTING, APPLICANTS, INSTANCE = ROSTER0, LISTING0, APPLICANTS0, INSTANCE0
+  EnsembleDB, KEEP_VIEW = nil, nil
+end
+
+-- 115. Ratings review
+do
+  EnsembleDB = nil
+  local n = boot()
+  local A, UD, UI = n.Analysis, n.UD, n.UI
+  local set = n.db.settings
+  local id = {}
+  for sid, p in pairs(UD.specs) do id[p.name .. " " .. p.class] = sid end
+  local function G(...)
+    local t = {}
+    for i, name in ipairs({ ... }) do local p = UD:GetSpec(id[name]); t[i] = { specID = id[name], role = p.role, classFile = p.class, label = name } end
+    return t
+  end
+  local function plain(x) return (tostring(x):gsub("|H.-|h(.-)|h", "%1"):gsub("|T.-|t%s*", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+  local function linked(x) return tonumber(x:match("Haddon:Ensemble:%a:(%d+)")) end
+
+  -- A purge or soothe no cast is short of is no gap, so nobody is suggested for bringing one.
+  local function has(r, cap) for _, f in ipairs(r.findings) do if f.cap == cap then return true end end return false end
+  local g = G("Protection PALADIN", "Restoration SHAMAN", "Unholy DEATHKNIGHT", "Demonology WARLOCK")
+  ok(not has(A:Analyze(g, "TheBlindingVale", set), "soothe") and not has(A:Analyze(g, "AltarOfFangs", set), "soothe"), "no soothe note where nothing asks for one or stops answer it")
+  ok(has(A:Analyze(g, "MurderRow", set), "soothe") and has(A:Analyze(g, "NONE", set), "soothe"), "but where a cast is short of it, and with no dungeon")
+
+  -- One need, one entry: the general finding joins the cast that says the same.
+  local r = A:Analyze(G("Vengeance DEMONHUNTER", "Discipline PRIEST", "Fury WARRIOR"), "KingsRest", set, { keyLevel = 12 })
+  local twice, seen = nil, {}
+  for _, e in ipairs(A:StillNeeded(r)) do
+    if #e.findings > 0 then for _, o in ipairs(A:StillNeeded(r)) do if o.title ~= e.title and o.keys[1] == e.keys[1] and o.status == e.status then twice = e.title end end end
+    seen[e.title] = true
+  end
+  ok(not twice and seen["Poison dispel or Freedom (root/snare removal)"] and not seen["Poison dispel"], "a missing Poison dispel is listed once: " .. tostring(twice))
+
+  -- Two casters with a spell of the same name: every link goes to the caster's own.
+  local function req(dk, rid) for _, q in ipairs(n.Dungeons.list[dk].requirements) do if q.id == rid then return q end end end
+  ok(linked(A.CastLink(req("DenOfNalorakk", "DN_NANEA_BOLT"))) == 1290205 and linked(A.CastLink(req("TheBlindingVale", "BV_SPARE"))) == 1238063
+    and linked(A.CastLink(req("TheBlindingVale", "BV_BLEEDS"))) == 1238076 and linked(A.CastLink(req("TheBlindingVale", "BV_LIGHT_BOLT"))) == 1235616, "links follow the caster")
+  ok(plain(A.CastLink(req("DenOfNalorakk", "DN_NANEA_BOLT"))) == "Lightning Bolt", "without naming the caster")
+
+  -- Suggestions: a cast's name once, and a need once.
+  local lightBolt, repeated
+  for _, dk in ipairs({ "TheBlindingVale", "MurderRow", "TempleOfSethraliss" }) do
+    for _, grp in ipairs((A:SuggestClasses({ G("Protection WARRIOR")[1] }, n.SLOT_ROLES, dk, set, 40))) do
+      for _, c in ipairs(grp.classes) do
+        local all = plain(table.concat(c.reasons, "; "))
+        for _, w in ipairs(c.reasons) do
+          local _, times = (plain(w):gsub(" for ", ", ") .. ","):gsub(", Light Bolt%f[,]", "")
+          if times > 1 then lightBolt = plain(w) end
+        end
+        if all:find("covers Soothe (enrage) for", 1, true) and all:find("adds soothe", 1, true) or all:find("covers Purge (enemy Magic) for", 1, true) and all:find("adds purge", 1, true) then repeated = all end
+      end
+    end
+  end
+  ok(not lightBolt, "two Light Bolts are named once: " .. tostring(lightBolt))
+  ok(not repeated, "no \"adds soothe\" beside the cast it covers: " .. tostring(repeated))
+
+  -- The severity on an Interrupt gap is that of what the line names.
+  UI:Show("composition"); UI:SetView("composition", "essentials"); RunTimers()
+  for s, name in ipairs({ "Vengeance DEMONHUNTER", "Discipline PRIEST", "Fury WARRIOR" }) do n.db.currentComp[s] = id[name] end
+  n:SetManualDungeon("MurderRow", false); UI:Refresh()
+  local t = {}
+  for i = 1, UI.cp.ready.used do t[i] = plain(UI.cp.ready.pool[i]:GetText()) end
+  t = table.concat(t, "\n")
+  ok(t:find("Interrupt for the kick rotation + 1 more  HIGH", 1, true), "a short kick count leads over a spare kick: " .. t)
+
+  -- One tank buster.
+  local me = G("Discipline PRIEST"); me[1].isPlayer = true
+  r = A:Analyze(me, "TheBlindingVale", set)
+  local b = n.Brief:Build("TheBlindingVale", r, n.Assignments:Build(r))
+  ok(b.defense.count == 1 and b.defense.label == "heal through it or use an external", "one tank buster: " .. tostring(b.defense.label))
+  EnsembleDB = nil
+end
+
+-- 116. A player's walk: the dungeon stays when the group fills, and the lines around it
+do
+  local ROSTER0, LISTING0, APPLICANTS0, STATUS0, INSTANCE0 = ROSTER, LISTING, APPLICANTS, APPLICANT_STATUS, INSTANCE
+  local INSPECT0, KEY0, LEVEL0 = INSPECT_CACHE, OWNED_KEY, OWNED_LEVEL
+  KEEP_VIEW = true
+  local n, UI, T
+  local ME = { guid = "P-me", name = "Me", class = "WARRIOR", spec = 73, role = "TANK" }
+  local function fire(ev, ...)
+    for _, fr in ipairs(ALLFRAMES) do if fr._events[ev] and fr._scripts.OnEvent then fr._scripts.OnEvent(fr, ev, ...) end end
+  end
+  local function plain(s) return (tostring(s or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("|H.-|h(.-)|h", "%1")) end
+  local function text(L) local t = {} for i = 1, L.used do t[i] = plain(L.pool[i]:GetText()) end return table.concat(t, "\n") end
+  local function fresh()
+    EnsembleDB, ROSTER, LISTING, APPLICANTS, APPLICANT_STATUS, INSTANCE, TIMERS = nil, { player = ME }, nil, {}, {}, nil, {}
+    INSPECT_CACHE, OWNED_KEY, OWNED_LEVEL = { G1 = 257, G2 = 63, G3 = 259, G4 = 254 }, nil, nil
+    n = boot(); UI, T = n.UI, n.Tracker
+    RunTimers()
+  end
+  local MATES = { { "PRIEST", 257, "HEALER" }, { "MAGE", 63, "DAMAGER" }, { "ROGUE", 259, "DAMAGER" }, { "HUNTER", 254, "DAMAGER" } }
+  local function fill(k)
+    for i, m in ipairs(MATES) do ROSTER["party" .. i] = i <= k and { guid = "G" .. i, name = "Mate" .. i, class = m[1], spec = m[2], role = m[3] } or nil end
+    fire("GROUP_ROSTER_UPDATE"); RunTimers()
+  end
+  local function list(name) LISTING = name; fire("LFG_LIST_ACTIVE_ENTRY_UPDATE", name ~= nil); RunTimers() end
+
+  -- RW-1: the group fills, the listing ends: the plan stays on its dungeon and level.
+  fresh()
+  list("Kings' Rest (Mythic Keystone)")
+  UI:Show("composition"); fill(3)
+  n:SetKeyLevel("KingsRest", 12, "live")
+  fill(4); list(nil)
+  ok(n:GetEffectiveDungeon(true) == "KingsRest" and n:KeyLevel("KingsRest") == 12, "RW-1: full and unlisted: still Kings' Rest +12")
+  UI:Refresh()
+  ok(UI.cp.dungeonBtn.tooltip:find("the dungeon your group was listed for", 1, true) ~= nil and UI.cp.sumTitle:GetText():find("+12", 1, true) ~= nil,
+    "RW-1: and says where it's from: " .. tostring(UI.cp.dungeonBtn.tooltip))
+  UI:SetTab("dungeons"); RunTimers()
+  ok(UI:PrimerDetected() == "KingsRest", "RW-1: the Dungeon tab follows it too")
+  -- Another listing, another dungeon, or leaving the group ends it.
+  list("Murder Row (Mythic Keystone)")
+  ok(select(1, T:DetectDungeon()) == "MurderRow" and n:KeyLevel("MurderRow") == nil, "RW-1: a new listing takes over, without the old level")
+  list(nil)
+  INSTANCE = { "Temple of Sethraliss", "party", 23, 1877 }
+  ok(select(1, T:DetectDungeon()) == "TempleOfSethraliss", "RW-1: inside another dungeon, that one counts")
+  INSTANCE = nil
+  ok(T:DetectDungeon() == nil, "RW-1: and the old listing is forgotten")
+  list("Murder Row (Mythic Keystone)"); list(nil)
+  ok(select(2, T:DetectDungeon()) == "listed", "RW-1: listed again")
+  ROSTER = { player = ME }; fire("GROUP_LEFT"); fire("GROUP_ROSTER_UPDATE"); RunTimers()
+  ok(T:DetectDungeon() == nil, "RW-1: you left the group: nothing is left over")
+  list("Murder Row (Mythic Keystone)"); n:SetKeyLevel("MurderRow", 14, "live"); list(nil)
+  ok(T:DetectDungeon() == nil and n:KeyLevel("MurderRow") == nil, "RW-1: delisted alone: gone, with its level")
+
+  -- RW-35: applicant cards grow with the text, so "Group after" keeps its own line.
+  fresh()
+  ok(UI:CardH() == 80, "RW-35: cards are as tall as before at the usual text size (" .. UI:CardH() .. ")")
+  n.db.settings.textSize = 125; n:Fire("SETTINGS_CHANGED", "textSize")
+  local big = UI:CardH()
+  ok(big >= 90 and big <= 100, "RW-35: and taller at 125% (" .. big .. ")")
+  n.db.settings.textSize = 100
+
+  -- RW-36: no open slot is the reason before the class rule; with one open, the class is.
+  local function app(id, name, class, spec, role)
+    APPLICANTS[id] = { { name = name .. "-Realm", class = class, spec = spec, role = role, score = 2500, itemLevel = 715, level = 90,
+      tank = role == "TANK", healer = role == "HEALER", damage = role == "DAMAGER" } }
+  end
+  local function skipped()
+    n.FillGroup.ClearCache()
+    local t = {}
+    for _, x in ipairs(n.FillGroup:Current().skipped) do t[#t + 1] = x.ev.members[1].name:match("^%a+") .. ": " .. x.reason end
+    return table.concat(t, "; ")
+  end
+  fresh(); list("Kings' Rest (Mythic Keystone)"); fill(2)
+  UI:Show("applicants"); RunTimers()
+  app(1, "Tan", "WARRIOR", 73, "TANK"); app(2, "Fro", "MAGE", 64, "DAMAGER")
+  fire("LFG_LIST_APPLICANT_LIST_UPDATED"); RunTimers()
+  local got = skipped()
+  ok(not got:find("Tan", 1, true) and got:find("Fro: same class as Mate2", 1, true), "RW-36: a second tank has no slot; a second mage repeats a class: " .. got)
+
+  -- RW-37 and RR-1: covered, but not by a dispel: it says so.
+  fresh()
+  UI:SetAllViews("essentials")
+  for i, id in ipairs({ 250, 264, 64, 253, 577 }) do n.db.currentComp[i] = id end
+  UI:Show("composition"); n:SetManualDungeon("AltarOfFangs", false); n:SetKeyLevel("AltarOfFangs", 12, "planner"); RunTimers()
+  local t = text(UI.cp.ready)
+  ok(t:find("Disease dispel (another way)", 1, true) and not t:find("MISSING  Disease", 1, true)
+    and not plain(UI.cp.sumRisks:GetText()):find("Disease", 1, true), "RR-1: Freedom answers Regurgitate: Disease dispel isn't missing: " .. t)
+  UI:Hide()
+  ROSTER, LISTING, APPLICANTS, APPLICANT_STATUS, INSTANCE = ROSTER0, LISTING0, APPLICANTS0, STATUS0, INSTANCE0
+  INSPECT_CACHE, OWNED_KEY, OWNED_LEVEL = INSPECT0, KEY0, LEVEL0
+  EnsembleDB, KEEP_VIEW = nil, nil
 end
 
 print(string.format("%d passed, %d failed", passes, fails))

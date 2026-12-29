@@ -258,6 +258,11 @@ function Fit:GroupAfter(r, settings, slots, ready)
   if #full == 0 then full[1] = "Ready"; brief[1] = "Ready" end
   out.text = table.concat(full, ", ") .. SlotsText(slots)
   out.brief = table.concat(brief, ", ") .. SlotsText(slots)
+  -- The cards: counts first, the names last (a narrow line cuts the end).
+  local counts = {}
+  if #miss > 0 then counts[1] = #miss .. " missing" end
+  if #thin > 0 then counts[#counts + 1] = #thin .. " thin" end
+  out.card = (#counts > 0 and table.concat(counts, ", ") or "Ready") .. SlotsText(slots) .. (#miss > 0 and (": " .. table.concat(miss, ", ")) or "")
   out.short = (#miss > 0 and (#miss .. " missing")) or (#thin > 0 and (#thin .. " thin")) or "Ready"
   return out
 end
@@ -873,7 +878,7 @@ function Fit:Evaluate(ctx, group)
         ev.dungeonFixes[#ev.dungeonFixes + 1] = {
           rank = (was.status == "missing" and 0 or 10) + sevRank + (partial and 0.5 or 0), severity = it.req.severity, id = it.req.id,
           unconfirmed = it.unconfirmed, cap = it.req.need, partial = partial, via = via,
-          text = verb .. A.FixText(it.req.need, A.Decorate(ShortSource(it.req.source), it.req.need, it.req.dungeon), via)
+          text = verb .. A.FixText(it.req.need, ShortSource(A.Decorate(it.req.source or "", it.req.need, it.req.dungeon)), via)
             .. (it.unconfirmed and " [unconfirmed]" or ""),
         }
       end
@@ -891,7 +896,7 @@ function Fit:Evaluate(ctx, group)
       ev.dungeonStillItems = ev.dungeonStillItems or {}
       ev.dungeonStillItems[#ev.dungeonStillItems + 1] = it
       ev.dungeonStill[#ev.dungeonStill + 1] = (it.status == "missing" and "Still missing " or "Still thin ")
-        .. UD:CapLabel(it.req.need) .. " (" .. A.Decorate(ShortSource(it.req.source), it.req.need, it.req.dungeon) .. ")"
+        .. UD:CapLabel(it.req.need) .. " (" .. ShortSource(A.Decorate(it.req.source or "", it.req.need, it.req.dungeon)) .. ")"
     end
     ev.dungeonHelps = helps
     ev.dungeonName = ad.name
@@ -1256,8 +1261,8 @@ function Fit:Compare(ctx, a, b)
   elseif math.abs(a.score - b.score) >= (DD.HEURISTICS.COMPARE_CLOSE or 10) then
     out.winner = a.score > b.score and "a" or "b"
     local r = out.winner == "a" and reason(out.onlyA, out.fixA) or reason(out.onlyB, out.fixB)
-    out.verdict = string.format("better fit (%d vs %d)%s", math.max(a.score, b.score), math.min(a.score, b.score),
-      r and (": " .. r) or "")
+    out.verdict = string.format("better fit, %d vs %d%s", math.max(a.score, b.score), math.min(a.score, b.score),
+      r and (". " .. r) or "")
   else
     local ra, rb = Avg(a.members, "score"), Avg(b.members, "score")
     if ra and rb and math.abs(ra - rb) >= 100 then

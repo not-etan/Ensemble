@@ -300,6 +300,8 @@ end
 -- Confirmed working in 12.1.0 (build 69933): listing activity detected and matched. C_LFGList.HasActiveEntryInfo,
 -- C_LFGList.GetActiveEntryInfo (entry.activityIDs table since 10.2, activityID before),
 -- C_LFGList.GetActivityInfoTable(activityID).fullName.
+-- Kept after the listing ends (it does when your group fills, right before the key): see DetectDungeon.
+local lastListed
 local function DetectListingDungeon()
   if not (C_LFGList and C_LFGList.HasActiveEntryInfo) then return nil end
   local okHas, has = pcall(C_LFGList.HasActiveEntryInfo)
@@ -310,24 +312,35 @@ local function DetectListingDungeon()
   for _, id in ipairs(ids) do
     local okInfo, info = pcall(C_LFGList.GetActivityInfoTable, id)
     local key = ns.Dungeons:KeyForActivity(id, okInfo and info or nil)
-    if key then return key end
+    if key then lastListed = key; return key end
   end
+  lastListed = nil   -- a listing for something else
   return nil
 end
 
 function Tracker:DetectListingDungeon() return DetectListingDungeon() end
 
 -- The dungeon your group is on, as the game says it: your listing's first, else the one you're
--- in. Returns key, "listing" | "zone"; nil with nothing detected or "auto dungeon" off in Settings.
+-- in, else the one your group was listed for until you leave it, list something else or enter
+-- another dungeon (1.8.0: the plan was gone the moment the group filled and the listing ended).
+-- Returns key, "listing" | "zone" | "listed"; nil with nothing detected or "auto dungeon" off in Settings.
 -- ns.state.autoDungeon is this answer, kept while somebody holds the tracker.
 function Tracker:DetectDungeon()
   if ns.db.settings.liveAutoDungeon == false then return nil end
   local key = DetectListingDungeon()
   if key then return key, "listing" end
   key = ns:CurrentInstanceDungeon()
-  if key then return key, "zone" end
+  if key then
+    if key ~= lastListed then lastListed = nil end
+    return key, "zone"
+  end
+  if lastListed and not (IsInGroup and IsInGroup()) then lastListed = nil end
+  if lastListed then return lastListed, "listed" end
   return nil
 end
+local leftGroup = CreateFrame("Frame")
+leftGroup:RegisterEvent("GROUP_LEFT")
+leftGroup:SetScript("OnEvent", function() lastListed = nil end)
 
 -- What kind of listing you have (1.7.1): nil (none), "dungeon" (a Season dungeon, or an
 -- activity the game marks Mythic+) or "other" (a raid, quest, PvP or custom listing). Only a

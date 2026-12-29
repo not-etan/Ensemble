@@ -654,9 +654,9 @@ add("KingsRest", {
       source = "Unholy Mending (Seneschal M'bara)", note = "Interrupt every cast; purge if one lands.", confidence = V },
     { id = "KR_BIND_SOUL", need = "interrupt", severity = "critical", minProviders = 2,
       source = "Bind Soul (Queen Wasi)", note = "Interrupt every cast.", confidence = V },
-    { id = "KR_WRETCHED", note = "Group-wide Disease DoT that can wipe the group on Mchimba; interrupt every cast, Disease dispel any that land.", need = "interrupt", severity = "high", minProviders = 2,
+    { id = "KR_WRETCHED", note = "Interrupt every cast: one that lands puts a Disease DoT on the whole group, which can wipe you on Mchimba.", need = "interrupt", severity = "high", minProviders = 2,
       source = "Wretched Discharge (Half-Finished Mummy, trash and Mchimba)", confidence = V },
-    { id = "KR_POISON_NOVA", note = "Zanazal's group-wide Poison DoT; interrupt every cast, Poison dispel any that land.", need = "interrupt", severity = "high", minProviders = 2,
+    { id = "KR_POISON_NOVA", note = "Zanazal's cast: interrupt every one, since one that lands puts a Poison DoT on the whole group.", need = "interrupt", severity = "high", minProviders = 2,
       source = "Poison Nova (Council of Tribes)", confidence = V },
     { id = "KR_DEATHLY_ROAR", note = "Reban's group-wide fear on the Dazar fight; keep it interrupted.", need = "interrupt", severity = "high", minProviders = 1,
       source = "Deathly Roar (Reban, Dazar encounter)", confidence = V },
@@ -737,7 +737,7 @@ add("TempleOfSethraliss", {
     { id = "TOS_BLEED", note = "Random-target bleed; Bleed cleanse or defensive if it overlaps other damage.", need = "dispel_bleed", alt = { "external_defensive" }, severity = "low", minProviders = 1,
       source = "Serrated Charge (Barbed Krolusk / Swarming Krolusks)", confidence = V },
     { id = "TOS_TANK", note = "Tank busters (Sunder Slam amplifies damage, Slash leaves circles); defensive each.", need = "external_defensive", category = "tank", severity = "medium", minProviders = 1,
-      source = "Sunder Slam, Lightning Bite, Venomous Slash, Tainted Strike", confidence = V },
+      source = "Sunder Slam, Lightning Bite (Merektha), Venomous Slash, Tainted Strike (Avatar of Sethraliss)", confidence = V },
     -- Avatar of Sethraliss (Method.gg / Wowhead guides): no group-wide damage cooldown is called
     -- for. Its utility asks are Flame Shock kicks (TOS_FLAME_SHOCK), Faithless Tormentor CC
     -- (TOS_TORMENTORS) and Tainted Strike (TOS_TANK); the rest is soaking and positioning.

@@ -55,8 +55,18 @@ end
 -- A row's cast as a list or a post names it. Two mobs can share a cast's name (The Blinding
 -- Vale has two Light Bolts): `row.twin` (set in Build) is then the mob to say with it, in
 -- every style, so two owners never seem to be sent to one cast.
+-- One need can name several casts ("Back to Work! (Overseer), Fel Rage (Felblade)"): every one is
+-- named, so the second enrage isn't lost.
 function AS.RowCast(row)
-  return row.twin and (row.cast .. " [" .. row.twin .. "]") or row.cast
+  return row.twin and (row.cast .. " [" .. row.twin .. "]") or AS.AllCasts(row.req) or row.cast
+end
+function AS.AllCasts(req)
+  local t = {}
+  for part in tostring(req and req.source or ""):gsub("%b()", ""):gmatch("[^,]+") do
+    local name = part:gsub("^%s+", ""):gsub("%s+$", "")
+    if name ~= "" then t[#t + 1] = name end
+  end
+  return #t > 1 and table.concat(t, " / ") or nil
 end
 
 -- Marks the rows of one kind (kicks, or dispels) that share their cast's name.
@@ -688,7 +698,7 @@ function AS:JobText(job, style)
     parts[#parts + 1] = "Backup for " .. table.concat(t, ", ")
   end
   if #parts == 0 then return "no set assignments; help kick when free." end
-  local text = table.concat(parts, ". ")
+  local text = table.concat(parts, ". "):gsub("([!?])%. ", "%1 ")   -- a cast can end in "!"
   return text:match("[%.!?]$") and text or (text .. ".")
 end
 
@@ -785,6 +795,12 @@ function AS:OwnerNames(e, shorten)
   return table.concat(t, ", ")
 end
 
+-- The same names inside a sentence: "Eli and Cass kick it."
+function AS:OwnerWords(e)
+  local names = AS:OwnerNames(e)
+  return names and (names:gsub(", ([^,]+)$", " and %1")) or nil
+end
+
 local LINE_MAX = 250
 -- A post line too long for one chat message goes on as "Name (cont.): ..." lines: nothing is
 -- dropped or cut (every kick, stop, dispel and backup stays in the post).
@@ -830,7 +846,7 @@ local function NobodyLines(plan, big, only)
   for _, g in ipairs(un.groups) do
     local what = table.concat(g.what, ", ")
     local tail = (#g.defs > 0 and (": use defensives (" .. table.concat(g.defs, ", ") .. ")."))
-      or (g.asked and (", and nobody has a defensive for " .. (#g.what > 1 and "them." or "it.")))
+      or (g.asked and (", and nobody has an external defensive for " .. (#g.what > 1 and "them" or "it") .. ": use your own."))
       or (what:match("[%.!?]$") and "" or ".")
     out[#out + 1] = { first = "Nobody can " .. g.verb, text = what .. tail }
   end

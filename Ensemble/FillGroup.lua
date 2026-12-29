@@ -52,7 +52,8 @@ FG.LEVEL_LABEL = { auto = "Match the key level", relaxed = "Relaxed", standard =
 
 -- The generic needs a level can ask for, with the severity the needs model gives a group that
 -- has none. Each follows its What to check box (`ignoredNeeds`); a dispel nothing in the picked
--- dungeon asks for (the analysis's `unasked`) isn't a need there.
+-- dungeon asks for (the analysis's `unasked`) isn't a need there, and neither is one whose casts are
+-- all answered another way (`answered`; each cast is judged on its own below).
 local GENERIC = {
   { cap = "interrupt", sev = "critical" },
   { cap = "bloodlust", sev = "high" },
@@ -446,6 +447,7 @@ end
 -- `r` = an analysis of this dungeon.
 local function GenericOn(g, settings, r)
   if r.unasked and r.unasked[g.cap] then return false end
+  if r.answered and r.answered[g.cap] and g.cap:find("^dispel_") and #(r.caps[g.cap] or {}) == 0 then return false end
   return not (Settings(settings).ignoredNeeds or {})[g.cap]
 end
 
@@ -574,8 +576,15 @@ local function BuildSpecs(base, level, musts, settings)
       end
     end
   end
+  -- A dispel is only sure to be needed when one of its casts has no other answer: without one, a
+  -- group that answers them all another way passes, so its count can't rule a group out.
+  local only = {}
+  for _, it in ipairs((base.dungeon and base.dungeon.items) or {}) do
+    if not it.aggregate and #ReqKeys(it.req) == 1 then only[it.req.need] = true end
+  end
   for _, g in ipairs(GENERIC) do
-    if GenericOn(g, settings, base) and not (g.cap == "bloodlust" and musts and musts.lust) and FG.LevelFails(level, "missing", g.sev) then
+    local sure = not g.cap:find("^dispel_") or not base.dungeon or base.dungeon.unknown or only[g.cap]
+    if sure and GenericOn(g, settings, base) and not (g.cap == "bloodlust" and musts and musts.lust) and FG.LevelFails(level, "missing", g.sev) then
       specs[#specs + 1] = { keys = { g.cap }, min = 1, notMissing = true, label = UD:CapLabel(g.cap), generic = true,
         solid = FG.LevelFails(level, "thin", g.sev) }
     end
@@ -824,7 +833,7 @@ function FG:Plan(ctx, evals, settings, opts)
           if classRule and not why then
             if seen[k] then
               why = "repeats a class in a role (2 " .. UD:ClassName(cl) .. " " .. ROLE_WORD[r] .. ")"
-            elseif held[k] then
+            elseif held[k] and (open[r] or 0) > 0 then   -- (no open slot is the reason, else)
               why = "same class as " .. HolderName(held[k]) .. " (" .. ROLE_WORD[r] .. ")"
             end
             if why then plan.skipped[#plan.skipped + 1] = { ev = ev, reason = why, class = true } end
@@ -1080,7 +1089,7 @@ function FG:Plan(ctx, evals, settings, opts)
     if plan.classBlocked and #want == 0 then
       plan.blocking = "Waiting for applicants of another class"
     else
-      plan.blocking = #want > 0 and ("Waiting for applicants: " .. table.concat(want, ", ") .. (#plan.skipped > 0 and " (past your filters)" or ""))
+      plan.blocking = #want > 0 and ((#plan.skipped > 0 and "Waiting for more applicants: " or "Waiting for applicants: ") .. table.concat(want, ", "))
         or "Waiting for applicants that fit the open slots together."
     end
     return plan
@@ -1300,6 +1309,9 @@ FG.Learn = Learn
 -- Can the player send invites now? Returns can, reason.
 function FG:CanInvite(plan)
   if not (C_LFGList and C_LFGList.InviteApplicant) then return false, "Inviting from here isn't available in this client." end
+  if plan and plan.status == "full" then
+    return false, #plan.pending > 0 and "Every open slot has an invite waiting for an answer." or "Nothing to fill: every slot is taken or reserved."
+  end
   if not plan or plan.status ~= "ready" then return false, "No full group passes yet." end
   if IsInGroup and IsInGroup() and UnitIsGroupLeader then
     local lead = UnitIsGroupLeader("player") or (UnitIsGroupAssistant and UnitIsGroupAssistant("player"))
@@ -1374,7 +1386,13 @@ function FG:Fill(shownSig)
   end
   ns:Fire("FILL_DONE", rec)
   Fit.ClearCache(); ClearCache()
-  return rec.sent > 0, rec.sent > 0 and string.format("Invited %d of %d.", rec.sent, #todo) or "The game didn't accept the invite."
+  -- In players, as the button and the plan count them (two who apply together are one invite).
+  local sent, all = 0, 0
+  for i, ev in ipairs(todo) do
+    all = all + #ev.members
+    if i <= rec.sent then sent = sent + #ev.members end
+  end
+  return rec.sent > 0, rec.sent > 0 and string.format("Invited %d of %d player%s.", sent, all, all == 1 and "" or "s") or "The game didn't accept the invite."
 end
 
 -- After a multi-invite click: how many actually went out. If only some did, invite one per

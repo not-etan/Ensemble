@@ -64,18 +64,24 @@ function UI:RenderVerdictStrip(r, ready, dungeonKey, slotMembers)
   local slots = open == 0 and "group full" or (open .. " slot" .. (open == 1 and "" or "s") .. " open")
   if r.filled == 0 then
     cp.sumTitle:SetText(HEX.muted .. "Add players to see what this group is missing" .. (d and (" for " .. d.name) or "") .. ".|r")
-    cp.sumRisks:SetText(HEX.muted .. (d and "" or "No dungeon picked: generic checks only.") .. "|r")
+    cp.sumRisks:SetText(HEX.muted .. (d and "" or "No dungeon picked, so only the general checks count. Pick one above.") .. "|r")
     cp.sumRight:SetText(HEX.muted .. slots .. "|r")
     return
   end
   local c = ready.counts
-  local missing, thin = {}, {}
+  local missing, thin, big = {}, {}, false
   for _, row in ipairs(ready.risks) do
     local name = UD():CapShort(row.cap)
-    if row.status == "missing" then missing[#missing + 1] = name else thin[#thin + 1] = name end
+    if row.status == "missing" then
+      missing[#missing + 1] = name
+      if row.severity ~= "low" then big = true end
+    else thin[#thin + 1] = name end
   end
   local function things(n) return n .. " thing" .. (n == 1 and "" or "s") end
-  if #missing > 0 then
+  if #missing > 0 and not big then   -- only low ones: no reason to call the group not ready
+    cp.sumTitle:SetText(TEX_WAIT .. " " .. HEX.warn .. "Nearly there for " .. what .. ": " .. things(#missing) .. " missing"
+      .. (#thin > 0 and (", " .. things(#thin) .. " thin") or "") .. "|r")
+  elseif #missing > 0 then
     cp.sumTitle:SetText(TEX_NO .. " " .. HEX.bad .. "Not ready for " .. what .. " yet: " .. things(#missing) .. " missing|r")
   elseif #thin > 0 then
     cp.sumTitle:SetText(TEX_WAIT .. " " .. HEX.warn .. "Nearly there for " .. what .. ": " .. things(#thin) .. " thin|r")
@@ -83,7 +89,7 @@ function UI:RenderVerdictStrip(r, ready, dungeonKey, slotMembers)
     cp.sumTitle:SetText(TEX_OK .. " " .. HEX.good .. "Nothing missing or thin for " .. what .. "|r")
   end
   local parts = {}
-  if #missing > 0 then parts[#parts + 1] = HEX.muted .. "Fix first: |r" .. HEX.text .. Names(missing, 3) .. "|r" end
+  if #missing > 0 then parts[#parts + 1] = HEX.muted .. (big and "Fix first: |r" or "Missing: |r") .. HEX.text .. Names(missing, 3) .. "|r" end
   if #thin > 0 then parts[#parts + 1] = HEX.muted .. (#missing > 0 and "Then (thin): " or "Thin: ") .. "|r" .. HEX.text .. Names(thin, 3) .. "|r" end
   if #parts == 0 then
     parts[1] = HEX.muted .. (open > 1 and "Any picks work for the open slots; see the best ones on the left."
@@ -181,10 +187,19 @@ end
 ---------------------------------------------------------------------------
 -- Composition, layout 1A: only what's missing, covered needs and affixes on one line each
 ---------------------------------------------------------------------------
+local function AndList(t, word)
+  if #t < 2 then return t[1] or "" end
+  return table.concat(t, ", ", 1, #t - 1) .. (#t > 2 and ", " or " ") .. (word or "and") .. " " .. t[#t]
+end
+
 -- Why a gap matters, in plain words: the thin coverage and its reason, or what goes wrong.
 local function GapWhy(row, it, explain)
   local who = {}
-  for _, p in ipairs(row.providers) do who[#who + 1] = p.member.label .. (p.member.pending and "*" or "") end
+  for _, p in ipairs(row.providers) do
+    who[#who + 1] = p.member.label .. (p.member.pending and "*" or "")
+      -- "2 of 3 rotational interrupts" beside four names: say which ones don't count.
+      .. (row.cap == "interrupt" and p.entry.long and #row.providers > 1 and (" (" .. p.entry.name .. ", long cooldown)") or "")
+  end
   if row.status == "thin" then
     -- The reason: the cast that's short, else the dungeon's kick count, else the general check.
     local short = row.aggregate and row.aggregate.status ~= "covered" and row.aggregate.reason
@@ -192,14 +207,14 @@ local function GapWhy(row, it, explain)
     for _, f in ipairs(reason and {} or row.findings) do
       if f.severity ~= "low" and f.severity ~= "info" then reason = f.text; break end
     end
-    return (#who > 0 and ("Only " .. table.concat(who, ", ") .. (#who == 1 and " brings it" or " bring it")) or "Covered thinly")
+    return (#who > 0 and ("Only " .. AndList(who) .. (#who == 1 and " brings it" or " bring it")) or "Covered thinly")
       .. (reason and (" (" .. (reason:gsub("%.$", "")) .. ")") or "") .. "." .. ((it and it.req.note) and (" " .. it.req.note) or "")
   end
   if #who > 0 then
     -- Missing although somebody has one: only long kicks, which can't take a turn.
     local what = {}
-    for i, p in ipairs(row.providers) do what[i] = who[i] .. "'s " .. p.entry.name end
-    return "Only " .. table.concat(what, ", ") .. (#what == 1 and ", a long cooldown." or ", long cooldowns.")
+    for i, p in ipairs(row.providers) do what[i] = p.member.label .. (p.member.pending and "*" or "") .. "'s " .. p.entry.name end
+    return "Only " .. AndList(what) .. (#what == 1 and ", a long cooldown." or ", long cooldowns.")
       .. ((it and it.req.note) and (" " .. it.req.note) or "")
   end
   return (it and it.req.note) or (explain and ("Nobody here has it. " .. FirstSentence(explain))) or "Nobody here has it."
@@ -207,8 +222,7 @@ end
 
 -- "Frost Shock": the first short cast this need would also answer, "+ 2 more" when there are others.
 function UI.AltForText(reqs)
-  local first = Decorate(((reqs[1].source or ""):match("^([^,(]+)") or ""):gsub("%s+$", ""), reqs[1].need, reqs[1].dungeon)
-  return first .. (#reqs > 1 and (" + " .. (#reqs - 1) .. " more") or "")
+  return ns.Analysis.CastLink(reqs[1]) .. (#reqs > 1 and (" + " .. (#reqs - 1) .. " more") or "")
 end
 
 -- "Brings it: Paladin, Shaman + 3 more." The classes for an open role in their color.
@@ -259,7 +273,13 @@ function UI:RenderMissing(list, r, ready, members, dungeonKey)
   local cp = self.cp
   local risks = ready.risks or {}
   self:KeepOpenGaps(risks, dungeonKey)
-  cp.midTitle:SetText(r.filled == 0 and "Needs" or (#risks > 0 and ("What this group is missing (" .. #risks .. ")") or "Nothing missing"))
+  -- Missing and thin apart, as the strip above counts them.
+  local nThin = 0
+  for _, row in ipairs(risks) do if row.status == "thin" then nThin = nThin + 1 end end
+  local nMissing = #risks - nThin
+  cp.midTitle:SetText(r.filled == 0 and "Needs" or nMissing > 0 and nThin > 0 and ("What's missing (" .. nMissing .. ") and thin (" .. nThin .. ")")
+    or nMissing > 0 and ("What this group is missing (" .. nMissing .. ")")
+    or nThin > 0 and ("What this group is thin on (" .. nThin .. ")") or "Nothing missing")
   if not self:RenderReadyContext(list, r, ready, dungeonKey, true) then return end
   local settings = ns.db.settings
   local ctx = self:NeedContext(members)
@@ -272,13 +292,19 @@ function UI:RenderMissing(list, r, ready, members, dungeonKey)
     -- The cast that asks for it (the first one not covered).
     local it
     for _, x in ipairs(row.items) do if x.status ~= "covered" then it = x; break end end
+    -- The kick count can weigh more than the first short cast (a spare-kick row): it leads then, so
+    -- the severity shown is that of what's named.
+    local ag, RANK = row.aggregate, DD().SEVERITY_RANK
+    local kicks = it and ag and ag.status ~= "covered" and (RANK[ag.req.severity] or 9) < (RANK[it.req.severity] or 9)
+    if kicks then it = nil end
     local was = self.previewWas and self.previewWas[cap]
     local delta = (self.previewWas and was ~= row.status) and (HEX.accent .. "  " .. (was and ("was " .. was:upper()) or "new") .. "|r") or ""
     local nMore = 0
     for _, x in ipairs(row.items) do if x.status ~= "covered" and x ~= it then nMore = nMore + 1 end end
     local explain = UD():CapExplain(cap)
     list:Add(HEX.muted .. (open and "- " or "+ ") .. "|r" .. UI.READY_TAG[row.status] .. "  " .. HEX.text .. row.label .. "|r"
-      .. (it and (HEX.muted .. " for |r" .. Decorate(it.req.source, it.req.need, it.req.dungeon)) or "")
+      .. (it and (HEX.muted .. " for |r" .. Decorate(it.req.source, it.req.need, it.req.dungeon))
+        or kicks and (HEX.muted .. " for |r" .. HEX.text .. "the kick rotation|r") or "")
       .. (nMore > 0 and (HEX.muted .. " + " .. nMore .. " more|r") or "")
       .. (row.severity and ("  " .. SevTag(row.severity)) or "")
       .. (row.unconfirmed and (HEX.warn .. " [unconfirmed]|r") or "") .. delta, {
@@ -306,7 +332,9 @@ function UI:RenderMissing(list, r, ready, members, dungeonKey)
     for _, row in ipairs(g.rows) do
       local name = UD():CapShort(row.cap)
       if row.cap == "interrupt" and r.interrupts then name = "Kicks (" .. (r.interrupts.count or 0) .. ")" end
-      if row.status == "ok" then covered[#covered + 1] = name
+      if row.status == "ok" then
+        -- Nobody brings it, but every cast that asks for it is answered (a bleed by an external, Hex by kicks).
+        covered[#covered + 1] = name .. (#row.providers == 0 and " (another way)" or "")
       elseif row.status == "none" and row.altFor then also[#also + 1] = name .. " (also answers " .. UI.AltForText(row.altFor) .. ")"
       elseif row.status == "none" then none[#none + 1] = name end
     end
@@ -323,7 +351,7 @@ function UI:RenderMissing(list, r, ready, members, dungeonKey)
     list:Add(HEX.muted .. "Nobody brings, and nothing here asks for (" .. #none .. "): " .. table.concat(none, ", ") .. "|r", { indent = 2, size = 10, gap = 3 })
   end
   if #also > 0 then
-    list:Add(HEX.muted .. "Nobody brings either: " .. table.concat(also, ", ") .. "|r", { indent = 2, size = 10, gap = 3 })
+    list:Add(HEX.muted .. "Nobody brings, but it would help too: " .. table.concat(also, ", ") .. "|r", { indent = 2, size = 10, gap = 3 })
   end
   if settings.checks and settings.checks.buffs ~= false then
     local buffs = {}
@@ -363,8 +391,8 @@ end
 ---------------------------------------------------------------------------
 -- Your brief (the Dungeon tab's left panel) and "Your plan" (the Plan tab's), from Brief.lua
 ---------------------------------------------------------------------------
-local function CastLine(e, dk)
-  return Decorate(e.cast, e.req.need, dk) .. (e.mob and (HEX.muted .. " " .. e.mob .. "|r") or "")
+local function CastLine(e)
+  return ns.Analysis.CastLink(e.req) .. (e.mob and (HEX.muted .. " " .. e.mob .. "|r") or "")
 end
 
 local function PartnerText(list)
@@ -381,7 +409,7 @@ end
 
 -- The sections of a brief: kick, stop, dispel, defensive, "not yours, but know it", and the
 -- count of what it leaves to the walkthrough. `b` from Brief:Build.
-function UI:RenderBrief(L, b)
+function UI:RenderBrief(L, b, onPlan)
   local dk = b.dk
   local solo = b.solo
   local function head(title, sub) L:Add(HEX.text .. title .. "|r" .. (sub and sub ~= "" and (HEX.muted .. " " .. sub .. "|r") or ""), { size = 12, gap = 2 }) end
@@ -398,7 +426,7 @@ function UI:RenderBrief(L, b)
     for _, e in ipairs(k.mine) do
       local with = (not solo and not k.shared and #e.partners > 0) and (HEX.muted .. "  with |r" .. PartnerText(e.partners)) or ""
       local alone = (not solo and #e.partners == 0) and (HEX.warn .. "  yours alone|r") or ""
-      L:Add((solo and (HEX.muted .. "First: |r") or "") .. CastLine(e, dk) .. with .. alone, { indent = 8, size = 11, gap = 1, tooltip = tipOf(e) })
+      L:Add((solo and (HEX.muted .. "First: |r") or "") .. CastLine(e) .. with .. alone, { indent = 8, size = 11, gap = 1, tooltip = tipOf(e) })
     end
     if #k.mine == 0 and #k.free + #k.backup > 0 then
       L:Add(HEX.muted .. "Nothing critical or high is yours to kick here.|r", { indent = 8, size = 10, gap = 1 })
@@ -418,7 +446,7 @@ function UI:RenderBrief(L, b)
     for _, e in ipairs(st.mine) do
       local how = e.instead and (HEX.muted .. "  instead of " .. ns.Assignments.InsteadOf(nil, e.instead) .. ", with " .. tostring(e.ability) .. "|r")
         or ((not solo and not e.aoe) and (HEX.muted .. ": anyone with CC|r") or "")
-      L:Add(CastLine(e, dk) .. how, { indent = 8, size = 11, gap = 1, tooltip = tipOf(e) })
+      L:Add(CastLine(e) .. how, { indent = 8, size = 11, gap = 1, tooltip = tipOf(e) })
     end
     if #st.also > 0 then
       local t = {}
@@ -435,7 +463,7 @@ function UI:RenderBrief(L, b)
     for _, e in ipairs(d.mine) do
       local tail = e.backupWho and (HEX.muted .. "  backup |r" .. PartnerText({ e.backupWho }))
         or (e.noBackup and not solo and (HEX.warn .. "  no backup: don't miss one|r") or "")
-      L:Add(CastLine(e, dk) .. HEX.muted .. " (" .. e.type .. ", " .. tostring(e.ability) .. ")|r" .. (BIG[e.severity] and ("  " .. SevTag(e.severity)) or "") .. tail,
+      L:Add(CastLine(e) .. HEX.muted .. " (" .. e.type .. ", " .. tostring(e.ability) .. ")|r" .. (BIG[e.severity] and ("  " .. SevTag(e.severity)) or "") .. tail,
         { indent = 8, size = 11, gap = 1, tooltip = tipOf(e) })
     end
     if #d.backup > 0 then L:Add(HEX.muted .. "Backup on " .. CastNames(d.backup) .. ".|r", { indent = 8, size = 10, gap = 1 }) end
@@ -445,7 +473,7 @@ function UI:RenderBrief(L, b)
   -- Defensives (tanks and healers: the tank busters)
   local def = b.defense
   if #def.mine > 0 then
-    head(b.role == "TANK" and (solo and "Defensive" or "Your defensives") or "Tank busters", "(" .. def.count .. " " .. def.label .. ")")
+    head(b.role == "TANK" and (solo and "Defensive" or "Your defensives") or "Tank busters", "(" .. def.count .. (b.role == "TANK" and " " or ": ") .. def.label .. ")")
     for _, e in ipairs(def.mine) do
       L:Add(Decorate(e.req.source, e.req.need, dk), { indent = 8, size = 11, gap = 1, tooltip = tipOf(e) })
     end
@@ -456,7 +484,7 @@ function UI:RenderBrief(L, b)
   if #b.notYours > 0 then
     head("Not yours, but know it")
     for _, e in ipairs(b.notYours) do
-      L:Add(CastLine(e, dk) .. "  " .. SevTag(e.severity), { indent = 8, size = 11, gap = 1 })
+      L:Add(CastLine(e) .. "  " .. SevTag(e.severity), { indent = 8, size = 11, gap = 1 })
       L:Add(HEX.muted .. e.why .. (e.req.note and (" " .. e.req.note) or "") .. "|r", { indent = 8, size = 10, gap = 3 })
     end
     L:Space(5)
@@ -474,7 +502,7 @@ function UI:RenderBrief(L, b)
   local more = b.rest + (b.restBig or 0)
   if more > 0 then
     local what = (b.restBig or 0) > 0 and (" (" .. b.restBig .. " critical or high)") or " (medium and low)"
-    L:Add(HEX.muted .. "+ " .. more .. " more" .. what .. " that " .. (more == 1 and "isn't" or "aren't") .. " yours: see the walkthrough or the Plan tab.|r", { size = 10, gap = 2 })
+    L:Add(HEX.muted .. "+ " .. more .. " more" .. what .. " that " .. (more == 1 and "isn't" or "aren't") .. " yours: " .. (onPlan and "they're in the list on the right.|r" or "see the walkthrough or the Plan tab.|r"), { size = 10, gap = 2 })
   end
   if b.skipped > 0 then
     L:Add(HEX.muted .. b.skipped .. " trash row" .. (b.skipped == 1 and "" or "s") .. " hidden by you (left out here).|r", { size = 10, gap = 2 })
@@ -543,9 +571,9 @@ function UI:RenderYourPlan(L, r, plan, live, dk)
     end
     return
   end
-  L:Add(HEX.muted .. "As " .. b.spec .. ".|r", { size = 10, gap = 4 })
-  self:RenderBrief(L, b)
-  L:Add(HEX.muted .. "\"Yours\" replaces \"1st of 2\": you and your partner own a cast, and whoever has the kick ready takes it. The exact order is under Everything.|r",
+  L:Add(HEX.muted .. "For " .. b.spec .. ".|r", { size = 10, gap = 4 })
+  self:RenderBrief(L, b, true)
+  L:Add(HEX.muted .. "\"Yours\" means you own the cast with whoever is named: whoever has the kick ready takes it. The exact order is under Everything.|r",
     { size = 10, gap = 6 })
 end
 
@@ -559,6 +587,25 @@ local function VerbWord(e)
   local need = e.row.need or e.row.req.need
   if need == "stop" or need == "aoe_stop" then return need == "aoe_stop" and "AoE stop" or "Stop" end
   return UD():CapShort(need)
+end
+
+-- The names on a "+ N more" line. Two rows can be about one cast (kick Shadow Bolt, dispel what
+-- it leaves), so a name that comes twice says which is which: "Shadow Bolt (kick), Shadow Bolt
+-- (dispel)". list: { { name, verb } }; also (optional): more of them, only counted.
+local function Lower(verb) return (verb:gsub("^%u%l%l", string.lower)) end   -- "Kick" -> "kick", "AoE stop" as is
+UI.LowerVerb = Lower
+local function TwiceNames(list, also)
+  local n, out = {}, {}
+  local function parts(name) return (name .. " / "):gmatch("(.-) / ") end
+  for _, l in ipairs({ list, also or {} }) do
+    for _, x in ipairs(l) do for p in parts(x[1]) do n[p] = (n[p] or 0) + 1 end end
+  end
+  for i, x in ipairs(list) do
+    local twice = false
+    for p in parts(x[1]) do twice = twice or n[p] > 1 end
+    out[i] = x[1] .. (twice and (" (" .. Lower(x[2]) .. ")") or "")
+  end
+  return table.concat(out, ", ")
 end
 
 -- Rows for a dungeon with no group yet: the data's requirements, most dangerous first.
@@ -612,7 +659,8 @@ end
 
 function UI:RenderBigOnes(L, dungeonKey, r, plan)
   if not (dungeonKey and DD().list[dungeonKey]) then
-    L:Add(HEX.muted .. "Pick a dungeon to see its must-kick, must-dispel and must-stop list.|r", { size = 11 })
+    L:Add(HEX.muted .. "Pick the dungeon at the top to see who takes each kick, dispel and stop. Auto finds it from "
+      .. (ns.state.mode == "live" and "your listing, or once you're inside." or "your keystone.") .. "|r", { size = 11 })
     return
   end
   local hasPlan = plan ~= nil
@@ -635,10 +683,11 @@ function UI:RenderBigOnes(L, dungeonKey, r, plan)
   if #rest > 0 then
     local key = "sheet:rest"
     local open = self:IsOpen(key, false)
-    local names = {}
-    for _, e in ipairs(rest) do names[#names + 1] = AS().RowCast(e.row) end
+    local names, bigNames = {}, {}
+    for _, e in ipairs(rest) do names[#names + 1] = { AS().RowCast(e.row), VerbWord(e) } end
+    for _, e in ipairs(big) do bigNames[#bigNames + 1] = { AS().RowCast(e.row) } end
     L:Add(HEX.accent .. (open and "- " or "+ ") .. #rest .. " more assignment" .. (#rest == 1 and "" or "s") .. "|r"
-      .. HEX.muted .. " (medium and low)" .. (open and "" or (": " .. table.concat(names, ", "))) .. "|r", { size = 11, gap = 4,
+      .. HEX.muted .. " (medium and low)" .. (open and "" or (": " .. TwiceNames(names, bigNames))) .. "|r", { size = 11, gap = 4,
       onClick = function() UI:SetOpen(key, not open) end, tooltip = open and "Fold them" or "Show each one with who takes it" })
     if open then for _, e in ipairs(rest) do self:RenderBigRow(L, e, hasPlan) end end
   end
@@ -658,10 +707,6 @@ end
 ---------------------------------------------------------------------------
 -- Dungeon tab: what changes at this key level (1.8.0)
 ---------------------------------------------------------------------------
-local function AndList(t, word)
-  if #t < 2 then return t[1] or "" end
-  return table.concat(t, ", ", 1, #t - 1) .. (#t > 2 and ", " or " ") .. (word or "and") .. " " .. t[#t]
-end
 
 -- "Xal'atath's Guile instead of Voidbound (each death removes 15 seconds from the timer)".
 local function AffixChange(c, gist)
@@ -689,7 +734,7 @@ local function ChangesTip(changes, level, assumed)
   local t = { "What the key level changes this week:" }
   for _, c in ipairs(changes) do
     local parts = { AffixChange(c, true) }
-    if c.thin then parts[#parts + 1] = "A thin need (covered, but not well enough) counts for more in suggestions and pick ratings" end
+    if c.thin then parts[#parts + 1] = "A thin need (covered, but not well enough) counts for more in suggestions and fit ratings" end
     if c.fill then
       local thin = FG.LevelSeverities(c.fill, "thin")
       parts[#parts + 1] = "Fill group goes from " .. FG.LEVEL_LABEL[c.fillFrom] .. " to " .. FG.LEVEL_LABEL[c.fill] .. ": no "
@@ -747,7 +792,15 @@ end
 -- (Orb Watcher)" -> "Lightning Spire soaks / Caustic Stomp" (a one-line mention must not drop
 -- the one that happens in this section). The mentions around it are split by commas and counted,
 -- so one need with two abilities uses a slash.
-local function AllNames(q)
+-- With a boss's name, that boss's own casts only, when the source says which are his: The Golden
+-- Serpent has Serpentine Gust, not Dazar's Gilded Destruction from the same need.
+local function AllNames(q, boss)
+  local own, lb = {}, boss and boss:lower()
+  for cast, mob in (boss and tostring(q.source or "") or ""):gmatch("%s*([^,(]-)%s*%(([^)]*)%)") do
+    local lm = mob:lower()
+    if cast ~= "" and lm ~= "" and (lm:find(lb, 1, true) or lb:find(lm, 1, true)) then own[#own + 1] = cast end
+  end
+  if #own > 0 then return table.concat(own, " / ") end
   local flat = tostring(q.source or ""):gsub("%b()", "")
   local t = {}
   for part in flat:gmatch("[^,]+") do
@@ -781,6 +834,7 @@ end
 -- shown to every role (with whose it is), a high one is named on the "Other roles:" line.
 function UI:WalkEssNeeds(L, dk, st, reqs, others, skey, trash)
   local bosses = ns.BossCards:Bosses(dk)
+  local here = not trash and st.boss and bosses[st.boss] and bosses[st.boss].name or nil
   local big, rest, also = {}, {}, {}
   for _, q in ipairs(reqs) do
     if st.also[q.id] then also[#also + 1] = q
@@ -810,10 +864,14 @@ function UI:WalkEssNeeds(L, dk, st, reqs, others, skey, trash)
   if trash and #big + #otherCrit == 0 and not alsoBig and (#rest + #also + #otherHigh + #otherRest) > 0 then
     L:Add(HEX.muted .. (#otherHigh > 0 and "Nothing critical or high for your role here." or "Nothing critical or high here.") .. "|r", { indent = 8, size = 11, gap = 1 })
   end
+  -- What the section's two "+ N" lines name, and the rows above them.
+  local restNames, otherNames, shown = {}, {}, {}
+  for _, q in ipairs(rest) do restNames[#restNames + 1] = { AllNames(q, here), NeedWord(q) } end
+  for _, q in ipairs(otherRest) do otherNames[#otherNames + 1] = { AllNames(q, here), NeedWord(q) } end
+  for _, l in ipairs({ big, otherCrit }) do for _, q in ipairs(l) do shown[#shown + 1] = { AllNames(q) } end end
+  local function with(t) local o = {}; for _, l in ipairs({ shown, t }) do for _, x in ipairs(l) do o[#o + 1] = x end end return o end
   if #rest > 0 then
-    local names = {}
-    for _, q in ipairs(rest) do names[#names + 1] = AllNames(q) end
-    L:Add(HEX.accent .. (open and "- " or "+ ") .. #rest .. " more|r" .. HEX.muted .. (open and " (medium and low)" or (": " .. table.concat(names, ", "))) .. "|r", {
+    L:Add(HEX.accent .. (open and "- " or "+ ") .. #rest .. " more|r" .. HEX.muted .. (open and " (medium and low)" or (": " .. TwiceNames(restNames, with(otherNames)))) .. "|r", {
       indent = 8, size = 10, gap = 1, onClick = function() UI:SetOpen(skey, not open) end,
       tooltip = open and "Fold them" or "Show each one in full" })
     if open then
@@ -822,20 +880,18 @@ function UI:WalkEssNeeds(L, dk, st, reqs, others, skey, trash)
   end
   if #otherHigh > 0 then
     local names = {}
-    for _, q in ipairs(otherHigh) do names[#names + 1] = AllNames(q) .. " (" .. NeedWord(q):lower() .. ", high)" end
+    for _, q in ipairs(otherHigh) do names[#names + 1] = AllNames(q, here) .. " (" .. Lower(NeedWord(q)) .. ", high)" end
     L:Add(HEX.muted .. "Other roles: " .. table.concat(names, ", ") .. "|r", { indent = 8, size = 10, gap = 1,
       tooltip = "High-severity needs your role doesn't handle. Set Show to All to see them in full." })
   end
   if #otherRest > 0 then
-    local names = {}
-    for _, q in ipairs(otherRest) do names[#names + 1] = AllNames(q) end
-    L:Add(HEX.muted .. "+ " .. #otherRest .. " for other roles (medium and low): " .. table.concat(names, ", ") .. "|r", { indent = 8, size = 10, gap = 1,
+    L:Add(HEX.muted .. "+ " .. #otherRest .. " for other roles (medium and low): " .. TwiceNames(otherNames, with(restNames)) .. "|r", { indent = 8, size = 10, gap = 1,
       tooltip = "Set Show to All to see them in full." })
   end
   if #also > 0 then
     local names = {}
     for _, q in ipairs(also) do
-      names[#names + 1] = AllNames(q) .. " (" .. NeedWord(q):lower() .. (otherAlso[q] and (", " .. q.severity .. ", other roles") or "") .. ")"
+      names[#names + 1] = AllNames(q, here) .. " (" .. Lower(NeedWord(q)) .. (otherAlso[q] and (", " .. q.severity .. ", other roles") or "") .. ")"
     end
     L:Add(HEX.muted .. "Also here: " .. table.concat(names, ", ") .. "|r", { indent = 8, size = 10, gap = 1,
       tooltip = "Shown in full in the first section it happens in." })
@@ -910,7 +966,7 @@ function UI:RenderWalkEssentials(L, key)
           local parts = {}
           if all then parts[#parts + 1] = HEX.accent .. "- show fewer|r"
           elseif more > 0 then parts[#parts + 1] = HEX.accent .. "+ " .. more .. " more line" .. (more == 1 and "" or "s") .. "|r" end
-          if otherLines > 0 then parts[#parts + 1] = HEX.muted .. "other roles: " .. otherLines .. "|r" end
+          if otherLines > 0 then parts[#parts + 1] = HEX.muted .. "+ " .. otherLines .. " for other roles|r" end
           L:Add(table.concat(parts, DOT), { indent = 10, size = 10, gap = 1,
             onClick = (more > 0 or all) and function() UI:SetOpen(lkey, not all) end or nil,
             tooltip = ((more > 0 or all) and (all and "Show fewer lines" or "Show every line for this role") or "")
@@ -943,7 +999,7 @@ function UI:OpenTrashEditor(dk, section)
     e.title:SetWordWrap(false)
     e.help = K.Text(e, 10, C.muted); e.help:SetPoint("TOPLEFT", 12, -30); e.help:SetPoint("RIGHT", -12, 0)
     e.help:SetText("From the dungeon guides by default. Hide what your group skips, or move a row to the section where you fight it. "
-      .. "This changes the Dungeon tab, the boss window, Your brief, the Plan and its posts. Needs, pick ratings and Fill group keep the guides' full list.")
+      .. "This changes the Dungeon tab, the boss window, Your brief, the Plan and its posts. Needs, fit ratings and Fill group keep the guides' full list.")
     e.list = K.LineList(e, 516, 270):Fill(10, -78, -10, 44)
     e.note = K.Text(e, 10, C.muted); e.note:SetPoint("BOTTOMLEFT", 12, 16); e.note:SetPoint("RIGHT", -230, 0); e.note:SetWordWrap(false)
     e.close = K.Button(e, "Close", 80, 24, function() e:Hide() end)

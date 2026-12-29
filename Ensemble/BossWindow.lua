@@ -208,7 +208,7 @@ function BW:TrashRows(dk, i, role, all)
         local names = AS:OwnerNames(e, function(l) return UI.ShortLabel(AS.ShortName(l)) end)
         who = names and (" (" .. names .. (instead and (", instead of " .. AS.InsteadOf(e.kind, e.kind == "dispel" and e.row.type or nil)) or "") .. ")") or " (nobody)"
       end
-      more[#more + 1] = tag:lower() .. " " .. UI.ReqNames(q) .. who .. (isBackup and " [you back it up]" or "") .. (youCan and " [you can answer it]" or "")
+      more[#more + 1] = (tag:lower():gsub("^aoe", "AoE")) .. " " .. UI.ReqNames(q) .. who .. (isBackup and " [you back it up]" or "") .. (youCan and " [you can answer it]" or "")
     end
   end
   for _, x in ipairs(mine) do rows[#rows + 1] = x end

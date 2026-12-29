@@ -366,7 +366,7 @@ local function Check(parent, label, getter, setter, tip)
   b.tip = tip
   b:SetScript("OnEnter", function(self)
     if self.tip and GameTooltip then
-      GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetText(label, 1, 1, 1)
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetText(self.tipTitle or label, 1, 1, 1)
       GameTooltip:AddLine(self.tip, 0.8, 0.8, 0.8, true); GameTooltip:Show()
     end
   end)
@@ -1005,7 +1005,13 @@ function UI:HoldTracker(opened)
   local need = tab == "applicants" or (tab == "composition" or tab == "plan") and ns.state.mode == "live"
     or tab == "dungeons" and IsInGroup and IsInGroup() or T:HostingDungeon()
   if not need then T:Disable(); self:SyncFillTabDot()   -- no listing, no dot
-  elseif opened or not T:IsHeldBy("window") then T:Enable() end
+  elseif opened or not T:IsHeldBy("window") then
+    -- Off until now: read the group before the page draws. An empty one closed what you had
+    -- opened in Composition and lost your place in its lists.
+    local off = not T.enabled
+    T:Enable()
+    if off then pcall(T.Rescan, T) end
+  end
 end
 
 function UI:SetTab(key)
@@ -1367,7 +1373,7 @@ function UI:OpenDungeonMenu(anchor)
   local items = {
     { text = autoText, selected = pick == "AUTO", icon = autoKey and UI:DungeonIcon(autoKey) or nil,
       onClick = function() ns:SetManualDungeon("AUTO") end },
-    { text = "No dungeon (generic only)", selected = pick == "NONE",
+    { text = "No dungeon (general checks only)", selected = pick == "NONE",
       onClick = function() ns:SetManualDungeon("NONE") end },
   }
   for _, key in ipairs(DD.order) do
@@ -2132,8 +2138,9 @@ function UI:RenderAssignment(side, row)
       .. ((#row.kickers > 1 and row.every) and (HEX.muted .. " (~" .. row.every .. "s)|r") or "")
     if #row.kickers > 1 and row.every then tip[#tip + 1] = "Together a kick every ~" .. row.every .. "s" end
   elseif row.primary then
-    text = HEX.text .. "Dispel: |r" .. DutyShort(row.primary)
-    tip[#tip + 1] = "Dispel: " .. DutyPlain(row.primary)
+    local verb = (row.type == "Purge" or row.type == "Soothe") and row.type or "Dispel"
+    text = HEX.text .. verb .. ": |r" .. DutyShort(row.primary)
+    tip[#tip + 1] = verb .. ": " .. DutyPlain(row.primary)
   end
   if row.stoppers then
     local names = {}
@@ -2347,7 +2354,7 @@ function UI:NeedsListingText(r, members)
     parts[#parts + 1] = text
   end
   add("Need: ", missing)
-  add("Nice to have: ", thin)
+  add("More of: ", thin)
   if #parts == 0 then return "Group is full." end
   if #missing == 0 and #thin == 0 then parts[#parts + 1] = "Any spec welcome" end
   return table.concat(parts, ". ") .. "."
@@ -2473,7 +2480,7 @@ end
 -- The Post buttons sit in their own row under the list (UpdatePostButtons).
 function UI:RenderPostGaps(side, r)
   if r.filled == 0 then return end
-  if ns.state.mode == "live" then
+  if ns.state.mode == "live" and r.filled < ns.NUM_SLOTS then
     side:Space(6)
     side:Add(HEX.accent .. "> Copy \"what we need\" for your listing|r", {
       size = 12, gap = 4,
@@ -2515,7 +2522,7 @@ function UI:UpdatePostButtons(r)
     pl.postEssBtn:Enable()
     pl.postEssBtn.tooltip = "The critical and high needs with who owns them, the Bloodlust plan and anything nobody covers.\n"
       .. sends .. table.concat(essLines, "\n")
-    pl.postCount:SetText(#essLines .. " line" .. (#essLines == 1 and "" or "s") .. " in " .. (channel or "party") .. " chat")
+    pl.postCount:SetText(#essLines .. " line" .. (#essLines == 1 and "" or "s") .. " (essentials)")
   else
     pl.postEssBtn:Disable()
     pl.postEssBtn.tooltip = hasPlayers and "Nothing to post for this dungeon yet." or "Add players first."
@@ -2639,7 +2646,7 @@ function UI:ClassListLine(list, keys, openRoles, ekey, indent)
   end
   list:Add(HEX.muted .. "can cover: |r" .. (#names > 0 and table.concat(names, ", ") or (HEX.warn .. "no class|r")),
     { indent = indent or 22, size = 10, gap = 1 })
-  self:MoreLine(list, ekey, #cov - #names, indent or 22, "classes")
+  self:MoreLine(list, ekey, #cov - #names, indent or 22, (#cov - #names) == 1 and "class" or "classes")
 end
 
 -- A "+N more" / "show fewer" line that toggles `key`.
@@ -2696,9 +2703,9 @@ function UI:RenderSummaryStrip(r, ready, dungeonKey)
   cp.sumRisks:ClearAllPoints(); cp.sumRisks:SetPoint("TOPLEFT", cp.chipBar, "BOTTOMLEFT", 2, -7); cp.sumRisks:SetPoint("RIGHT", -10, 0)
   local level = dungeonKey and ns.Affixes and ns.Affixes:KeyLevel(dungeonKey)
   local where = (dungeonKey and DD.list[dungeonKey]) and (self:DungeonLabel(dungeonKey, 14) .. (level and (" +" .. level) or ""))
-    or (HEX.muted .. "No dungeon: generic checks only|r")
+    or (HEX.muted .. "No dungeon picked|r")
   if r.filled == 0 then
-    cp.sumTitle:SetText(where .. HEX.muted .. "   Add players to see readiness.|r")
+    cp.sumTitle:SetText(where .. HEX.muted .. "   Add players to see what's missing.|r")
   else
     local c = ready.counts
     cp.sumTitle:SetText(where .. "     " .. TEX_NO .. " " .. HEX.bad .. c.missing .. " missing|r    " .. TEX_WAIT .. " "
@@ -2903,7 +2910,7 @@ function UI:RenderNeedDetail(list, row, ctx, r)
         list:Add(HEX.muted .. it.req.note .. "|r", { indent = ind + 22, size = 10, gap = 1 })
       end
     end
-    self:MoreLine(list, nkey, #row.items - shown, ind + 6, #row.items - shown == 1 and "requirement" or "requirements")
+    self:MoreLine(list, nkey, #row.items - shown, ind + 6, #row.items - shown == 1 and "cast" or "casts")
   end
   if row.status ~= "ok" then
     self:RenderCoverers(list, row.coverKeys or { row.cap }, ctx, "cov:" .. row.cap, ind)
@@ -2962,7 +2969,7 @@ function UI:RenderReadyContext(list, r, ready, dungeonKey, affixOneLine)
   if seasonWarn then list:Add(TEX_WAIT .. " " .. HEX.warn .. seasonWarn .. "|r", { size = 11, gap = 4 }) end
   local d = r.dungeon
   if not dungeonKey then
-    list:Add(HEX.muted .. "No dungeon selected: generic checks only. Pick one above to add what that dungeon asks for.|r", { size = 11, gap = 4 })
+    list:Add(HEX.muted .. "No dungeon picked: these are the general checks. Pick one above to add what that dungeon asks for.|r", { size = 11, gap = 4 })
   elseif d and d.unknown then
     list:Add(TEX_WAIT .. " " .. HEX.warn .. "Unknown dungeon '" .. tostring(dungeonKey) .. "'.|r", { size = 11, gap = 4 })
   elseif d then
@@ -2971,7 +2978,7 @@ function UI:RenderReadyContext(list, r, ready, dungeonKey, affixOneLine)
     elseif d.mostlyUnverified then
       list:Add(HEX.warn .. "Much of this dungeon's data is unconfirmed.|r", { size = 11, gap = 3 })
     end
-    if d.hidden > 0 then list:Add(HEX.muted .. d.hidden .. " requirement(s) hidden by your settings.|r", { size = 10, gap = 3 }) end
+    if d.hidden > 0 then list:Add(HEX.muted .. d.hidden .. " need" .. (d.hidden == 1 and "" or "s") .. " hidden by your settings.|r", { size = 10, gap = 3 }) end
     if not affixOneLine then self:RenderAffixLine(list, d) end
   end
   if r.filled == 0 then
@@ -3227,8 +3234,9 @@ function UI:GroupAfterText(ga, form, label)
   if form == "short" then return icon .. col .. ga.short .. "|r" end
   local pre = label == false and "" or (HEX.muted .. (label or "Group after: ") .. "|r")
   -- Status in its color, the open-slot count muted.
-  local body = form == "brief" and ga.brief or ga.text
+  local body = form == "brief" and ga.brief or form == "card" and ga.card or ga.text
   local main, slots = body:match("^(.-)(, %d+ slots? open)$")
+  if form == "card" and not main then main, slots = body:match("^([^:]-)(, %d+ slots? open:.*)$") end
   return pre .. icon .. col .. (main or body) .. "|r" .. (slots and (HEX.muted .. slots .. "|r") or "")
 end
 
@@ -3254,6 +3262,18 @@ local function ApplicantSub(m, role)
   end
   if tonumber(m.itemLevel) and tonumber(m.itemLevel) > 0 then bits[#bits + 1] = string.format("%d ilvl", math.floor(tonumber(m.itemLevel) + 0.5)) end
   return table.concat(bits, "  -  ")
+end
+
+-- A premade on one line: every player's spec ("Elemental Shaman + Retribution Paladin  -  2 players
+-- applying together"); one player as ApplicantSub says it.
+function UI:ApplicationSub(ev)
+  if #ev.members < 2 then return ApplicantSub(ev.members[1], ev.roles[1]) end
+  local t = {}
+  for i, m in ipairs(ev.members) do
+    local spec = m.specID and UD:GetSpec(m.specID)
+    t[i] = spec and (UD:SpecName(m.specID) .. " " .. UD:ClassName(spec.class)) or (UD:ClassName(m.classFile) .. " (spec unknown)")
+  end
+  return table.concat(t, " + ") .. "  -  " .. #ev.members .. " players applying together"
 end
 
 -- Past keys together (1.5.0, F2): "With you: 2 timed, 1 over time" for an application (each
@@ -4002,8 +4022,10 @@ function UI:RenderFillBand(band, plan)
   elseif plan.status == "full" and plan.reservedAll then
     icon, title, line, border = TEX_OK, HEX.good .. "Every open slot is reserved|r",
       HEX.muted .. "Nothing to fill: the rest are taken, invited or held for a friend.|r", C.border
+  elseif plan.status == "full" and #plan.pending > 0 then
+    icon, title, line, border = TEX_WAIT, HEX.accent .. "Invites are out|r", HEX.muted .. "Every open slot has an invite waiting for an answer.|r", C.border
   elseif plan.status == "full" then
-    icon, title, line, border = TEX_OK, HEX.good .. "Your group is full|r", HEX.muted .. "Every slot is taken or invited.|r", C.border
+    icon, title, line, border = TEX_OK, HEX.good .. "Your group is full|r", HEX.muted .. "Every slot is taken.|r", C.border
   elseif plan.status == "ready" then
     local ga = plan.groupAfter
     icon, border = TEX_OK, C.good
@@ -4042,7 +4064,8 @@ function UI:RenderFillPlan(list, plan, ctx)
       onClick = function() UI:OpenSettings("fill") end, tooltip = "Strictness, musts, filters and Auto-fill" })
   end
   if plan.status == "nodungeon" or plan.status == "empty" or plan.status == "full" then
-    list:Add(plan.status == "full" and (plan.reservedAll and "Every open slot is reserved: nothing to fill." or "Your group is full.")
+    list:Add(plan.status == "full" and (plan.reservedAll and "Every open slot is reserved: nothing to fill."
+        or #plan.pending > 0 and "Every open slot has an invite waiting for an answer." or "Your group is full.")
       or "Pick the key above to plan a full group.", { size = 13, gap = 4 })
     settingsLink(); list:Finish(); return
   end
@@ -4050,8 +4073,8 @@ function UI:RenderFillPlan(list, plan, ctx)
   local n = 0
   for _, ev in ipairs(plan.picks) do n = n + #ev.members end
   if ready then
-    list:Add(key .. "  -  " .. n .. " invite" .. (n == 1 and "" or "s") .. ", "
-      .. (FG:InviteMode() == "one" and "one per click" or "sent together with one click"), { size = 13, gap = 2 })
+    list:Add(key .. "  -  " .. n .. " player" .. (n == 1 and "" or "s") .. ", "
+      .. (FG:InviteMode() == "one" and "one invite per click" or "invited together with one click"), { size = 13, gap = 2 })
   else
     list:Add(plan.status == "roles" and "No full group fits yet" or "No full group passes " .. FG.LEVEL_LABEL[plan.level] .. " yet", { size = 13, gap = 2 })
     list:Add(HEX.muted .. (FG.armed and "Auto-fill is on: you'll hear a sound and see the plan as soon as one does."
@@ -4072,7 +4095,7 @@ function UI:RenderFillPlan(list, plan, ctx)
     if tonumber(m1.itemLevel) and tonumber(m1.itemLevel) > 0 then bits[#bits + 1] = math.floor(tonumber(m1.itemLevel) + 0.5) .. " ilvl" end
     list:Add(HEX.muted .. (ROLE_WORD[role] or "?"):upper() .. "|r   " .. self:ApplicantNames(ev) .. "   " .. self:RatingTag(ev)
       .. (note and (HEX.muted .. "  " .. note .. "|r") or ""), { size = 12, gap = 0, indent = 4 })
-    list:Add(HEX.muted .. table.concat(bits, "  -  ") .. "|r", { size = 10, gap = 3, indent = 46 })
+    list:Add(HEX.muted .. (#ev.members > 1 and self:ApplicationSub(ev) or table.concat(bits, "  -  ")) .. "|r", { size = 10, gap = 3, indent = 46 })
     local pastText = self:PastKeysText(ev)
     if pastText then list:Add(pastText, { size = 10, gap = 3, indent = 46 }) end
   end
@@ -4248,7 +4271,12 @@ function UI:SyncFillTabDot()
   b.dot:SetShown(plan and plan.status == "ready" and self.currentTab ~= "applicants" and true or false)
 end
 
-local CARD_W, CARD_H = 424, 80
+local CARD_W, CARD_H = 424, 80   -- at 100% text; cards grow with the text size (UI:CardH)
+
+-- Name, spec line, headline and "Group after" stacked with their gaps, never below 80.
+function UI:CardH()
+  return math.max(CARD_H, math.ceil(1.2 * (FontPx(13) + 3 * FontPx(11))) + 24)
+end
 
 local function ApplicantCard(parent)
   local c = CreateFrame("Button", nil, parent, "BackdropTemplate")
@@ -4275,7 +4303,7 @@ local function ApplicantCard(parent)
   -- Headline under the name block (full width); "Group after:" on the bottom line beside the buttons.
   c.headline = Text(c, 11, C.text); c.headline:SetPoint("TOPLEFT", c.sub, "BOTTOMLEFT", 0, -5); c.headline:SetPoint("RIGHT", c, "RIGHT", -8, 0)
   c.headline:SetWordWrap(false)
-  c.after = Text(c, 11, C.text); c.after:SetPoint("BOTTOMLEFT", c.icon, "BOTTOMRIGHT", 8, -35); c.after:SetPoint("RIGHT", c.inv, "LEFT", -6, 0)
+  c.after = Text(c, 11, C.text); c.after:SetPoint("BOTTOMLEFT", 52, 7); c.after:SetPoint("RIGHT", c.inv, "LEFT", -6, 0)
   c.after:SetWordWrap(false)
   -- Fill group: IN PLAN / SKIPPED, left of the rating.
   c.chip = Chip(c); c.chip:SetPoint("RIGHT", c.badge, "LEFT", -6, 0)
@@ -4462,7 +4490,8 @@ function UI:RenderAppPanel()
       local id = ev.applicantID
       row.selected = self.cp.preview == id
       row:SetBackdropBorderColor(unpack(row.selected and C.accent or C.border))
-      row.tooltip = goneWhy or (not ev.roleConflict and self:GroupAfterText(ev.groupAfter, "full")) or nil
+      -- The row cuts a long headline, so the hover starts with it.
+      row.tooltip = goneWhy or ((ev.headline or "") .. (ev.roleConflict and "" or ("\n" .. self:GroupAfterText(ev.groupAfter, "full"))))
       row:SetScript("OnClick", not item.gone and function()
         UI.cp.preview = (UI.cp.preview ~= id) and id or nil
         UI:QueueRefresh()
@@ -4779,12 +4808,13 @@ function UI:SyncDungeonPicker(btn, live)
   local autoKey = ns:AutoDungeon(live)
   local tip
   if source == "auto" then
-    tip = ns.state.autoSource == "listing" and "Auto: from your Group Finder listing." or "Auto: the dungeon you're in."
+    tip = ns.state.autoSource == "listing" and "Auto: from your Group Finder listing."
+      or ns.state.autoSource == "listed" and "Auto: the dungeon your group was listed for." or "Auto: the dungeon you're in."
   elseif source == "keystone" then
     local _, level = ns:OwnKeystoneDungeon()
     tip = "Auto: your keystone" .. (level and (" (+" .. level .. ")") or "") .. "."
   elseif source == "manual" then
-    tip = (key and "Your pick." or "You picked no dungeon: generic checks only.")
+    tip = (key and "Your pick." or "You picked no dungeon: only the general checks count.")
       .. (autoKey and autoKey ~= key and (" Auto would be " .. DD.list[autoKey].name .. ".") or "")
   elseif ns.db.settings.liveAutoDungeon == false then tip = "Pick a dungeon. (\"Pick the dungeon automatically\" is off in Settings > General.)"
   else tip = live and "No listing or dungeon detected; pick one." or "No keystone found; pick a dungeon." end
@@ -4935,7 +4965,7 @@ function UI:RefreshApplicants()
     local goneTag, goneWhy
     if row.gone then goneTag, goneWhy = self:GoneText(ev) end
     c:ClearAllPoints()
-    c:SetPoint("TOPLEFT", 0, -(i - 1) * (CARD_H + 6))
+    c:SetPoint("TOPLEFT", 0, -(i - 1) * (self:CardH() + 6)); c:SetHeight(self:CardH())
     c.bar:SetColorTexture(unpack(ev.rating.color))
     local m1 = ev.members[1] or {}
     local p1 = m1.specID and UD:GetSpec(m1.specID)
@@ -4957,7 +4987,7 @@ function UI:RefreshApplicants()
     c.sub:SetText(c.subBase)
     c.wait:SetText(UI:WaitText(c.firstSeen, true))
     c.headline:SetText(goneWhy and (HEX.muted .. goneWhy .. "|r") or ev.headline)
-    c.after:SetText((goneWhy or ev.roleConflict) and "" or self:GroupAfterText(ev.groupAfter, "brief"))
+    c.after:SetText((goneWhy or ev.roleConflict) and "" or self:GroupAfterText(ev.groupAfter, "card"))
     local id = ev.applicantID
     -- Fill group: in the plan (tag and accent edge), or skipped by a filter (dimmed, tag, reason).
     c.inPlan = inPlan[id] or false
@@ -4984,6 +5014,7 @@ function UI:RefreshApplicants()
     local pinned = false
     for _, x in ipairs(ap.compare) do if x == id then pinned = true end end
     c.cmp.text:SetText(pinned and "Pinned" or "Compare")
+    c.cmp.tooltip = pinned and "Pinned for the comparison. Click to unpin." or "Pin to compare side by side (pin two)"
     c.cmp:SetActive(pinned)
     c.cmp:SetScript("OnClick", not row.gone and function() UI:TogglePin(id) end or nil)
     if row.gone then c.cmp:Disable() else c.cmp:Enable() end
@@ -5007,9 +5038,9 @@ function UI:RefreshApplicants()
     c.selected = isSel
     c:SetBackdropBorderColor(unpack((isSel or c.inPlan) and C.accent or C.border))
   end
-  ap.content:SetHeight(math.max(1, #rows * (CARD_H + 6)))
+  ap.content:SetHeight(math.max(1, #rows * (self:CardH() + 6)))
   -- A shorter list never leaves you scrolled past its end.
-  local maxScroll = math.max(0, #rows * (CARD_H + 6) - (ap.sf:GetHeight() or 0))
+  local maxScroll = math.max(0, #rows * (self:CardH() + 6) - (ap.sf:GetHeight() or 0))
   if ap.sf:GetVerticalScroll() > maxScroll then ap.sf:SetVerticalScroll(maxScroll) end
   self:EnsureWaitTicker()
   ap.detailTitle:SetText(ap.showPlan and "Fill plan" or "Applicant fit")
@@ -5065,9 +5096,10 @@ function UI:CanInvite(ev, ctx)
   for _, n in pairs((ctx and ctx.reservedRoles) or {}) do open = open + n end
   -- Invites still waiting for an answer take their spots too (1.7.2): without this, a group of
   -- 2 with 3 invites out could still send a sixth. Same count Fill group uses (FG:CanInvite).
-  if ctx and ctx.open then open = math.max(0, open - UI:PendingInviteCount()) end
+  local out = open > 0 and UI:PendingInviteCount() or 0
+  if ctx and ctx.open then open = math.max(0, open - out) end
   if ctx and ctx.open and #(ev.members or {}) > open then
-    return false, open == 0 and "Your group is full." or ("Only " .. open .. " open spot" .. (open > 1 and "s" or "") .. " for " .. #ev.members .. " players.")
+    return false, open == 0 and (out > 0 and "Every open slot has an invite waiting for an answer." or "Your group is full.") or ("Only " .. open .. " open spot" .. (open > 1 and "s" or "") .. " for " .. #ev.members .. " players.")
   end
   return true
 end
@@ -5134,7 +5166,7 @@ function UI:RenderApplicantCompare(list, ctx, a, b)
   list:Add("Comparing " .. HEX.accent .. "A|r " .. nameA .. "  vs  " .. HEX.accent .. "B|r " .. nameB, { size = 14, gap = 4 })
   for i, pair in ipairs({ { "A", a }, { "B", b } }) do
     local tag, ev = pair[1], pair[2]
-    list:Add(HEX.text .. tag .. "|r " .. self:RatingTag(ev) .. HEX.muted .. "  -  " .. ApplicantSub(ev.members[1], ev.roles[1]) .. "|r",
+    list:Add(HEX.text .. tag .. "|r " .. self:RatingTag(ev) .. HEX.muted .. "  -  " .. self:ApplicationSub(ev) .. "|r",
       { size = 11, gap = 1 })
     if not ev.roleConflict then
       list:Add(self:GroupAfterText(ev.groupAfter, "full"), { indent = 14, size = 11, gap = i == 2 and 4 or 1 })
@@ -5182,7 +5214,7 @@ function UI:RenderApplicantCompare(list, ctx, a, b)
     end
     fixes("Only A", cmp.fixA); fixes("Only B", cmp.fixB); fixes("Both", cmp.fixBoth)
     if #cmp.fixA + #cmp.fixB + #cmp.fixBoth == 0 then
-      list:Add(HEX.muted .. "Neither closes an open requirement.|r", { indent = 4, size = 11 })
+      list:Add(HEX.muted .. "Neither covers a need that's still open.|r", { indent = 4, size = 11 })
     end
   end
 
@@ -5295,13 +5327,13 @@ function UI:RenderApplicantDetail(list, ctx, ev, pinned, pinned2, gone)
   if ev.dungeonName then
     list:Header(ev.dungeonName .. (ctx.keyLevel and (" +" .. ctx.keyLevel) or ""))
     if #ev.dungeonFixes == 0 then
-      list:Add(TEX_WAIT .. " Doesn't close any of this dungeon's open requirements.", { indent = 4, size = 11 })
+      list:Add(TEX_WAIT .. " Doesn't cover any of this dungeon's open needs.", { indent = 4, size = 11 })
     end
     for _, f in ipairs(ev.dungeonFixes) do
       list:Add((f.partial and TEX_WAIT or TEX_OK) .. " " .. f.text .. HEX.muted .. "  " .. string.upper(f.severity or "") .. "|r", { indent = 4, size = 11, gap = 2 })
     end
     if (ev.dungeonHelps or 0) > 0 then
-      list:Add(HEX.muted .. "Provides for " .. ev.dungeonHelps .. " of this dungeon's requirements in total.|r", { indent = 4, size = 11 })
+      list:Add(HEX.muted .. "Helps with " .. ev.dungeonHelps .. " of this dungeon's needs in total.|r", { indent = 4, size = 11 })
     end
     -- Gaps that remain after inviting them, each with the classes that could still cover it.
     local skey = "still:" .. tostring(ev.applicantID)
@@ -5317,7 +5349,7 @@ function UI:RenderApplicantDetail(list, ctx, ev, pinned, pinned2, gone)
         self:ClassListLine(list, keys, openAfter, "stillcov:" .. tostring(ev.applicantID) .. ":" .. tostring(it.req.id), 22)
       end
     end
-    self:MoreLine(list, skey, #ev.dungeonStill - shownN, 4, "remaining gaps")
+    self:MoreLine(list, skey, #ev.dungeonStill - shownN, 4, (#ev.dungeonStill - shownN) == 1 and "cast still short" or "casts still short")
   else
     list:Header("Key fit")
     list:Add(HEX.muted .. "Pick the dungeon above (or list your group for it) to rate fit for the specific key.|r", { indent = 4, size = 11 })
@@ -5632,7 +5664,7 @@ function UI:RenderFinderPlanView(ctx)
   if musts then side[#side + 1] = musts end
   side[#side + 1] = TEX_OK .. " Passes " .. FG.LEVEL_LABEL[plan.level]
   if #j.thin > 0 then side[#side + 1] = TEX_WAIT .. " " .. #j.thin .. " thin: " .. table.concat(j.thin, ", ") end
-  if #plan.skipped > 0 then side[#side + 1] = HEX.muted .. #plan.skipped .. " skipped by your filters|r" end
+  if #plan.skipped > 0 then side[#side + 1] = HEX.muted .. #plan.skipped .. " skipped (see the Applicants tab)|r" end
   v.side:SetText(table.concat(side, "\n"))
   self:SyncFillButton(v.fill, plan)
   local first = not v:IsShown() or self.fpPlanSig ~= plan.sig
@@ -6433,7 +6465,7 @@ function UI:BuildPrimerPage()
     SetFontSize(b.text, 11)
     b.tooltip = (r[1] == "ALL" and "Everything, every role")
       or (r[1] == "YOU" and "What your own spec's role needs to know, plus what everyone does")
-      or ("What a " .. r[2]:lower() .. " needs to know, plus what everyone does")
+      or ("What a " .. (r[1] == "DPS" and r[2] or r[2]:lower()) .. " needs to know, plus what everyone does")
     if prev then b:SetPoint("RIGHT", prev, "LEFT", -4, 0) else b:SetPoint("RIGHT", pp.viewSwitch, "LEFT", -10, 0) end
     pp.roleBtns[r[1]] = b
     prev = b
@@ -6479,6 +6511,8 @@ function UI:PrimerDetected()
     if key and DD.list[key] then return key, "you're in it" end
     key = ns.Tracker and ns.Tracker.DetectListingDungeon and ns.Tracker:DetectListingDungeon()
     if key and DD.list[key] then return key, "your listing" end
+    local listed, from = ns.Tracker:DetectDungeon()
+    if from == "listed" then return listed, "your group was listed for it" end
   end
   local key, src = ns:GetEffectiveDungeon(false)
   if not (key and DD.list[key]) then return nil end
@@ -6538,7 +6572,7 @@ end
 function UI:WalkOtherRoles(L, others, where)
   if not others or #others == 0 then return end
   local names = {}
-  for _, q in ipairs(others) do names[#names + 1] = ns.Assignments.CastName(q) .. " (" .. UD:CapShort(q.need):lower() .. ")" end
+  for _, q in ipairs(others) do names[#names + 1] = ns.Assignments.CastName(q) .. " (" .. UI.LowerVerb(UD:CapShort(q.need)) .. ")" end
   L:Add(HEX.muted .. (where and (where .. ": ") or "") .. "+ " .. #others .. " for other roles: " .. table.concat(names, ", ") .. "|r",
     { indent = 8, size = 10, gap = 1, tooltip = "Rows your role filter leaves out. Set Show to All to see them in full." })
 end
@@ -6743,8 +6777,8 @@ function UI:RefreshPrimer()
   local pp = self.pp
   local key, autoWhy = self:PrimerResolve()
   self:SetDungeonPicker(pp.dungeonBtn, key, autoWhy ~= nil,
-    (autoWhy and ("Auto: " .. autoWhy .. ".") or self.primerPick and "The dungeon you picked." or "Nothing detected, so pick one.")
-    .. " In the guides' order. No group needed.")
+    (autoWhy and ("Auto: " .. autoWhy .. ".") or self.primerPick and "The dungeon you picked."
+      or "Nothing detected, so this is the first dungeon on the list: pick yours.") .. " Works without a group.")
   self:SyncKeyLevel(pp.key, key)
   local explainOn = ns.db.settings.explain ~= false
   local ess = self:IsEssentials("dungeons")
@@ -6754,7 +6788,7 @@ function UI:RefreshPrimer()
   for k, b in pairs(pp.roleBtns) do b:SetActive(k == picked) end
   pp.roleBtns.YOU.text:SetText("You: " .. (WALK_ROLE_WORD[ns.BossCards:MyRole()] or "DPS"))
   local level = ns.Affixes and ns.Affixes:KeyLevel(key)
-  pp.walkTitle:SetText("Walkthrough" .. HEX.muted .. (role ~= "ALL" and (" for " .. (role == "DPS" and "DPS" or WALK_ROLE_WORD[role]:lower()) .. ",") or "")
+  pp.walkTitle:SetText("Walkthrough" .. HEX.muted .. (role ~= "ALL" and (" for " .. (role == "DPS" and "DPS" or WALK_ROLE_WORD[role]:lower() .. "s") .. ",") or "")
     .. " in the order you meet it|r")
 
   local L = pp.asks
@@ -6829,7 +6863,7 @@ function UI:RenderBestClasses()
       for _, cv in ipairs(c.covers) do cov[#cov + 1] = (cv.key and UD:CapShort(cv.key) or cv.label) .. " x" .. cv.n end
       V:Add(HEX.muted .. "answers: |r" .. (#cov > 0 and table.concat(cov, ", ") or "nothing on the list"), { indent = 22, size = 10, gap = 3 })
     end
-    self:MoreLine(V, rkey, #list - n, 4, "classes")
+    self:MoreLine(V, rkey, #list - n, 4, (#list - n) == 1 and "class" or "classes")
   end
   -- Key needs sheet underneath (no group, so no assignments).
   self:RenderCheatSheet(V, key, nil, false)
@@ -6918,6 +6952,7 @@ function UI:RefreshHistory()
   hp.record:Sync()
   local runs = ns.History:Runs(hp.filter)
   local L = hp.runs
+  L:About(hp.filter or "all") -- another dungeon's keys start at the top
   L:Clear()
   -- A key you stepped out of comes first, marked as not finished: it's saved (and counted) when it
   -- ends, but the key you just left shouldn't look lost.
@@ -7032,6 +7067,7 @@ function UI:RefreshHistory()
 
   -- Insights.
   local I = hp.insights
+  I:About(hp.filter or "all")
   I:Clear()
   local s = ns.History:Insights(runs)
   I:Add(string.format("%d key%s recorded: %d timed, %d over time, %d abandoned", s.total, s.total == 1 and "" or "s",
@@ -7349,10 +7385,10 @@ function UI:BuildSettings_checks(f)
     "List the raid buffs your group brings and how well each suits it; adds a small synergy bonus to suggestions and ratings.")
   extra("This week's affixes", function() return S().dungeonCategories.affixes ~= false end,
     function(v) S().dungeonCategories.affixes = v end, "Add what this week's affixes ask for, at your key's level.")
-  extra("Tank-buster requirements", function() return S().dungeonCategories.tank ~= false end,
+  extra("Tank-buster needs", function() return S().dungeonCategories.tank ~= false end,
     function(v) S().dungeonCategories.tank = v end, "Count the dungeon's tank busters (external defensives for the tank).")
-  extra("Hide low-severity requirements", function() return S().hideLowSeverity end, function(v) S().hideLowSeverity = v end,
-    "Leave out dungeon requirements marked low severity.")
+  extra("Hide low-severity needs", function() return S().hideLowSeverity end, function(v) S().hideLowSeverity = v end,
+    "Leave out dungeon needs marked low severity.")
   extra("Count optional talents", function() return S().countTalentSources ~= false end,
     function(v) S().countTalentSources = v end,
     "Count abilities that need an optional talent (marked 'talent'). Core talents every build takes always count.")
@@ -7393,7 +7429,7 @@ function UI:BuildSettings_finder(f)
   fm.tooltip = "Which keys with a player count as failed. Someone counts as \"failed with\" when you have more failed keys with them than timed ones."
   self.pastFailedBtn = fm
   y = y - 28
-  AddCheck(self, f, x1, y, "Show past keys in pick ratings", function() return S().pastKeys.rating == true end,
+  AddCheck(self, f, x1, y, "Show past keys in fit ratings", function() return S().pastKeys.rating == true end,
     function(v) S().pastKeys.rating = v; ns:Fire("SETTINGS_CHANGED") end,
     "Adds a \"Past keys\" step to Why N?: the same points Fill group uses (5 at Relaxed, 3 at Standard, a tiebreak at Strict) for players you've timed with, taken off for players you've failed with. A full closer of a critical need still never rates below anyone who doesn't."):SetWidth(300)
   y = y - 24
@@ -7403,7 +7439,7 @@ function UI:BuildSettings_finder(f)
   local yy = -66
   AddCheck(self, f, x2, yy, "Colored edge stripe on listings", function() return S().listingMarker ~= "off" end,
     function(v) S().listingMarker = v and "stripe" or "off" end,
-    "A bar on each Mythic+ listing's left edge plus a faint tint showing your pick rating for that group (how strong an applicant you'd be for its open slot): solid for Great/Good, dashed for Fair, dotted for Poor."); yy = yy - 24
+    "A bar on each Mythic+ listing's left edge plus a faint tint showing your fit rating for that group (how strong an applicant you'd be for its open slot): solid for Great/Good, dashed for Fair, dotted for Poor."); yy = yy - 24
   AddCheck(self, f, x2, yy, "No marker on Poor fits", function() return S().listingHidePoor end,
     function(v) S().listingHidePoor = v end, "Leave groups that are a Poor fit for you unmarked."); yy = yy - 24
   AddCheck(self, f, x2, yy, "Your fit in listing tooltips", function() return S().listingTooltip ~= false end,
@@ -7497,7 +7533,7 @@ function UI:FillMustsDungeon()
   -- Asked of the game itself (1.8.0): on Settings the roster tracker may be resting, and your own
   -- keystone's dungeon came up instead of the listed one.
   if src ~= "manual" then live, src = ns.Tracker:DetectDungeon() end
-  if live then return live, src == "zone" and "the dungeon you're in" or "your listing" end
+  if live then return live, src == "zone" and "the dungeon you're in" or src == "listed" and "the dungeon you listed" or "your listing" end
   local key = ns:OwnKeystoneDungeon()
   if key and DD.list[key] then return key, "your keystone" end
   return DD.order[1], "pick one"
@@ -7897,7 +7933,7 @@ function UI:RefreshFillSettings()
     local row = rows[i] or rows.add(i)
     row.get, row.set = get, set
     row.check.label:SetText(label .. (sub and (HEX.muted .. "  -  " .. sub .. "|r") or ""))
-    row.check.tip = tip
+    row.check.tip, row.check.tipTitle = tip, UI.Plain(label .. (sub and ("  -  " .. sub) or ""))   -- the row can be cut
     row.check:ClearAllPoints(); row.check:SetPoint("TOPLEFT", 0, -y)
     row.check:Sync(); row.check:Show()
     y = y + 22
@@ -7941,7 +7977,7 @@ function UI:RefreshFillSettings()
     r.val:SetText(conf.source == "custom" and tostring(conf.value) or (fl.on and tostring(fl.value) or "-"))
     local keyText = level and ("+" .. level) or "the key"
     r.note:SetText(conf.on == false and "Off." or (fl.on and ("In force for " .. keyText .. ": " .. fl.value .. ".")
-      or ("Not in force: " .. tostring(fl.why) .. ".")))
+      or ("Off for now: " .. tostring(fl.why) .. ".")))
   end
   self.fillWaitText:SetText((ns.db.settings.fill.wait or 15) .. " s")
   self.fillSoundBtn.text:SetText(FG.SOUNDS[ns.db.settings.fill.soundChoice or "chime"] or FG.SOUNDS.chime)

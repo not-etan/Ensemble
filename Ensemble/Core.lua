@@ -720,7 +720,7 @@ end
 ns.state = {
   mode = "builder",     -- "builder" | "live"
   autoDungeon = nil,    -- key detected from the Group Finder listing or the dungeon you're in (live only)
-  autoSource = nil,     -- "listing" | "zone"
+  autoSource = nil,     -- "listing" | "zone" | "listed" (your group was listed for it)
   liveDungeon = "AUTO", -- Live/Applicants pick for this session: "AUTO", "NONE" or a key
   livePickDetected = nil, -- the dungeon that was detected when it was picked (the pick holds until another one is)
   keySig = nil,         -- your keystone and the running key as last seen (ns:CheckKeystoneChange)
@@ -844,7 +844,7 @@ end
 -- A level set by hand belongs to one dungeon and to the place it was set in: "live" (Applicants,
 -- and Composition and Plan on your party), "planner" or "dungeons" (the Dungeon tab). It is
 -- forgotten when that place moves to another dungeon, picked or detected; when a listing is
--- made, changed or ended; and when a key starts. So it never reaches a dungeon it wasn't set for,
+-- made or changed, or ends without a group; and when a key starts. So it never reaches a dungeon it wasn't set for,
 -- and going back to a dungeon starts from the automatic level again. Session only.
 ---------------------------------------------------------------------------
 ns.KEY_LEVEL_MIN, ns.KEY_LEVEL_MAX = 2, 30
@@ -925,7 +925,11 @@ end
 for _, ev in ipairs({ "DUNGEON_CHANGED", "SETTINGS_CHANGED", "BOSS_DUNGEON_ENTERED", "BOSS_DUNGEON_LEFT" }) do
   ns:On(ev, function() ns:DropStaleKeyLevels() end)
 end
-ns:On("LISTING_CHANGED", function() ns:ClearKeyLevels() end)
+-- (A listing that ended because your group is full leaves its dungeon, and so its level.)
+ns:On("LISTING_CHANGED", function()
+  local ok, _, from = pcall(ns.Tracker.DetectDungeon, ns.Tracker)
+  if ok and from == "listed" then ns:DropStaleKeyLevels() else ns:ClearKeyLevels() end
+end)
 
 -- live: true = Live/Applicants context, false = Builder context, nil = the window's current mode.
 local function IsLive(self, live)

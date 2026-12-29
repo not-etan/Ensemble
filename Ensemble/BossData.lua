@@ -184,7 +184,7 @@ BD.list.RubyLifePools = {
     L("HEAL", "Dispel Cold Claws off the tank; cooldown for Frost Overload."),
     L("DPS", "Kick Frigid Shard; break Ice Bulwark fast."),
   } },
-  { name = "Kokia Blazehoof", reqs = { "RLP_BLAZE_VOLLEY" }, lines = {
+  { name = "Kokia Blazehoof", reqs = { "RLP_BLAZE_VOLLEY", "RLP_TANK" }, lines = {
     L("ALL", "Ritual on you: 12 yards from others, near the boss."),
     L("ALL", "Dodge Molten Boulders; leave when the Firestorm dies."),
     L("TANK", "Defensive for every Searing Blows."),
@@ -240,7 +240,7 @@ BD.list.TempleOfSethraliss = {
     L("TANK", "Defensive for Overload."),
     L("HEAL", "Spot-heal Gust targets."),
   } },
-  { name = "Merektha", reqs = { "TOS_POISON_SPIT", "TOS_KNOT_OF_SNAKES" }, lines = {
+  { name = "Merektha", reqs = { "TOS_POISON_SPIT", "TOS_KNOT_OF_SNAKES", "TOS_TANK" }, lines = {
     L("ALL", "Knot of Snakes: stack in melee for one AoE CC."),
     L("ALL", "Thunder Spit on you: drop it at the edge; dodge Burrow."),
     L("TANK", "Defensive for Lightning Bite; park Storm Serpents by the edge."),
@@ -253,7 +253,7 @@ BD.list.TempleOfSethraliss = {
     L("TANK", "Move him off Induction fields; let others soak."),
     L("HEAL", "Heal the spire soakers."),
   } },
-  { name = "Avatar of Sethraliss", reqs = { "TOS_FLAME_SHOCK", "TOS_TORMENTORS" }, lines = {
+  { name = "Avatar of Sethraliss", reqs = { "TOS_FLAME_SHOCK", "TOS_TORMENTORS", "TOS_TANK" }, lines = {
     L("ALL", "Kill every Essence Defiler first."),
     L("ALL", "Latent Hex on you: drop it at the room's edge."),
     L("ALL", "Vile Charge on you: use a defensive."),
