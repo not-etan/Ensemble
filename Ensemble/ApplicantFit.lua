@@ -899,6 +899,9 @@ function Fit:Evaluate(ctx, group)
   if ev.roleConflict then
     local r = conflicts[1]
     local held = ctx.reservedRoles and ctx.reservedRoles[r] or 0
+    local free, want = ctx.open[r] or 0, 0
+    for _, x in ipairs(roles) do if x == r then want = want + 1 end end
+    ev.tooMany = free > 0 or nil   -- a slot is open, just not one for each of them
     local mine
     for _, a in ipairs(group.members) do
       for _, m in ipairs(ctx.members) do
@@ -908,6 +911,8 @@ function Fit:Evaluate(ctx, group)
     if mine then
       ev.reservedFriend = true   -- Hide Poor keeps this card (1.5.0 review, R6)
       ev.headline = "Your reserved slot is for " .. tostring(mine.name) .. ": invite them yourself"
+    elseif free > 0 then
+      ev.headline = "Only " .. free .. " " .. ROLE_NAME[r] .. " slot" .. (free == 1 and "" or "s") .. " open, and " .. want .. " of them are " .. ROLE_NAME[r]
     elseif held > 0 then
       ev.headline = "No open " .. ROLE_NAME[r] .. " slot - the last " .. (held > 1 and (held .. " ") or "")
         .. ROLE_NAME[r] .. (held > 1 and " slots are" or " slot is") .. " reserved"
@@ -916,22 +921,32 @@ function Fit:Evaluate(ctx, group)
         (SLOTS_PER_ROLE[r] == 1 and ("a " .. ROLE_NAME[r]:lower()) or (SLOTS_PER_ROLE[r] .. " " .. ROLE_NAME[r]))
     end
   else
-    -- Closes the group's last open dungeon requirement(s): the clearest reason to invite.
-    local needs, needList, afterMissing = {}, {}, 0
+    -- Leaves nothing missing, the last dungeon need included: the clearest reason to invite. It
+    -- counts every need "Group after:" does (Bloodlust and the dispels too). A thin need is a gap
+    -- too, so "all your gaps" is only for a group that ends up with none.
+    local dungeonMissing = false
     for _, it in ipairs((base.dungeon and base.dungeon.gaps) or {}) do
-      if it.status == "missing" and not it.unconfirmed and not it.aggregate and not needs[it.req.need] then
-        needs[it.req.need] = true
-        needList[#needList + 1] = UD:CapLabel(it.req.need)
-      end
-    end
-    for _, it in ipairs((ev.after.dungeon and ev.after.dungeon.gaps) or {}) do
-      if it.status == "missing" and not it.unconfirmed then afterMissing = afterMissing + 1 end
+      if it.status == "missing" and not it.unconfirmed and not it.aggregate then dungeonMissing = true; break end
     end
     local firstFix = ev.dungeonFixes[1]
-    if #needList > 0 and afterMissing == 0 and firstFix and firstFix.text:find("^Covers ") then
+    if dungeonMissing and ev.groupAfter.status ~= "missing" and firstFix and firstFix.text:find("^Covers ") then
+      local filled, viaOf = {}, {}
+      for _, f in ipairs(ev.dungeonFixes) do
+        if f.cap and viaOf[f.cap] ~= false then viaOf[f.cap] = f.via or false end
+      end
+      for _, row in ipairs(ctx.baseReady.risks) do
+        local now, via = readyAfter.rows[row.cap], viaOf[row.cap]
+        if not now or now.status ~= "thin" then
+          filled[#filled + 1] = row.label .. (via and (" with " .. UD:CapWith(via)) or "")
+        end
+      end
+      local cast = firstFix.text:gsub("^Covers ", "")
       ev.onlyGap = true
-      ev.headline = #needList == 1 and ("Fills your only gap: " .. firstFix.text:gsub("^Covers ", ""))
-        or ("Fills all your gaps: " .. table.concat(needList, ", "))
+      if ev.groupAfter.status == "thin" then
+        ev.headline = "Leaves nothing missing: covers " .. (#filled > 1 and table.concat(filled, ", ") or cast)
+      else
+        ev.headline = #filled == 1 and ("Fills your only gap: " .. cast) or ("Fills all your gaps: " .. table.concat(filled, ", "))
+      end
     end
     local strongFix
     for _, f in ipairs(ev.dungeonFixes) do
@@ -1082,7 +1097,8 @@ function Fit:ScoreSteps(ctx, ev)
       "Raised to %d: they fully close a critical gap, so no applicant who doesn't rates above them.", ev.score) }
   end
   if ev.roleConflict then
-    steps[#steps + 1] = { value = ev.score, text = string.format("Their role has no open slot, so the score is capped at 15: %d.", ev.score) }
+    steps[#steps + 1] = { value = ev.score, text = string.format("%s, so the score is capped at 15: %d.",
+      ev.tooMany and "There isn't an open slot for each of them" or "Their role has no open slot", ev.score) }
   end
   return steps
 end

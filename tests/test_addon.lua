@@ -2760,7 +2760,7 @@ do
   UIE:BuildFinderPanel()
   ok(UIE.ap.needs ~= nil and UIE.fp ~= nil and UIE.fp.needs ~= nil, "What we need buttons on Applicants and the Group Finder panel")
   -- Only-gap headline
-  ok(by.Cleanser.onlyGap and by.Cleanser.headline:find("^Fills [%a ]+gaps?: ") ~= nil,
+  ok(by.Cleanser.onlyGap and by.Cleanser.headline:find("^Leaves nothing missing: covers ") ~= nil,
     "an applicant who closes the last gap says so: " .. tostring(by.Cleanser.headline))
   -- Data date
   UIE:Show("dungeons"); RunTimers()

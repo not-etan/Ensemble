@@ -5210,7 +5210,8 @@ function UI:RenderApplicantDetail(list, ctx, ev, pinned, pinned2, gone)
       ev.experience.text, math.floor(ev.experience.weight * 100 + 0.5), ctx.keyLevel), { size = 11, gap = 2 })
   end
   if ev.roleConflict then
-    list:Add(HEX.muted .. "Rated poor because their role has no open slot.|r", { size = 11 })
+    list:Add(HEX.muted .. (ev.tooMany and "Rated poor because there isn't an open slot for each of them.|r"
+      or "Rated poor because their role has no open slot.|r"), { size = 11 })
   elseif ev.flat then
     list:Add(HEX.muted .. "No real difference between picks for this slot: decide on experience.|r", { size = 11 })
   elseif #ev.roles > 1 then
