@@ -462,6 +462,13 @@ function UI:RenderBrief(L, b)
     L:Space(5)
   end
 
+  -- Smaller needs that are nobody's own job: whoever has the ability answers.
+  if #b.answer > 0 then
+    local t = {}
+    for _, e in ipairs(b.answer) do t[#t + 1] = e.cast .. " (" .. ns.UD:CapShort(e.req.need) .. ")" end
+    L:Add(HEX.muted .. "You can also answer: " .. table.concat(t, ", ") .. ".|r", { size = 10, gap = 2 })
+  end
+
   -- Every big row is listed above; if one ever isn't (restBig), the count says so rather than
   -- calling it medium or low (1.7.0 review, R3).
   local more = b.rest + (b.restBig or 0)

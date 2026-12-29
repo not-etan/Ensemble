@@ -78,6 +78,7 @@ end
 --     dispel  = { mine = {entry}, backup = {entry} },
 --     defense = { label, mine = {entry}, count },
 --     notYours = { entry + why },
+--     answer = { entry }  (medium and low needs that are nobody's job, which you can answer),
 --     lust = { uses, custom, yours },
 --     skipped = N (trash rows you hid), rest = N (medium and low rows not shown as yours) }
 function Brief:Build(dk, r, plan)
@@ -91,7 +92,7 @@ function Brief:Build(dk, r, plan)
   local b = { dk = dk, solo = solo, spec = m.label, role = m.role, classFile = m.classFile,
               level = ns.Affixes and ns.Affixes:KeyLevel(dk) or nil,
               kick = { mine = {}, free = {}, backup = {} }, stop = { mine = {}, also = {} },
-              dispel = { mine = {}, backup = {} }, defense = { mine = {}, count = 0 }, notYours = {},
+              dispel = { mine = {}, backup = {} }, defense = { mine = {}, count = 0 }, notYours = {}, answer = {},
               skipped = #(plan.skipped or {}) }
 
   -- Kicks
@@ -141,27 +142,25 @@ function Brief:Build(dk, r, plan)
 
   -- Dispels, purges, soothes
   for _, row in ipairs(plan.dispels or {}) do
+    local stopper
+    for _, st in ipairs(row.stoppers or {}) do if st.index == me then stopper = st end end
     if row.primary and row.primary.index == me then
       b.dispel.mine[#b.dispel.mine + 1] = Entry(row, { type = row.type, ability = row.primary.ability,
         backupWho = row.backup and { label = row.backup.label, class = row.backup.class } or nil,
         noBackup = (not row.backup and row.severity == "critical") or nil })
     elseif row.backup and row.backup.index == me then
       b.dispel.backup[#b.dispel.backup + 1] = Entry(row, { type = row.type })
+    elseif stopper then
+      b.stop.mine[#b.stop.mine + 1] = Entry(row, { ability = stopper.ability, instead = row.type })
     elseif BIG[row.severity] then
-      local stopper
-      for _, st in ipairs(row.stoppers or {}) do if st.index == me then stopper = st end end
-      if stopper then
-        b.stop.mine[#b.stop.mine + 1] = Entry(row, { ability = stopper.ability, instead = row.type })
-      else
-        local can = #(UD:Sources(m.profile, row.key, Settings()) or {}) > 0
-        local verb = (row.type == "Purge" and "a purge") or (row.type == "Soothe" and "a soothe") or ("a " .. row.type .. " dispel")
-        local who = row.primary and (AS.ShortName(row.primary.label) .. " takes it.")
-          or (AS.StopsInstead(row) and ("Nobody here can remove it; " .. AS:OwnerNames({ kind = "dispel", row = row }) .. " stop" .. (#row.stoppers == 1 and "s" or "") .. " it instead."))
-          or "Nobody here can: use defensives."
-        if solo then who = can and "" or "Bring someone who can, or use defensives." end
-        b.notYours[#b.notYours + 1] = Entry(row, { type = row.type,
-          why = "Needs " .. verb .. (can and "." or "; you can't remove it.") .. (who ~= "" and (" " .. who) or "") })
-      end
+      local can = #(UD:Sources(m.profile, row.key, Settings()) or {}) > 0
+      local verb = (row.type == "Purge" and "a purge") or (row.type == "Soothe" and "a soothe") or ("a " .. row.type .. " dispel")
+      local who = row.primary and (AS.ShortName(row.primary.label) .. " takes it.")
+        or (AS.StopsInstead(row) and ("Nobody here can remove it; " .. AS:OwnerNames({ kind = "dispel", row = row }) .. " stop" .. (#row.stoppers == 1 and "s" or "") .. " it instead."))
+        or "Nobody here can: use defensives."
+      if solo then who = can and "" or "Bring someone who can, or use defensives." end
+      b.notYours[#b.notYours + 1] = Entry(row, { type = row.type,
+        why = "Needs " .. verb .. (can and "." or "; you can't remove it.") .. (who ~= "" and (" " .. who) or "") })
     end
   end
   SortEntries(b.dispel.mine); SortEntries(b.dispel.backup)
@@ -186,6 +185,8 @@ function Brief:Build(dk, r, plan)
         b.defense.count = b.defense.count + CountNames(req.source)
       elseif BIG[row.severity] then
         b.notYours[#b.notYours + 1] = Entry(row, { why = "A tank buster: the tank's defensives and the healer handle it." })
+      elseif mine then
+        b.answer[#b.answer + 1] = Entry(row)
       end
     elseif req.need == "stop" or req.need == "aoe_stop" then
       if mine then
@@ -204,16 +205,18 @@ function Brief:Build(dk, r, plan)
         local names = AS:OwnerNames({ kind = "other", row = row })
         b.notYours[#b.notYours + 1] = Entry(row, { why = "Needs " .. label .. "." .. (names and (" Covered by " .. names .. ".") or (solo and "" or " Nobody here has it.")) })
       end
+    elseif mine then
+      b.answer[#b.answer + 1] = Entry(row)
     end
   end
-  SortEntries(b.stop.mine); SortEntries(b.stop.also); SortEntries(b.defense.mine); SortEntries(b.notYours)
+  SortEntries(b.stop.mine); SortEntries(b.stop.also); SortEntries(b.defense.mine); SortEntries(b.notYours); SortEntries(b.answer)
   b.defense.label = m.role == "TANK" and "tank busters" or "tank busters: heal through them or use an external"
 
   -- What the brief doesn't spell out: the medium and low rows that aren't yours. Every
   -- critical and high row is listed above (yours, a backup, a stop, or "not yours"), so the
   -- count never hides a big one; `restBig` would count any that slipped through (tests check 0).
   local shown = {}
-  for _, list in ipairs({ b.kick.mine, b.kick.free, b.kick.backup, b.stop.mine, b.stop.also, b.dispel.mine, b.dispel.backup, b.defense.mine, b.notYours }) do
+  for _, list in ipairs({ b.kick.mine, b.kick.free, b.kick.backup, b.stop.mine, b.stop.also, b.dispel.mine, b.dispel.backup, b.defense.mine, b.notYours, b.answer }) do
     for _, e in ipairs(list) do shown[e.req.id] = true end
   end
   b.rest, b.restBig = 0, 0

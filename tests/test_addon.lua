@@ -13912,6 +13912,7 @@ do
     local r = AN:Analyze(mem, dk, s)
     return AS:Build(r, s), r
   end
+  local function clean(t) return (tostring(t):gsub("|H.-|h", ""):gsub("|T.-|t", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|[hr]", "")) end
   local function text(lines) return table.concat(lines, "\n") end
   local state = 7
   local function rnd(n) state = (state * 1103515245 + 12345) % 2147483648; return math.floor(state / 65536) % n + 1 end
@@ -13985,6 +13986,46 @@ do
   ok(dn:find("Nobody can soothe Mother's Wrath: use defensives (Blessing of Protection).", 1, true), "a soothe whose row lists a defensive names yours: " .. dn)
   local trash = AS:SectionLines(planOf("MurderRow", { 66, 65, 70, 258, 252 }), DD.list.MurderRow.requirements, "[Ensemble] On the way - ", "full")
   ok(text(trash):find("Nobody can soothe Back to Work!", 1, true) and not text(trash):find("remove Soothe", 1, true), "the trash post says the same")
+
+  -- FP-7: your brief names every cast the plan names you for, and every need you can answer.
+  -- What it only counts isn't yours, as the line says.
+  local lost, more = {}, 0
+  local function check(dk, specs, me)
+    local plan, r = planOf(dk, specs, me)
+    local b = BR:Build(dk, r, plan)
+    local shown = {}
+    for _, list in ipairs({ b.kick.mine, b.kick.free, b.kick.backup, b.stop.mine, b.stop.also, b.dispel.mine, b.dispel.backup, b.defense.mine, b.notYours, b.answer or {} }) do
+      for _, x in ipairs(list) do shown[x.req.id] = (shown[x.req.id] or 0) + 1; if shown[x.req.id] > 1 then lost[x.req.id .. " twice"] = true end end
+    end
+    for _, x in ipairs(AS:Rows(plan)) do
+      if not shown[x.row.req.id] then
+        more = more + 1
+        for _, list in ipairs({ x.row.stoppers or {}, x.row.who or {}, x.row.kickers or {}, { x.row.primary }, { x.row.backup } }) do
+          for _, w in ipairs(list) do if w.index == me then lost[x.row.cast] = true end end
+        end
+      end
+    end
+    return b
+  end
+  for _, dk in ipairs(DD.order) do
+    for _, list in ipairs({ tanks, healers, dps }) do for _, id in ipairs(list) do check(dk, { id }, 1) end end
+    for _ = 1, 25 do check(dk, randomGroup(), rnd(5)) end
+  end
+  ok(next(lost) == nil and more > 100, "FP-7: nothing that's yours is only counted: " .. tostring((next(lost))) .. ", " .. more)
+  e.UI:Show("dungeons"); RunTimers()
+  local function brief(...)
+    local L = e.UI.pp.brief
+    L:Clear(); e.UI:RenderBrief(L, check(...)); L:Finish()
+    local t = {}
+    for i = 1, L.used do t[i] = clean(L.pool[i]:GetText()) end
+    return text(t)
+  end
+  local tos = brief("TempleOfSethraliss", { 73, 257, 260, 72, 265 }, 1)
+  ok(tos:find("Addle Mind Faithless Subjugator  instead of a Curse dispel, with Pummel", 1, true), "FP-7: a medium cast you stop instead of a dispel: " .. tos)
+  local ret = brief("TheBlindingVale", { 70 }, 1)
+  ok(ret:find("You can also answer: Bloodthorn Roots (Freedom), Earthrupture Strike (External).", 1, true), "FP-7: the smaller needs you can answer: " .. ret)
+  ok(ret:find("When free: Light Bolt [Radiant Spellsower]", 1, true), "FP-9: your brief says which Light Bolt")
+  e.UI:Hide(); RunTimers()
 end
 
 -- 108. Review fixes D
