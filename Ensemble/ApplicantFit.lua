@@ -270,27 +270,15 @@ local function ValidRole(r)
   return (r == "TANK" or r == "HEALER" or r == "DAMAGER") and r or nil
 end
 
-local function MemberRole(m)
-  local p = m.specID and UD:GetSpec(m.specID)
-  return (p and p.role) or ValidRole(m.role)
-end
-
--- Open slots per role for the current party. Members with no known role take a DPS slot
--- first (the most common case for a pending member), then whatever is left.
+-- Open slots per role for the current party: the slots Composition shows as empty
+-- (Analysis:RosterToSlots), so both always agree and never count more than five players.
 function Fit:OpenRoles(members)
   Init()
-  local open = { TANK = 1, HEALER = 1, DAMAGER = 3 }
-  local unknown = 0
-  for _, m in ipairs(members) do
-    local role = MemberRole(m)
-    if role then open[role] = open[role] - 1 else unknown = unknown + 1 end
+  local open = { TANK = 0, HEALER = 0, DAMAGER = 0 }
+  local slots = A:RosterToSlots(members)
+  for s = 1, ns.NUM_SLOTS do
+    if not slots[s] then open[ns.SLOT_ROLES[s]] = open[ns.SLOT_ROLES[s]] + 1 end
   end
-  for _ = 1, unknown do
-    if open.DAMAGER > 0 then open.DAMAGER = open.DAMAGER - 1
-    elseif open.HEALER > 0 then open.HEALER = open.HEALER - 1
-    elseif open.TANK > 0 then open.TANK = open.TANK - 1 end
-  end
-  for _, r in ipairs(ROLES) do if open[r] < 0 then open[r] = 0 end end
   return open
 end
 

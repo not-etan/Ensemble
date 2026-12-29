@@ -747,7 +747,7 @@ function Analysis:SuggestClassesUncached(slotMembers, slotRoles, dungeonKey, set
   for _, m in ipairs(filled) do
     local p = m.specID and UD:GetSpec(m.specID)
     local cls = (p and p.class) or m.classFile
-    local role = (p and p.role) or m.role
+    local role = Analysis.MemberRole(m)
     if cls and role then taken[role .. ":" .. cls] = true end
   end
   -- The key's level, for its affixes and for how much a thin need weighs (as in the slot
@@ -1399,26 +1399,43 @@ function Analysis:DungeonProfile(dungeonKey, settings, level)
   return { needs = needs, roles = roles, total = #reqs }
 end
 
+-- The role a member plays: the one the group gave them (a tank spec can queue as DPS), else
+-- their spec's. nil when neither is known (a party made by hand gives no roles, and their spec
+-- may not be read yet).
+function Analysis.MemberRole(m)
+  if m.role == "TANK" or m.role == "HEALER" or m.role == "DAMAGER" then return m.role end
+  local p = m.specID and ns.UD:GetSpec(m.specID)
+  return p and p.role or nil
+end
+
+local function ClassHasRole(classFile, role)
+  local cls = classFile and ns.UD.classes[classFile]
+  if not cls then return true end
+  for _, id in ipairs(cls.specs) do if ns.UD:GetSpec(id).role == role then return true end end
+  return false
+end
+
 -- Place a live roster into role slots (1 tank / 1 healer / 3 dps), so the same Suggest
--- logic works in Live mode. Members with an unknown role fill whatever is left.
+-- logic works in Live mode. A member with no known role, or whose role is taken, goes to a DPS
+-- slot (the most likely), else healer, else tank, as long as their class can play it; if none
+-- of those is free, to whatever is.
 function Analysis:RosterToSlots(members)
-  local slots, used = {}, {}
-  local function place(role, slotIndex)
-    for i, m in ipairs(members) do
-      if not used[i] then
-        local p = m.specID and ns.UD:GetSpec(m.specID)
-        local mrole = (p and p.role) or m.role
-        if mrole == role then used[i] = true; slots[slotIndex] = m; return end
+  local slots, rest = {}, {}
+  local function place(m, role, anyClass)
+    for s = 1, ns.NUM_SLOTS do
+      if not slots[s] and (not role or ns.SLOT_ROLES[s] == role) and (anyClass or ClassHasRole(m.classFile, ns.SLOT_ROLES[s])) then
+        slots[s] = m
+        return true
       end
     end
+    return false
   end
-  for s = 1, ns.NUM_SLOTS do place(ns.SLOT_ROLES[s], s) end
-  for i, m in ipairs(members) do
-    if not used[i] then
-      for s = 1, ns.NUM_SLOTS do
-        if not slots[s] then slots[s] = m; used[i] = true; break end
-      end
-    end
+  for _, m in ipairs(members) do
+    local role = Analysis.MemberRole(m)
+    if not (role and place(m, role, true)) then rest[#rest + 1] = m end
+  end
+  for _, m in ipairs(rest) do
+    local _ = place(m, "DAMAGER") or place(m, "HEALER") or place(m, "TANK") or place(m, nil, true)
   end
   return slots
 end

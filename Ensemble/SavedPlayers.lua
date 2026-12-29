@@ -232,8 +232,7 @@ local function PartyRoles()
   if ns.Tracker.enabled then
     for _, m in ipairs(ns.Tracker:GetComp()) do
       n = n + 1
-      local s = m.specID and ns.UD:GetSpec(m.specID)
-      local r = (s and s.role) or m.role
+      local r = ns.Analysis.MemberRole(m)   -- as the open slots on Composition and Applicants
       if roles[r] then roles[r] = roles[r] + 1 end
     end
     return roles, n
