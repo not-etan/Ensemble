@@ -6654,6 +6654,14 @@ function UI:BuildHistoryPage()
   hp.insights = LineList(right, W - 24 - 520 - 10 - 12, colH - 34):Fill(6, -28, -6, 6)
 end
 
+-- The History tab on one dungeon, from its newest key.
+function UI:OpenHistory(dungeonKey)
+  local hp = self.hp
+  hp.filter, hp.shown = dungeonKey, UI.HISTORY_PAGE
+  hp.runs:ScrollTo(0)
+  self:SetTab("history")
+end
+
 function UI:RefreshHistory()
   local hp = self.hp
   hp.filterBtn.text:SetText(hp.filter and self:DungeonLabel(hp.filter) or "All dungeons")
@@ -7941,7 +7949,7 @@ UI.TAB_EVENTS = {
     RESERVED_CHANGED = true },
   dungeons = { DUNGEON_CHANGED = true, LUST_CHANGED = true, BOSS_ORDER_CHANGED = true,
     BOSS_DUNGEON_ENTERED = true, BOSS_DUNGEON_LEFT = true, LISTING_CHANGED = true,
-    TRASH_CHANGED = true, LIVE_ROSTER_CHANGED = Grouped, ASSIGNMENTS_CHANGED = Grouped },
+    TRASH_CHANGED = true, LIVE_ROSTER_CHANGED = Grouped, ASSIGNMENTS_CHANGED = Grouped, HISTORY_CHANGED = true },
   history = { HISTORY_CHANGED = true },
   settings = { DUNGEON_CHANGED = FillSection, LIVE_ROSTER_CHANGED = FillSection, FILL_ARMED = FillSection,
     FILL_SETTINGS_CHANGED = FillSection, RESERVED_CHANGED = FillSection, SAVED_PLAYERS_CHANGED = PlayersSection },

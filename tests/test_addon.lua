@@ -5746,7 +5746,7 @@ do
     { "LUST_CHANGED", { composition = 0, plan = 1, applicants = 0, dungeons = 1, history = 0, settings = 0 } },
     { "BOSS_ORDER_CHANGED", { composition = 0, plan = 1, applicants = 0, dungeons = 1, history = 0, settings = 0 } },
     { "ASSIGNMENTS_CHANGED", { composition = 0, plan = 1, applicants = 0, dungeons = 0, history = 0, settings = 0 } },
-    { "HISTORY_CHANGED", { composition = 0, plan = 0, applicants = 1, dungeons = 0, history = 1, settings = 0 } },
+    { "HISTORY_CHANGED", { composition = 0, plan = 0, applicants = 1, dungeons = 1, history = 1, settings = 0 } },
     { "DUNGEON_CHANGED", { composition = 1, plan = 1, applicants = 1, dungeons = 1, history = 0, settings = 0 } },
     { "BOSS_DUNGEON_ENTERED", { composition = 0, plan = 0, applicants = 0, dungeons = 1, history = 0, settings = 0 } },
     { "FILL_ALERT", { composition = 0, plan = 0, applicants = 1, dungeons = 0, history = 0, settings = 0 } },
@@ -11612,8 +11612,88 @@ do
 end
 
 -- 100. Last time here
--- (slot 100 start)
--- (slot 100 end)
+do
+  KEEP_VIEW = true
+  ROSTER = { player = { guid = "P", name = "Etan", class = "PALADIN", spec = 70, role = "DAMAGER" } }
+  LISTING, APPLICANTS, INSPECT_CACHE = nil, {}, {}
+  OWNED_KEY, OWNED_LEVEL, CURRENT_AFFIXES, ACTIVE_CHALLENGE = nil, nil, {}, nil
+  EnsembleDB = nil
+  local e = boot()
+  local H, UI, TOS = e.History, e.UI, "TempleOfSethraliss"
+  local DAY, now = 86400, e.Dungeons.SEASON_START + 100 * 86400
+  local function clean(t) return (tostring(t or ""):gsub("|T.-|t", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+  -- A key `days` ago: kills = { seconds or false per boss }, wipes = { [boss] = n }.
+  local function key(days, level, result, kills, wipes, time, deaths)
+    local r = { key = TOS, mapID = 250, level = level, result = result, started = now - days * DAY, ended = now - days * DAY + 2000, time = time,
+      timeLimit = 1800, deaths = deaths, affixes = {}, gaps = {}, comp = { { specID = 65, classFile = "PALADIN", role = "HEALER", name = "Zed", full = "Zed-Realm" } } }
+    for i, t in pairs(kills or {}) do r.splits = r.splits or {}; r.splits[i] = { enc = 2123 + i, boss = i, t = t, n = i } end
+    for i, n in pairs(wipes or {}) do r.wipes = r.wipes or {}; r.wipes[#r.wipes + 1] = { enc = 2123 + i, boss = i, n = n, best = 12 } end
+    return r
+  end
+  local function last(...) e.db.history = { ... }; return H:LastTime(TOS) end
+  local function text(...) local l = last(...); return l and (l.lead .. ": " .. l.text) end
+  local best = key(9, 12, "timed", { 300, 700, 1100, 1500 }, nil, 1700, 2)
+
+  ok(last() == nil and H:LastTime(nil) == nil, "100: no key recorded: no line")
+  -- Over time, with a timed key to compare: the same stretch the History tab's lesson names.
+  local slow = key(1, 13, "overtime", { 330, 760, 1400, 1820 }, { [3] = 2 }, 2050, 9)
+  local l = last(slow, best)
+  ok(l and l.lead .. ": " .. l.text == "Last time: +13, over time. Most time lost before the Galvazzt kill (+4:00); 2 wipes there.", "100: over time: " .. tostring(l and l.text))
+  local lesson = H:Lesson(slow, e.db.history)
+  ok(lesson == "Over time with no utility gaps: " .. H:StretchText(H:WorstStretch(slow)) .. "." and l.tip:find("The most time went between Merektha and Galvazzt (+4:00 vs your best timed +12)", 1, true)
+    and l.tip:find("34:10 / 30:00, 9 deaths", 1, true) and l.tip:find("Galvazzt: wiped 2x, best 12%.", 1, true), "100: its hover text says what History says:\n" .. l.tip .. "\n" .. lesson)
+  ok(not (l.text .. l.tip):find("Zed", 1, true), "100: no player's name")
+  ok(text(key(1, 13, "overtime", { 330, 760, 1400, 1820 }, { [3] = 1, [2] = 3 }, 2050), best) == "Last time: +13, over time. Most time lost before the Galvazzt kill (+4:00); 1 wipe there, 3 on Merektha.", "100: wipes elsewhere are named too")
+  ok(text(key(1, 13, "overtime", { 300, 700, 1100, 1500 }, { [1] = 1 }, 2050), best) == "Last time: +13, over time. Most time lost after Avatar of Sethraliss (+5:50); 1 wipe on Adderis and Aspix.", "100: the stretch after the last boss")
+  -- Nothing to compare with: no "time lost", never a guess.
+  ok(text(slow) == "Last time: +13, over time. 2 wipes on Galvazzt.", "100: no timed key to compare: only what's known: " .. text(slow))
+  ok(text(key(1, 11, "overtime", nil, nil, 2050, 9), best) == "Last time: +11, over time. 9 deaths.", "100: a key without splits")
+  ok(text(key(1, 11, "overtime", nil, nil, 2050), best) == "Last time: +11, over time.", "100: a key with nothing else recorded")
+  ok(text(key(1, 11, "overtime", nil, { [1] = 1, [2] = 4, [4] = 2 }, 2050)) == "Last time: +11, over time. 4 wipes on Merektha, 3 on other bosses.", "100: wipes on three bosses are all counted")
+  -- Timed: no time to have lost.
+  ok(text(key(1, 11, "timed", { 330, 760, 1300, 1600 }, { [2] = 1 }, 1750), best) == "Last time: +11, timed. 1 wipe on Merektha.", "100: a timed key says so, with its wipes")
+  -- The newest counts at any level; the line names the level.
+  ok(text(key(1, 2, "timed", nil, nil, 900), slow, best) == "Last time: +2, timed.", "100: a much lower key is still your last time, and says its level")
+  -- Abandoned: only with a wipe to learn from; a newer one passed over is never called your last time.
+  ok(text(key(1, 14, "abandoned", { 400 }, { [2] = 3 }), best) == "Last time: +14, abandoned. 3 wipes on Merektha.", "100: an abandoned key with wipes counts")
+  local after = last(key(1, 14, "abandoned"), slow, best)
+  ok(after.lead == "Last finished key" and after.text:find("^%+13, over time") and after.tip:find("You've abandoned a newer key here.", 1, true), "100: a group that broke up is passed over, and the line says it's the last finished one")
+  ok(last(key(1, 14, "abandoned")) == nil, "100: only a group that broke up: no line")
+  -- From before the season, still open, or recording off: none.
+  ok(last(key(130, 13, "overtime", nil, { [1] = 1 }, 2050)) == nil, "100: a key from an older season doesn't count")
+  e.db.awayRuns = { P = key(0, 15, nil, { 400 }, { [2] = 1 }) }; e.db.awayRuns.P.left = now
+  ok(text(slow, best):find("^Last time: %+13"), "100: a key you stepped out of hasn't ended, so it isn't your last time")
+  e.db.awayRuns = nil
+  e.db.settings.history = false
+  ok(last(slow, best) == nil, "100: recording off: no line")
+  e.db.settings.history = true
+  local other = key(1, 13, "overtime"); other.key = "KingsRest"
+  ok(last(other) == nil, "100: another dungeon's key")
+
+  -- On the Dungeon tab: the brief's first line, and a click opens this dungeon in History.
+  e.db.history = { slow, best }
+  UI:Show("dungeons"); UI:SetPrimerPick(TOS); UI:Refresh(); RunTimers()
+  local brief = UI.pp.brief
+  ok(clean(brief.pool[1]:GetText()) == "Last time: " .. l.text, "100: Your brief opens with it: " .. clean(brief.pool[1]:GetText()))
+  e.db.settings.history = false; e:Fire("SETTINGS_CHANGED"); RunTimers()
+  ok(not clean(brief.pool[1]:GetText()):find("Last time", 1, true), "100: gone with recording off")
+  e.db.settings.history = true; e:Fire("SETTINGS_CHANGED"); RunTimers()
+  -- A key that ends while the tab is open updates it.
+  table.insert(e.db.history, 1, key(0, 12, "timed", nil, nil, 1750)); e:Fire("HISTORY_CHANGED"); RunTimers()
+  ok(clean(brief.pool[1]:GetText()) == "Last time: +12, timed.", "100: a key that just ended shows at once")
+  local link
+  for i = 1, brief.bused do local b = brief.bpool[i]; if tostring(rawget(b, "tip")):find("open this dungeon in History", 1, true) then link = b end end
+  UI.hp.filter = "KingsRest"
+  link:Click(); RunTimers()
+  ok(UI.currentTab == "history" and UI.hp.filter == TOS and clean(UI.hp.filterBtn.text:GetText()):find("Temple of Sethraliss", 1, true) and clean(UI.hp.runs.pool[1]:GetText()):find("+12", 1, true),
+    "100: a click opens this dungeon in History")
+  -- An unknown spec still has a last time.
+  ROSTER = {}
+  UI:SetTab("dungeons"); RunTimers()
+  ok(clean(brief.pool[1]:GetText()) == "Last time: +12, timed." and clean(brief.pool[2]:GetText()):find("Your spec isn't known yet", 1, true), "100: before your spec is read, too")
+  UI:Hide()
+  KEEP_VIEW = nil
+end
 
 -- 101. Gaps opened in place, first-run choice
 -- Proposal 13: a gap clicked in Essentials opens where it is, with what Everything shows for it; only

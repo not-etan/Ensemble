@@ -457,6 +457,12 @@ function UI:RenderBriefPanel(L, dk, level)
   L:Clear()
   local b = ns.Brief and ns.Brief:ForPlayer(dk)
   self.lastBrief = b
+  -- How it went last time, from your own History (1.8.0).
+  local last = ns.History and ns.History:LastTime(dk)
+  if last then
+    L:Add(HEX.muted .. last.lead .. ": |r" .. HEX.text .. last.text .. "|r", { size = 11, gap = 6, tooltip = last.tip,
+      onClick = function() UI:OpenHistory(dk) end })
+  end
   if not b then
     pp.briefTitle:SetText("Your brief")
     L:Add(HEX.muted .. "Your spec isn't known yet, so there's nothing to tailor. The walkthrough on the right has every role's part; pick a role with Show.|r", { size = 11, gap = 4 })

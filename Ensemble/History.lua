@@ -380,6 +380,15 @@ function H:WorstStretch(run, index)
   return worst
 end
 
+-- That stretch in words: "the most time went between A and B (+4:00 vs your best timed +12, 4
+-- deaths there)".
+function H:StretchText(w)
+  local where = w.final and ("after " .. (w.from or "the last boss"))
+    or (w.from and ("between " .. w.from .. " and " .. w.name) or ("up to " .. w.name))
+  return "the most time went " .. where .. " (+" .. H.Clock(w.segLoss) .. " vs your best timed +" .. tostring(w.best.level or "?")
+    .. ((w.deaths and w.deaths > 0) and (", " .. w.deaths .. " death" .. (w.deaths == 1 and "" or "s") .. " there") or "") .. ")"
+end
+
 -- Gaps the group had for this key, judged by the addon's current rules at record time.
 local function Gaps(run)
   local members = {}
@@ -762,14 +771,7 @@ function H:Lesson(run, runs, index, bestIndex)
   -- Over time
   if #gaps == 0 then
     local w = self:WorstStretch(run, bestIndex)
-    if w then
-      local where = w.final and ("after " .. (w.from or "the last boss"))
-        or (w.from and ("between " .. w.from .. " and " .. w.name) or ("up to " .. w.name))
-      return "Over time with no utility gaps: the most time went " .. where .. " (+" .. H.Clock(w.segLoss)
-        .. " vs your best timed +" .. tostring(w.best.level or "?")
-        .. ((w.deaths and w.deaths > 0) and (", " .. w.deaths .. " death" .. (w.deaths == 1 and "" or "s") .. " there") or "")
-        .. ").", "muted"
-    end
+    if w then return "Over time with no utility gaps: " .. self:StretchText(w) .. ".", "muted" end
     return "Over time with no utility gaps: the time went elsewhere" .. (run.deaths and run.deaths > 0 and (" (" .. run.deaths .. " deaths)") or "") .. ".", "muted"
   end
   local lead = gaps[1]
@@ -783,6 +785,64 @@ function H:Lesson(run, runs, index, bestIndex)
     text = text .. ". Also " .. (lead.status == "missing" and "missing" or "thin") .. " in " .. repeats .. " other over-time key" .. (repeats > 1 and "s" or "") .. " here"
   end
   return text .. ".", "warn"
+end
+
+-- "Last time here" (1.8.0): your last key in a dungeon as one line for Your brief, from the same
+-- functions as the History tab. Which key counts:
+--   The newest one that was timed or went over time, at any level (the line names it).
+--   An abandoned key only when a boss wiped you in it; a group that broke up says nothing about
+--   the dungeon. When a newer one is passed over, the line says "Last finished key".
+--   Not a key you stepped out of (it hasn't ended, so it isn't in the history yet), and not one
+--   from before this season.
+--   None while recording is off.
+-- "Most time lost" only for an over-time key, when a timed run of yours has the splits to compare.
+-- Returns { run, lead = "Last time", text, tip } or nil. Never a player's name.
+function H:LastTime(dk)
+  if not (dk and Enabled()) then return nil end
+  local run, passed
+  for _, r in ipairs(self:Runs(dk)) do   -- newest first
+    if (tonumber(r.started) or 0) >= ns.Dungeons.SEASON_START then
+      if r.result == "timed" or r.result == "overtime" or (r.wipes and #r.wipes > 0) then run = r; break end
+      passed = true
+    end
+  end
+  if not run then return nil end
+  local function count(n, word) return n .. " " .. word .. (n == 1 and "" or "s") end
+  local result = run.result == "timed" and "timed" or run.result == "overtime" and "over time" or "abandoned"
+  local level = run.level and ("+" .. run.level) or nil
+
+  local lost = run.result == "overtime" and self:WorstStretch(run) or nil
+  -- A stretch runs from one kill to the next, the fight itself included.
+  local part = lost and ("Most time lost " .. (lost.final and ("after " .. (lost.from or "the last boss"))
+    or ("before the " .. lost.name:gsub("^The ", "") .. " kill")) .. " (+" .. H.Clock(lost.segLoss) .. ")")
+  -- Wipes, on the boss that stretch ends with first, then the most.
+  local wipes, others = {}, 0
+  for _, w in ipairs(run.wipes or {}) do if (w.n or 0) > 0 then wipes[#wipes + 1] = w end end
+  local function there(w) return lost ~= nil and lost.enc ~= nil and w.enc == lost.enc end
+  table.sort(wipes, function(a, b)
+    if there(a) ~= there(b) then return there(a) end
+    if a.n ~= b.n then return a.n > b.n end
+    return tostring(a.enc) < tostring(b.enc)
+  end)
+  local said
+  if wipes[1] then
+    said = count(wipes[1].n, "wipe") .. (there(wipes[1]) and " there" or (" on " .. self:BossName(run, wipes[1])))
+    for i = 2, #wipes do others = others + wipes[i].n end
+    if others > 0 then said = said .. ", " .. others .. " on " .. (#wipes == 2 and self:BossName(run, wipes[2]) or "other bosses") end
+  end
+  local text = (level and (level .. ", ") or "") .. result .. "."
+  if part or said then text = text .. " " .. (part or "") .. ((part and said) and "; " or "") .. (said or "") .. "."
+  elseif (run.deaths or 0) > 0 then text = text .. " " .. count(run.deaths, "death") .. "." end
+
+  -- The hover text: when it was, its time, then the same words as the History tab.
+  local tip = { (date and date("%b %d, %H:%M", run.started or 0) or "Your last key here") .. ": " .. (level and (level .. ", ") or "") .. result
+    .. (run.time and (", " .. H.Clock(run.time) .. (run.timeLimit and (" / " .. H.Clock(run.timeLimit)) or "")) or "")
+    .. (run.deaths and (", " .. count(run.deaths, "death")) or "") .. "." }
+  if lost then tip[#tip + 1] = self:StretchText(lost):gsub("^t", "T") .. "." end
+  for _, w in ipairs(wipes) do tip[#tip + 1] = self:BossName(run, w) .. ": " .. self:WipeText(run, w.enc) .. "." end
+  if passed then tip[#tip + 1] = "You've abandoned a newer key here." end
+  tip[#tip + 1] = "Click to open this dungeon in History."
+  return { run = run, lead = (passed and run.result ~= "abandoned") and "Last finished key" or "Last time", text = text, tip = table.concat(tip, "\n") }
 end
 
 function H:Clear() ns.db.history = {}; ns:Fire("HISTORY_CHANGED") end

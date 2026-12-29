@@ -102,6 +102,10 @@ ns.Dungeons = DD
 -- How current the game data is: shown in the Dungeon tab, Settings > Data, /ens report and
 -- /ens report. Update both with every data pass.
 DD.DATA_PATCH = "12.1.7"
+-- When this season began, as time() (August 18, 2026 in the Americas; Blizzard's "Midnight Season
+-- 2 Begins August 18"). Keys recorded before it don't count as "Last time" in Your brief: a
+-- dungeon that comes back in a later season has other levels, timers and mechanics.
+DD.SEASON_START = 1787011200
 DD.DATA_CHECKED = "December 21, 2026"   -- newest hotfix post the data was checked against
 function DD:FreshnessText()
   return "Data for patch " .. self.DATA_PATCH .. ", checked against Blizzard's hotfixes through " .. self.DATA_CHECKED .. "."
