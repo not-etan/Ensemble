@@ -14619,6 +14619,19 @@ do
     "the Trinity's Thornblade and the Stalker's each link their own spell")
   local dr = BC:Decorate("AltarOfFangs", "Death Rattle: run")
   ok(dr:find(":1299053:boss:Death Rattle|h", 1, true) and not dr:find("1294849", 1, true), "Death Rattle isn't linked as the trash Rattle: " .. dr)
+  -- Ruia's Grievous Thrash and Ziekket's Thornspike are bleeds too, on their cards and in the row.
+  local bleeds = req("TheBlindingVale", "BV_BLEEDS")
+  for _, x in ipairs({ { 3, "Grievous Thrash (Lightwarden Ruia)" }, { 4, "Thornspike (Ziekket)" } }) do
+    local on = false
+    for _, id in ipairs(BC:Boss("TheBlindingVale", x[1]).reqs) do if id == "BV_BLEEDS" then on = true end end
+    ok(on and bleeds.source:find(x[2], 1, true), "bleed cleanse on the boss card: " .. x[2])
+  end
+  local strike = false
+  for _, l in ipairs(BC:Boss("MurderRow", 3).lines) do if l.role == "TANK" and l.text:find("Defensive for Legion Strike", 1, true) then strike = true end end
+  ok(strike, "Xathuux: the tank is told to use a defensive on Legion Strike")
+  -- Voidscar: Method recommends the right path before Atroxus in general, not "only" with Poison dispels.
+  ok(not req("VoidscarArena", "VA_CORROSIVE").note:find("only", 1, true) and req("VoidscarArena", "VA_VOLLEY").note:find("left-hand path", 1, true),
+    "Voidscar Arena: the path notes say what the guide says")
   EnsembleDB = nil
 end
 
