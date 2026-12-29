@@ -124,10 +124,12 @@ end
 ---------------------------------------------------------------------------
 -- Checks
 ---------------------------------------------------------------------------
+-- An entry that is a list: the new name first, then the one it replaces; either will do.
 local API_FUNCTIONS = {
   -- spec detection
   "C_SpecializationInfo.GetSpecialization", "C_SpecializationInfo.GetSpecializationInfo",
-  "GetSpecializationInfoByID", "GetInspectSpecialization", "NotifyInspect", "CanInspect", "ClearInspectPlayer",
+  "GetSpecializationInfoByID", { "C_SpecializationInfo.GetInspectSpecialization", "GetInspectSpecialization" },
+  "NotifyInspect", "CanInspect", "ClearInspectPlayer",
   "GetSpecializationInfoForClassID", "GetNumSpecializationsForClassID",
   -- group finder
   "C_LFGList.HasActiveEntryInfo", "C_LFGList.GetActiveEntryInfo", "C_LFGList.GetActivityInfoTable",
@@ -151,8 +153,11 @@ local function CheckAPIs()
   Section("Client functions")
   local missing = 0
   for _, path in ipairs(API_FUNCTIONS) do
-    if type(Lookup(path)) ~= "function" then
-      Add("FAIL", "missing: " .. path); missing = missing + 1
+    local names = type(path) == "table" and path or { path }
+    local found = false
+    for _, name in ipairs(names) do found = found or type(Lookup(name)) == "function" end
+    if not found then
+      Add("FAIL", "missing: " .. table.concat(names, " / ")); missing = missing + 1
     end
   end
   if missing == 0 then Add("OK", #API_FUNCTIONS .. " functions present", #API_FUNCTIONS)
@@ -1104,9 +1109,11 @@ local function CheckBosses()
   elseif next(BC.eventsOK) == nil then Add("WARN", "boss events not registered yet")
   else Add("OK", "encounter events accepted (window follows boss pulls and kills)") end
   -- 1.7.0: the window shows the trash on the way to a boss; a fight already running when you
-  -- arrive (a /reload) is read from IsEncounterInProgress.
-  if rawget(_G, "IsEncounterInProgress") then Add("OK", "IsEncounterInProgress present (a /reload mid-fight opens on the boss card)")
-  else Add("WARN", "IsEncounterInProgress missing: after a /reload mid-fight the boss window shows the trash section until the next pull") end
+  -- arrive (a /reload) is read from ns.API.EncounterInProgress (the new function, else the old one).
+  local running = Lookup("C_InstanceEncounter.IsEncounterInProgress") and "C_InstanceEncounter.IsEncounterInProgress"
+    or (rawget(_G, "IsEncounterInProgress") and "IsEncounterInProgress")
+  if running then Add("OK", running .. " present (a /reload mid-fight opens on the boss card)")
+  else Add("WARN", "C_InstanceEncounter.IsEncounterInProgress / IsEncounterInProgress missing: after a /reload mid-fight the boss window shows the trash section until the next pull") end
   do
     local WT = ns.Walkthrough
     local pages, sections = 0, 0

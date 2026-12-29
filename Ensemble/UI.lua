@@ -5313,11 +5313,14 @@ end)
 -- Auto-open: when you create a Group Finder listing for a Season dungeon, open the window
 -- on the Applicants tab. Always-on and cheap: one event, one HasActiveEntryInfo call.
 -- Fires only on the not-listed -> listed transition, so editing a listing or /reload
--- while listed never pops the window.
+-- while listed never pops the window. After a /reload the game can load the listing a moment
+-- later than the first look: one that turns up within LISTING_SETTLE seconds of a loading screen
+-- opens nothing, unless the event says it was just created (its first argument, `created`).
+UI.LISTING_SETTLE = 5
 local listingWatcher = CreateFrame("Frame")
 listingWatcher:RegisterEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE")
 listingWatcher:RegisterEvent("PLAYER_ENTERING_WORLD")
-listingWatcher:SetScript("OnEvent", function(_, event) UI:OnListingUpdate(event) end)
+listingWatcher:SetScript("OnEvent", function(_, event, created) UI:OnListingUpdate(event, created) end)
 
 local function HasListing()
   if not (C_LFGList and C_LFGList.HasActiveEntryInfo) then return false end
@@ -5325,10 +5328,14 @@ local function HasListing()
   return ok and has and true or false
 end
 
-function UI:OnListingUpdate(event)
+function UI:OnListingUpdate(event, created)
   local has = HasListing()
   local was = self.wasListed
   self.wasListed = has
+  local now = GetTime and GetTime() or 0
+  if event == "PLAYER_ENTERING_WORLD" then self.loadedAt = now end
+  local late = has and not was and self.loadedAt ~= nil and now - self.loadedAt < self.LISTING_SETTLE
+    and ns.Tracker.Readable(created) ~= true
   -- Auto-fill and reserved slots follow a dungeon listing only (1.7.1): a raid, quest, PvP or
   -- custom listing counts as no listing for them.
   local hosting = has and ns.Tracker:HostingDungeon() or false
@@ -5346,7 +5353,7 @@ function UI:OnListingUpdate(event)
   if has ~= (was == true) or listedKey ~= self.listedKey or activity ~= self.listedActivity then
     self.listedKey, self.listedActivity = listedKey, activity
     if was ~= nil then
-      if ns.Activity then ns.Activity:Log("listing", has and ("listed" .. (listedKey and (": " .. listedKey)
+      if ns.Activity and not late then ns.Activity:Log("listing", has and ("listed" .. (listedKey and (": " .. listedKey)
         or (not hosting and " (not a dungeon)") or "")) or "ended") end
       ns:Fire("LISTING_CHANGED")
     end
@@ -5359,7 +5366,7 @@ function UI:OnListingUpdate(event)
   -- Reserved slots end with the listing they were made for (1.5.0).
   if ns.db and ns.Players then ns.Players:OnListing(hosting, wasHosting == true, wasHosting == nil) end
   if event == "PLAYER_ENTERING_WORLD" or was == nil then return end   -- baseline only
-  if not has or was or not runs then return end
+  if not has or was or late or not runs then return end
   if not ns.db or ns.db.settings.autoOpenOnListing == false then return end
   if InCombatLockdown and InCombatLockdown() then return end
   if not (ns.Tracker.DetectListingDungeon and ns.Tracker:DetectListingDungeon()) then return end  -- not a Season M+ listing
@@ -8329,6 +8336,9 @@ for _, ev in ipairs({ "FILL_ALERT", "FILL_ARMED", "FILL_DONE", "FILL_SETTINGS_CH
   ns:On(ev, function() FillChanged(ev) end)
 end
 ns:On("SAVED_PLAYERS_CHANGED", function() UI:OnTabEvent("SAVED_PLAYERS_CHANGED") end)
+-- Your own spec: your role, your brief and your part of the plan, also when you're alone and the
+-- roster tracker is off.
+ns:On("MY_SPEC_CHANGED", function() UI:QueueRefresh() end)
 ns:On("LIVE_ROSTER_CHANGED", function()
   UI:OnTabEvent("LIVE_ROSTER_CHANGED")
   -- The Applicants tab's dot shows on other tabs, so it follows the roster on its own.

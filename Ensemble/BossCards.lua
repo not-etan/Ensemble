@@ -259,9 +259,8 @@ end
 
 -- A boss fight is running right now (guarded; a secret or missing answer counts as no).
 local function EncounterRunning()
-  if not IsEncounterInProgress then return false end
-  local ok, on = pcall(IsEncounterInProgress)
-  if not ok or on == nil then return false end
+  local on = ns.API.EncounterInProgress()
+  if on == nil then return false end
   if issecretvalue then
     local okS, secret = pcall(issecretvalue, on)
     if not okS or secret then return false end

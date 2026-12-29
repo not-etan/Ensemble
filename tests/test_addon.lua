@@ -933,6 +933,7 @@ do
   local function fire(ev) watcher._scripts.OnEvent(watcher, ev or "LFG_LIST_ACTIVE_ENTRY_UPDATE"); RunTimers() end
   fire("PLAYER_ENTERING_WORLD")
   ok(not (UIl.frame and UIl.frame:IsShown()), "baseline does not open")
+  NOW = NOW + 10   -- made later, not one that loads late (block 109)
   LISTING = "Temple of Sethraliss (Mythic Keystone)"
   fire()
   ok(UIl.frame and UIl.frame:IsShown() and UIl.currentTab == "applicants", "listing opens the Applicants tab")
@@ -12823,6 +12824,215 @@ do
   ok(on:find("> See all needs", 1, true) and on:find("Removes Curses", 1, true) and #off < #on, "109: a gap opened in Essentials follows it")
   UI:Hide()
   KEEP_VIEW = nil; EnsembleDB = nil
+end
+
+-- A member whose spec isn't known yet is asked about again until it is.
+do
+  local ROSTER0, LISTING0, APPLICANTS0, realCan, realTimer, oldInspect = ROSTER, LISTING, APPLICANTS, CanInspect, C_Timer.NewTimer, InspectFrame
+  ROSTER = { player = { guid = "P1", name = "Me", class = "MAGE", spec = 63, role = "DAMAGER" },
+             party1 = { guid = "P2", name = "Ann", class = "WARRIOR", role = "TANK" },
+             party2 = { guid = "P3", name = "Bob", class = "PRIEST", role = "HEALER" } }
+  LISTING, APPLICANTS, INSPECT_CACHE, NOTIFIED, TIMERS = nil, {}, {}, {}, {}
+  -- Timers that wait for their time, with NOW as the clock.
+  local pending = {}
+  C_Timer.NewTimer = function(sec, fn)
+    local t = { at = NOW + sec, fn = fn }
+    function t:Cancel() self.canceled = true end
+    pending[#pending + 1] = t
+    return t
+  end
+  local function live() local n = 0 for _, t in ipairs(pending) do if not t.canceled and not t.done then n = n + 1 end end return n end
+  local function wait(sec)
+    for _ = 1, sec * 4 do
+      NOW = NOW + 0.25
+      for _, t in ipairs({ unpack(pending) }) do if not t.canceled and not t.done and t.at <= NOW then t.done = true; t.fn() end end
+      for i = #pending, 1, -1 do if pending[i].done or pending[i].canceled then table.remove(pending, i) end end
+      RunTimers()
+    end
+  end
+  EnsembleDB = nil
+  local e = boot()
+  local T = e.Tracker
+  local function fire(ev, ...) for _, fr in ipairs(ALLFRAMES) do if fr._events[ev] and fr._scripts.OnEvent then fr._scripts.OnEvent(fr, ev, ...) end end end
+  local function spec(name) for _, m in ipairs(T.members) do if m.name == name then return m.specID end end end
+  local near = {}
+  CanInspect = function(u) return near[u] or false end
+  T:Acquire("test"); wait(5)
+  ok(#NOTIFIED == 0 and not spec("Ann") and live() == 1, "109: out of range: nobody inspected, and one timer waits")
+  -- Ann comes into range, and no roster event says so. Her first inspect gets no answer.
+  near.party1 = true
+  wait(15)
+  ok(#NOTIFIED == 1 and NOTIFIED[1] == "party1", "109: in range now: asked within 15 seconds (" .. #NOTIFIED .. ")")
+  wait(30)
+  local asked = #NOTIFIED
+  ok(asked >= 2 and asked <= 4, "109: no answer: asked again, every 12 seconds or so (" .. asked .. " in 45 seconds)")
+  -- In combat: nothing is asked and nothing waits; the end of the fight starts it again.
+  local oldLock = InCombatLockdown
+  InCombatLockdown = function() return true end
+  wait(15); NOTIFIED = {}
+  wait(120)
+  ok(#NOTIFIED == 0, "109: never in combat (" .. #NOTIFIED .. ")")
+  InCombatLockdown = oldLock
+  fire("PLAYER_REGEN_ENABLED"); wait(15)
+  ok(#NOTIFIED >= 1, "109: again after the fight")
+  -- With the Inspect window open its player stays the one inspected.
+  wait(10)
+  InspectFrame = { IsShown = function() return true end }
+  NOTIFIED = {}; wait(60)
+  ok(#NOTIFIED == 0, "109: never while the Inspect window is open")
+  InspectFrame = nil
+  wait(20); ok(#NOTIFIED >= 1, "109: again once it's closed")
+  -- Both answer: known, and nothing is left running.
+  near.party2 = true
+  INSPECT_CACHE = { P2 = 73, P3 = 257 }
+  wait(20); fire("INSPECT_READY", "P2"); fire("INSPECT_READY", "P3"); wait(20)
+  ok(spec("Ann") == 73 and spec("Bob") == 257, "109: the specs arrive")
+  NOTIFIED = {}; wait(120)
+  ok(#NOTIFIED == 0 and live() == 0, "109: everyone known: nothing asked, no timer (" .. #NOTIFIED .. ", " .. live() .. ")")
+  -- Hidden by the game (in a key): one answer is enough, it isn't asked for over and over.
+  local hidden = {}
+  local oldSecret, oldGet = issecretvalue, GetInspectSpecialization
+  issecretvalue = function(v) return v == hidden end
+  GetInspectSpecialization = function(u) if u == "party3" then return hidden end return oldGet(u) end
+  ROSTER.party3 = { guid = "P4", name = "Cal", class = "ROGUE", role = "DAMAGER" }; near.party3 = true
+  fire("GROUP_ROSTER_UPDATE"); wait(5)
+  fire("INSPECT_READY", "P4"); wait(5); NOTIFIED = {}; wait(120)
+  ok(#NOTIFIED == 0 and not spec("Cal"), "109: an answer the game hides isn't asked for again (" .. #NOTIFIED .. ")")
+  issecretvalue, GetInspectSpecialization = oldSecret, oldGet
+  INSPECT_CACHE.P4 = 260
+  fire("PLAYER_ENTERING_WORLD"); wait(20)
+  ok(spec("Cal") == 260, "109: after the next loading screen it's read")
+  -- Nobody holds the tracker: nothing runs.
+  ROSTER.party4 = { guid = "P5", name = "Dee", class = "DRUID", role = "DAMAGER" }
+  fire("GROUP_ROSTER_UPDATE"); wait(5)
+  ok(live() > 0, "109: an unknown member keeps it going")
+  T:Release("test"); ok(live() == 0, "109: let go of, the tracker leaves no timer")
+  C_Timer.NewTimer, CanInspect, InspectFrame, TIMERS = realTimer, realCan, oldInspect, {}
+  INSPECT_CACHE, NOTIFIED = {}, {}
+  ROSTER, LISTING, APPLICANTS = ROSTER0, LISTING0, APPLICANTS0
+end
+
+-- The game's newer functions first, the deprecated globals behind them; and the checks follow.
+do
+  local ROSTER0 = ROSTER
+  ROSTER = { player = { guid = "P1", name = "Me", class = "MAGE", spec = 63, role = "DAMAGER" },
+             party1 = { guid = "P2", name = "Ann", class = "WARRIOR", role = "NONE" } }
+  local oldGet, oldIn, oldC = GetInspectSpecialization, IsEncounterInProgress, C_InstanceEncounter
+  local function problems(e) return table.concat(e.Verify:Report().problems, "\n") end
+  INSPECT_CACHE = { P2 = 71 }
+  C_SpecializationInfo.GetInspectSpecialization = function(u) return u == "party1" and 73 or 0 end
+  C_InstanceEncounter = { IsEncounterInProgress = function() return true end }
+  EnsembleDB = nil
+  local e = boot()
+  local function annSpec() e.Tracker:Acquire("test"); e.Tracker:Rescan(); local id for _, m in ipairs(e.Tracker.members) do if m.name == "Ann" then id = m.specID end end e.Tracker:Release("test"); return id end
+  ok(annSpec() == 73, "109: party specs come from C_SpecializationInfo first (" .. tostring(annSpec()) .. ")")
+  ok(e.BossCards.EncounterRunning() == true, "109: a running boss fight from C_InstanceEncounter first")
+  ok(not problems(e):find("InspectSpec", 1, true) and not problems(e):find("EncounterInProgress", 1, true), "109: and the report has no problem with either")
+  -- The old globals are gone: still fine, and not a problem in the report.
+  GetInspectSpecialization, IsEncounterInProgress = nil, nil
+  e = boot()
+  ok(annSpec() == 73 and e.BossCards.EncounterRunning() == true, "109: without the old globals nothing changes")
+  ok(not problems(e):find("GetInspectSpecialization", 1, true) and not problems(e):find("IsEncounterInProgress", 1, true), "109: and the report still has no problem")
+  -- Neither: no error, and the report says what's missing.
+  C_SpecializationInfo.GetInspectSpecialization, C_InstanceEncounter = nil, nil
+  e = boot()
+  ok(annSpec() == nil and e.BossCards.EncounterRunning() == false, "109: neither one: unknown, no error")
+  ok(problems(e):find("missing: C_SpecializationInfo.GetInspectSpecialization / GetInspectSpecialization", 1, true)
+    and problems(e):find("C_InstanceEncounter.IsEncounterInProgress / IsEncounterInProgress missing", 1, true), "109: the report names both")
+  GetInspectSpecialization, IsEncounterInProgress, C_InstanceEncounter = oldGet, oldIn, oldC
+  e = boot()
+  ok(annSpec() == 71 and not problems(e):find("InspectSpec", 1, true) and not problems(e):find("EncounterInProgress", 1, true), "109: only the old ones: used as before, and no problem in the report")
+  INSPECT_CACHE, ROSTER, TIMERS = {}, ROSTER0, {}
+end
+
+-- Your own spec changes while you're alone: the open tab and the listings on screen follow.
+do
+  local ROSTER0 = ROSTER
+  KEEP_VIEW = true
+  ROSTER = { player = { guid = "P1", name = "Me", class = "PALADIN", spec = 66, role = "NONE" } }
+  LISTING, OWNED_KEY, OWNED_LEVEL, EnsembleDB = nil, 249, 12, nil
+  local e = boot()
+  local UI = e.UI
+  local function fire(ev, ...) for _, fr in ipairs(ALLFRAMES) do if fr._events[ev] and fr._scripts.OnEvent then fr._scripts.OnEvent(fr, ev, ...) end end end
+  UI:Show("dungeons"); RunTimers()
+  local redrawn, stale = 0, nil
+  e.FinderSearch.RefreshAll = function() redrawn = redrawn + 1 end
+  ok(UI.pp.roleBtns.YOU.text:GetText() == "You: Tank" and not e.Tracker.enabled, "109: alone, a tank")
+  ROSTER.player.spec = 65
+  fire("PLAYER_SPECIALIZATION_CHANGED", "player"); fire("TRAIT_CONFIG_UPDATED", 1); RunTimers()
+  ok(UI.pp.roleBtns.YOU.text:GetText() == "You: Healer", "109: healer now, and the Dungeon tab says so: " .. tostring(UI.pp.roleBtns.YOU.text:GetText()))
+  ok(redrawn == 1, "109: the listings on screen are rated again, once (" .. redrawn .. ")")
+  fire("PLAYER_SPECIALIZATION_CHANGED", "party1"); RunTimers()
+  ok(redrawn == 1, "109: a party member's change isn't yours")
+  UI:Hide()
+  OWNED_KEY, OWNED_LEVEL, KEEP_VIEW, ROSTER = nil, nil, nil, ROSTER0
+end
+
+-- A listing that loads late after a /reload opens nothing; a new one right after it does.
+do
+  local ROSTER0, LISTING0 = ROSTER, LISTING
+  ROSTER = { player = { guid = "P1", name = "Me", class = "MAGE", spec = 63, role = "DAMAGER" } }
+  local KEY = "Altar of Fangs (Mythic Keystone)"
+  local function start(armed)
+    EnsembleDB, LISTING, TIMERS = nil, nil, {}
+    local e = boot()
+    e.db.settings.fill.autoArm = armed or nil
+    local function fire(ev, ...) for _, fr in ipairs(ALLFRAMES) do if fr._events[ev] and fr._scripts.OnEvent then fr._scripts.OnEvent(fr, ev, ...) end end RunTimers() end
+    fire("PLAYER_ENTERING_WORLD", false, true)
+    return e, fire, function() return e.UI.frame ~= nil and e.UI.frame:IsShown() end
+  end
+  local e, fire, open = start(true)
+  NOW = NOW + 1; LISTING = KEY; fire("LFG_LIST_ACTIVE_ENTRY_UPDATE", false)
+  ok(not open(), "109: a listing that loads a second after a /reload opens nothing")
+  ok(e.FillGroup.armed and e.UI.listedKey == "AltarOfFangs", "109: but it counts as listed")
+  fire("LFG_LIST_ACTIVE_ENTRY_UPDATE", false); ok(not open(), "109: nor does its next update")
+  NOW = NOW + 60; LISTING = nil; fire("LFG_LIST_ACTIVE_ENTRY_UPDATE"); LISTING = KEY; fire("LFG_LIST_ACTIVE_ENTRY_UPDATE", true)
+  ok(open() and e.UI.currentTab == "applicants", "109: the next one you make opens it")
+  e.UI:Hide(); e.FillGroup:SetArmed(false)
+  e, fire, open = start()
+  NOW = NOW + 1; LISTING = KEY; fire("LFG_LIST_ACTIVE_ENTRY_UPDATE", true)
+  ok(open() and e.UI.currentTab == "applicants", "109: a new listing right after a login opens it, as before")
+  e.UI:Hide()
+  e, fire, open = start()
+  NOW = NOW + 10; LISTING = KEY; fire("LFG_LIST_ACTIVE_ENTRY_UPDATE")
+  ok(open(), "109: later on the event's argument isn't needed")
+  e.UI:Hide()
+  ROSTER, LISTING = ROSTER0, LISTING0
+end
+
+-- A Battle.net friend whose realm the game doesn't say is left out instead of getting your realm.
+do
+  local oldNum, oldBN, ROSTER0 = BNGetNumFriends, C_BattleNet, ROSTER
+  ROSTER = { player = { guid = "P1", name = "Me", class = "MAGE", spec = 63, role = "DAMAGER" } }
+  EnsembleDB = nil
+  local e = boot()
+  local G = { { "Bob", "Stormrage" }, { "Cat" }, { "Dee", "" }, { "Eve", "Area 52" } }
+  BNGetNumFriends = function() return #G, #G end
+  C_BattleNet = {
+    GetFriendNumGameAccounts = function() return 1 end,
+    GetFriendGameAccountInfo = function(i)
+      return { characterName = G[i][1], realmName = G[i][2], isOnline = true, clientProgram = "WoW", wowProjectID = 1,
+        isInCurrentRegion = true, classFilename = "MAGE", characterLevel = 90 }
+    end,
+  }
+  local names = {}
+  for _, x in ipairs(e.Friends:List({ offline = true })) do if x.source == "bnet" then names[#names + 1] = x.full end end
+  table.sort(names)
+  ok(table.concat(names, " ") == "Bob-Stormrage Eve-Area52", "109: no realm, no guess: " .. table.concat(names, " "))
+  BNGetNumFriends, C_BattleNet, ROSTER = oldNum, oldBN, ROSTER0
+end
+
+-- A dungeon picked in a season that is over: back to Auto.
+do
+  local ROSTER0 = ROSTER
+  ROSTER = { player = { guid = "P1", name = "Me", class = "MAGE", spec = 63, role = "DAMAGER" } }
+  OWNED_KEY, OWNED_LEVEL = 249, 12
+  for _, c in ipairs({ { "GoneDungeon", "AUTO", "KingsRest" }, { "MurderRow", "MurderRow", "MurderRow" }, { "NONE", "NONE" }, { "AUTO", "AUTO", "KingsRest" } }) do
+    EnsembleDB = { selectedDungeon = c[1] }
+    local e = boot()
+    ok(e.db.selectedDungeon == c[2] and e:GetEffectiveDungeon(false) == c[3], "109: a saved pick of " .. c[1] .. " gives " .. tostring((e:GetEffectiveDungeon(false))))
+  end
+  OWNED_KEY, OWNED_LEVEL, EnsembleDB, ROSTER = nil, nil, nil, ROSTER0
 end
 
 -- 106. Review fixes B

@@ -137,7 +137,10 @@ local function ReadBattleNet(out, opts, maxLevel)
         st.online = st.online + 1
         local lvl = Plain(g.characterLevel)
         local cls = Plain(g.classFilename)
-        local full = Full(g.characterName, g.realmName)
+        -- The game doesn't always say the realm. Without it the name would get yours, and a slot
+        -- reserved for that would never match them: leave them out.
+        local realm = Plain(g.realmName)
+        local full = type(realm) == "string" and realm ~= "" and Full(g.characterName, realm) or nil
         if full and type(cls) == "string" and not (maxLevel and type(lvl) == "number" and lvl < maxLevel) then
           out[#out + 1] = { full = full, classFile = cls, source = "bnet", online = true, where = Plain(g.areaName) }
           st.listed = st.listed + 1

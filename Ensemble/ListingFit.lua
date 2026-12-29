@@ -485,7 +485,15 @@ f:SetScript("OnEvent", function(_, event, unit)
   if event == "LFG_LIST_SEARCH_RESULT_UPDATED" then LF:MarkStale(unit)
   elseif event == "LFG_LIST_SEARCH_RESULTS_RECEIVED" then cache = {}; gainCache = {}
   elseif event == "PLAYER_SPECIALIZATION_CHANGED" and unit and unit ~= "player" then return  -- a party member's spec
-  else LF:ClearCache() end
+  else
+    LF:ClearCache()
+    -- Your spec or talents: the listings on screen are rated for the old ones. Next frame, once
+    -- the event is over.
+    if ns.FinderSearch and not LF.redrawQueued then
+      LF.redrawQueued = true
+      C_Timer.After(0, function() LF.redrawQueued = nil; ns.FinderSearch:RefreshAll() end)
+    end
+  end
 end)
 if ns.On then
   ns:On("SETTINGS_CHANGED", function() LF:ClearCache() end)

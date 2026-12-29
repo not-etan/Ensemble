@@ -182,6 +182,25 @@ function API.GetPlayerSpecID()
   return nil
 end
 
+-- An inspected player's spec ID, and whether a boss fight is running. 12.1.0 and 12.0.0 moved both
+-- into C_ tables; the old globals are deprecated and used only where the new function is missing.
+-- The answer can be a secret value: callers check it. nil when neither function is there.
+function API.GetInspectSpec(unit)
+  local fn = C_SpecializationInfo and C_SpecializationInfo.GetInspectSpecialization or GetInspectSpecialization
+  if not fn then return nil end
+  local ok, id = pcall(fn, unit)
+  if ok then return id end
+  return nil
+end
+
+function API.EncounterInProgress()
+  local fn = C_InstanceEncounter and C_InstanceEncounter.IsEncounterInProgress or IsEncounterInProgress
+  if not fn then return nil end
+  local ok, on = pcall(fn)
+  if ok then return on end
+  return nil
+end
+
 function API.InCombat()
   return InCombatLockdown and InCombatLockdown() or false
 end
@@ -410,7 +429,11 @@ local function SanitizeDB(db)
       if c.people ~= nil then c.people = CleanPeople(c.people) end
     end
   end
-  if type(db.selectedDungeon) ~= "string" then db.selectedDungeon = "AUTO" end
+  -- A dungeon picked in a season that is over isn't in the data anymore: follow your key again.
+  local pick = db.selectedDungeon
+  if type(pick) ~= "string" or (pick ~= "AUTO" and pick ~= "NONE" and ns.Dungeons and not ns.Dungeons.list[pick]) then
+    db.selectedDungeon = "AUTO"
+  end
   if type(db.lust) ~= "table" then db.lust = {} end
   for dk, uses in pairs(db.lust) do
     if type(uses) ~= "table" then db.lust[dk] = nil

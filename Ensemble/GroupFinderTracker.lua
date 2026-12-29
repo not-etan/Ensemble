@@ -27,6 +27,7 @@ ns.Tracker = Tracker
 local DEBOUNCE_SECONDS = 0.35   -- GROUP_ROSTER_UPDATE arrives in bursts; coalesce them
 local INSPECT_INTERVAL = 1.5    -- seconds between NotifyInspect calls (server throttles)
 local INSPECT_TIMEOUT = 6       -- give up waiting on one INSPECT_READY after this
+local RETRY_SECONDS = 12        -- between rounds of asking again about members whose spec is unknown
 
 local specByGUID = {}           -- guid -> specID (from inspect)
 local specByName = {}           -- "Name-Realm" -> specID (from applicant data)
@@ -39,6 +40,8 @@ local inspectQueue = {}         -- guids waiting for inspection
 local inspectPending = nil      -- { guid, unit, started }
 local updateTimer = nil
 local inspectTimer = nil
+local retryTimer = nil
+local hiddenSpec = {}           -- guid -> true: inspected, but the game hid the answer (don't keep asking)
 
 local frame = CreateFrame("Frame")
 
@@ -131,6 +134,8 @@ function Tracker:Release(owner)
   frame:UnregisterAllEvents()
   if updateTimer then updateTimer:Cancel(); updateTimer = nil end
   if inspectTimer then inspectTimer:Cancel(); inspectTimer = nil end
+  if retryTimer then retryTimer:Cancel(); retryTimer = nil end
+  wipe(hiddenSpec)
   inspectPending = nil
   wipe(inspectQueue)
   wipe(forceInspect); wipe(roleRecheck)
@@ -232,7 +237,7 @@ function Tracker:ProcessInspectQueue()
     local unit = UnitForGUID(guid)
     if unit and (not specByGUID[guid] or forceInspect[guid]) and CanInspect and CanInspect(unit) then
       forceInspect[guid] = nil
-      -- NotifyInspect / GetInspectSpecialization: long-standing, not protected.
+      -- NotifyInspect, then ns.API.GetInspectSpec on INSPECT_READY: not protected.
       -- Confirmed working in 12.1.0 (build 69933): party specs read via inspect.
       NotifyInspect(unit)
       inspectSerial = inspectSerial + 1
@@ -252,6 +257,40 @@ local function QueueInspect(guid, force)
   for _, g in ipairs(inspectQueue) do if g == guid then return end end
   table.insert(inspectQueue, guid)
   ScheduleInspect()
+end
+
+-- Ask again about members whose spec is still unknown: out of range or in another zone when their
+-- turn came, or an inspect that got no answer (API-3). One round every RETRY_SECONDS, up to four
+-- inspects INSPECT_INTERVAL apart; no timer runs once everyone is known, in combat (its end
+-- starts it again), or while nobody holds the tracker. With the Inspect window open a round is
+-- skipped.
+local function UnknownSpecs()
+  local out = {}
+  for _, m in ipairs(Tracker.members) do
+    if m.guid and not m.isPlayer and not specByGUID[m.guid] and not hiddenSpec[m.guid] then out[#out + 1] = m.guid end
+  end
+  return out
+end
+
+local ScheduleRetry
+function Tracker:RetryInspects()
+  if not self.enabled or ns.API.InCombat() then return end
+  if not InspectFrameOpen() then
+    for _, guid in ipairs(UnknownSpecs()) do QueueInspect(guid) end
+  end
+  ScheduleRetry()
+end
+
+function ScheduleRetry()
+  if retryTimer or not Tracker.enabled or #UnknownSpecs() == 0 then return end
+  retryTimer = C_Timer.NewTimer(RETRY_SECONDS, function()
+    retryTimer = nil
+    local ok, err = pcall(Tracker.RetryInspects, Tracker)   -- contained, as the timers above
+    if not ok then
+      Tracker.rescanErrors = (Tracker.rescanErrors or 0) + 1
+      Tracker.lastRescanError = tostring(err)
+    end
+  end)
 end
 
 ---------------------------------------------------------------------------
@@ -436,8 +475,8 @@ function Tracker:Rescan()
         specID = Readable(ns.API.GetPlayerSpecID())
       else
         specID = guid and specByGUID[guid]
-        if not specID and GetInspectSpecialization then
-          local s = Readable(GetInspectSpecialization(unit))
+        if not specID then
+          local s = Readable(ns.API.GetInspectSpec(unit))
           if type(s) == "number" and s > 0 then specID = s end
         end
         if not specID then
@@ -492,6 +531,7 @@ function Tracker:Rescan()
     return (a.name or "") < (b.name or "")
   end)
   self.members = members
+  ScheduleRetry()
 
   -- Hosting = a dungeon listing; a raid, quest, PvP or custom listing is "listedOther" (1.7.1).
   local kind = ListingKind()
@@ -586,8 +626,10 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     local unit = guid and UnitForGUID(guid)
     -- Another addon (or the Inspect window) inspected someone outside the group: nothing to do.
     if not unit and not (inspectPending and inspectPending.guid == guid) then return end
-    if unit and GetInspectSpecialization then
-      local s = Readable(GetInspectSpecialization(unit))
+    if unit then
+      local reads = Tracker.secretReads
+      local s = Readable(ns.API.GetInspectSpec(unit))
+      hiddenSpec[guid] = Tracker.secretReads ~= reads or nil   -- Readable counts what the game hides
       if type(s) == "number" and s > 0 then
         specByGUID[guid] = s
         if roleRecheck[guid] then roleRecheck[guid] = nil; roleChecked[guid] = s end
@@ -613,7 +655,9 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     Tracker:RequestUpdate()
   elseif event == "PLAYER_REGEN_ENABLED" then
     if #inspectQueue > 0 then ScheduleInspect() end
+    ScheduleRetry()
   else
+    if event == "PLAYER_ENTERING_WORLD" then wipe(hiddenSpec) end   -- another place, another answer
     Tracker:RequestUpdate()
   end
 end)
@@ -637,6 +681,7 @@ local specWatch = CreateFrame("Frame")
 Tracker.specWatch = specWatch
 Tracker.specWatchOK = pcall(specWatch.RegisterEvent, specWatch, "PLAYER_SPECIALIZATION_CHANGED") and true or false
 specWatch:SetScript("OnEvent", function(_, _, unit)
+  if Readable(unit) == "player" then ns:Fire("MY_SPEC_CHANGED"); return end
   local ok, err = pcall(Tracker.ForgetSpec, Tracker, unit)
   if not ok then
     Tracker.rescanErrors = (Tracker.rescanErrors or 0) + 1
