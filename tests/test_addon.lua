@@ -5066,7 +5066,7 @@ do
   ok(ap.context:GetText():find("Pool covers every need", 1, true), "context line: the pool check")
   local top
   for _, pt in ipairs(rawget(ap.sf, "_points") or {}) do if pt[1] == "TOPLEFT" then top = pt end end
-  ok(top and top[3] == -(8 + 56 + 6), "the cards start under the band")
+  ok(top and top[3] == -(8 + 56 + 6 + 20), "the cards start under the band and the line kept free for \"+ 2 new\"")
   -- Cards: IN PLAN with an accent edge; SKIPPED dimmed with the reason.
   local inPlanN, skippedCard = 0, nil
   for _, c in ipairs(ap.cards) do
@@ -10398,8 +10398,279 @@ do
 end
 
 -- 97. Applicants: steady list and compare
--- (slot 97 start)
--- (slot 97 end)
+do
+  EnsembleDB = nil
+  local OVER = nil   -- the frame the mouse is over
+  local function under(f)
+    f.IsVisible = function(self) return self:IsShown() and true or false end
+    f.IsMouseOver = function(self) return OVER == self end
+  end
+  local function person(name, class, role, spec, score) return { { name = name, class = class, role = role, spec = spec, score = score, ilvl = 320 } } end
+  local function crowd()
+    return {
+      [1] = person("Anvil", "ROGUE", "DAMAGER", 259, 2000),
+      [2] = person("Birch", "SHAMAN", "DAMAGER", 262, 2600),
+      [3] = person("Cedar", "PALADIN", "HEALER", 65, 2900),
+      [4] = person("Delta", "DEATHKNIGHT", "TANK", 250, 2300),   -- no open tank slot: Poor
+    }
+  end
+  ROSTER = { player = { guid = "P", name = "Faelan", class = "WARRIOR", spec = 73, role = "TANK" } }
+  LISTING, APPLICANT_STATUS, APPLICANTS = "Den of Nalorakk (Mythic Keystone)", {}, crowd()
+  local invited = {}
+  local oldInvite = C_LFGList.InviteApplicant
+  C_LFGList.InviteApplicant = function(id) invited[#invited + 1] = id end
+  local n = boot()
+  local UI, T = n.UI, n.Tracker
+  n.state.keyLevelOverride = 10
+  local view = n.db.settings.applicantView
+  NOW = 5000
+  UI:Show("applicants"); RunTimers()
+  local ap, cp = UI.ap, UI.cp
+  under(ap.area); under(cp.appPanel); under(cp.sideList.sf)
+  -- A change in the Group Finder, as the addon hears it (rescan, then every open list redraws).
+  local function change(fn) fn(); T:Rescan(); RunTimers() end
+  -- The mouse leaves; the watch runs before and after the short delay.
+  local function leave() OVER = nil; TickAll(); RunTimers(); NOW = NOW + 1; TickAll(); RunTimers() end
+  local NAMES = { "Anvil", "Birch", "Cedar", "Delta", "Ember", "Flint", "Grove" }
+  local function who(text) for _, x in ipairs(NAMES) do if tostring(text):find(x, 1, true) then return x end end return "?" end
+  local function cards()
+    local t = {}
+    for _, c in ipairs(ap.cards) do if c:IsShown() then t[#t + 1] = who(c.name:GetText()) end end
+    return table.concat(t, " ")
+  end
+  local function card(name) for _, c in ipairs(ap.cards) do if c:IsShown() and who(c.name:GetText()) == name then return c end end end
+  local function tag(c) return c.chip:IsShown() and c.chip.text:GetText() or "" end
+
+  -- (a) The Applicants tab. Sorted by M+ rating, so the order is known.
+  view.sort = "rating"; UI:Refresh()
+  ok(cards() == "Cedar Birch Delta Anvil", "97: highest rating first (" .. cards() .. ")")
+  ok(ap.count:IsShown() and ap.count:GetText() == "4 applicants  -  highest M+ rating first", "97: the line over the cards says how many and in what order")
+  local contentH, sfTop = ap.content:GetHeight(), ap.sf._point
+  local function topOf() for _, p in ipairs(rawget(ap.sf, "_points")) do if p[1] == "TOPLEFT" then return p[3] end end end
+  local sfY = topOf()
+  OVER = ap.area
+  UI:Refresh()
+  change(function() APPLICANTS[5] = person("Ember", "PRIEST", "HEALER", 257, 3400); APPLICANTS[6] = person("Flint", "HUNTER", "DAMAGER", 253, 3300) end)
+  ok(cards() == "Cedar Birch Delta Anvil", "97: mouse over the cards: two better applicants don't move one (" .. cards() .. ")")
+  ok(ap.new:IsShown() and ap.new.text:GetText():find("+ 2 new applicants", 1, true) == 1 and ap.new.glow:IsShown() and not ap.count:IsShown(),
+    "97: they wait behind a clear line at the top")
+  ok(ap.new.tooltip:find("holds still", 1, true) and topOf() == sfY and ap.content:GetHeight() == contentH, "97: that line takes no room from the cards, and the scroll height stays")
+  -- Someone leaves: the place stays, marked, and nothing on it invites.
+  change(function() APPLICANTS[2] = nil end)
+  local gone = card("Birch")
+  ok(cards() == "Cedar Birch Delta Anvil" and tag(gone) == "GONE" and gone:GetAlpha() < 1 and gone.headline:GetText():find("No longer applying.", 1, true),
+    "97: an applicant who left keeps the place, marked GONE")
+  ok(not gone.inv:IsEnabled() and gone.inv.tooltip == "No longer applying." and not gone.cmp:IsEnabled(), "97: their Invite and Compare can't be clicked")
+  gone.inv:Click(); gone.cmp:Click(); RunTimers()
+  ok(#invited == 0 and #ap.compare == 0, "97: and a click on them does nothing")
+  gone:Click(); RunTimers()
+  local function detail() local t = {} for i = 1, ap.detail.used do t[#t + 1] = tostring(ap.detail.pool[i]:GetText()) end return table.concat(t, "\n") end
+  ok(detail():find("Birch", 1, true) and detail():find("No longer applying.", 1, true) and not detail():find("GROUP WITH THEM", 1, true),
+    "97: their card on the right says they left")
+  -- Ratings and texts of the held cards follow the live data.
+  change(function() APPLICANTS[4][1].score = 3900 end)
+  ok(cards() == "Cedar Birch Delta Anvil" and card("Delta").sub:GetText():find("3900", 1, true), "97: a held card's own numbers still update")
+  -- Invite while the order is held: the player on the card, once.
+  card("Anvil").inv:Click(); RunTimers()
+  ok(#invited == 1 and invited[1] == 1, "97: Invite on a held card invites the player on it")
+  change(function() APPLICANT_STATUS[1] = "invited" end)
+  ok(card("Anvil").inv.text:GetText() == "Invited" and not card("Anvil").inv:IsEnabled() and cards() == "Cedar Birch Delta Anvil", "97: the card says Invited, in its place")
+  -- Still held a moment after the mouse left, then in order.
+  OVER = nil; TickAll(); RunTimers()
+  ok(cards() == "Cedar Birch Delta Anvil", "97: the mouse just left: not yet")
+  NOW = NOW + 1; TickAll(); RunTimers()
+  ok(cards() == "Delta Ember Flint Cedar Anvil", "97: shortly after, the list is in order again, without the one who left (" .. cards() .. ")")
+  ok(not ap.new:IsShown() and ap.count:GetText() == "5 applicants  -  highest M+ rating first" and tag(ap.cards[1]) ~= "GONE" and ap.cards[1]:GetAlpha() == 1, "97: and the line is back")
+  ok(ap.steady.ticker == nil, "97: nothing is watched when nothing waits")
+
+  -- A redraw never hides a card that stays: that would drop a click in progress.
+  local hides = 0
+  local c1 = ap.cards[1]
+  c1.Hide = function(self) hides = hides + 1; self._shown = false end
+  UI:Refresh()
+  ok(hides == 0 and c1:IsShown(), "97: a refresh doesn't hide and show the cards")
+  c1.Hide = nil
+
+  -- (b) At once on the player's own choice, or on "+ 1 new".
+  OVER = ap.area; UI:Refresh()
+  change(function() APPLICANTS[7] = person("Grove", "DRUID", "DAMAGER", 102, 3950) end)
+  ok(cards() == "Delta Ember Flint Cedar Anvil" and ap.new.text:GetText():find("+ 1 new applicant|", 1, true) == 1, "97: one more waits")
+  ap.sf:SetVerticalScroll(60)
+  ap.new:Click(); RunTimers()
+  ok(cards() == "Grove Delta Ember Flint Cedar Anvil" and ap.sf:GetVerticalScroll() == 0 and not ap.new:IsShown(), "97: a click on the line sorts at once and goes to the top")
+  change(function() APPLICANTS[7][1].score = 1000 end)
+  ok(cards() == "Grove Delta Ember Flint Cedar Anvil" and ap.count:GetText():find("sorts again when your mouse leaves", 1, true), "97: then it holds still again, and says so")
+  ap.sortBtns.ilvl:Click(); RunTimers(); ap.sortBtns.rating:Click(); RunTimers()
+  ok(cards() == "Delta Ember Flint Cedar Anvil Grove", "97: a new sort applies at once (" .. cards() .. ")")
+  change(function() APPLICANTS[7][1].score = 3950 end)
+  view.hidePoor = true; UI:Refresh()
+  ok(cards():find("^Grove") and not cards():find("Delta"), "97: Hide Poor applies at once")
+  ok(ap.count:GetText():find("3 applicants, 3 Poor hidden", 1, true), "97: and the line counts who it hides (" .. ap.count:GetText() .. ")")
+  view.hidePoor = false; UI:Refresh()
+  change(function() APPLICANTS[7][1].score = 1000 end)
+  UI:StepKeyLevel(1); RunTimers()
+  ok(cards():find("Grove$"), "97: another key level applies at once")
+  -- (c) Leaving the tab, the window or the listing starts over (the Group Finder or Auto-fill can
+  -- keep the applicants live meanwhile, so nothing else clears the order).
+  T:Acquire("test97")
+  change(function() APPLICANTS[7][1].score = 3950 end)
+  ok(cards():find("Grove$"), "97: held once more")
+  UI:SetTab("dungeons"); RunTimers(); UI:SetTab("applicants"); RunTimers()
+  ok(cards():find("^Grove"), "97: back on the tab with the mouse there: its own order")
+  change(function() APPLICANTS[7][1].score = 1000 end)
+  UI:Hide(); RunTimers(); UI:Show(); RunTimers()
+  ok(cards():find("Grove$"), "97: the window closed under the mouse and opened again: its own order")
+  change(function() APPLICANTS[3] = nil; APPLICANTS[4] = nil end)
+  ok(cards():find("Cedar") and cards():find("Delta") and tag(card("Cedar")) == "GONE", "97: two left")
+  change(function() LISTING, APPLICANTS = nil, {} end)
+  ok(cards() == "" and ap.empty:IsShown() and ap.empty:GetText():find("not hosting", 1, true) and not ap.new:IsShown() and not ap.strip:IsShown(),
+    "97: the listing ended: no card is left to click")
+  T:Release("test97")
+  -- (d) Joined, turned down, timed out; and a click that comes too late.
+  change(function() LISTING, APPLICANTS, APPLICANT_STATUS = "Den of Nalorakk (Mythic Keystone)", crowd(), {} end)
+  OVER = ap.area; UI:Refresh()
+  local before = cards()
+  change(function() APPLICANT_STATUS = { [1] = "inviteaccepted", [2] = "invitedeclined", [3] = "timedout" } end)
+  ok(cards() == before and tag(card("Anvil")) == "JOINED" and card("Anvil").headline:GetText():find("Joined your group.", 1, true), "97: who joined says JOINED")
+  ok(tag(card("Birch")) == "GONE" and card("Birch").headline:GetText():find("They turned down the invite.", 1, true)
+    and card("Cedar").headline:GetText():find("Their application timed out.", 1, true), "97: the reason, when the game says it")
+  APPLICANT_STATUS[4] = nil
+  change(function() APPLICANT_STATUS = {}; APPLICANTS[2] = person("Birch", "SHAMAN", "DAMAGER", 262, 2600) end)
+  leave()
+  invited = {}
+  local c = card("Birch")
+  APPLICANTS[2] = nil           -- left this moment; the card hasn't heard yet
+  PRINTED = ""
+  c.inv:Click()
+  ok(#invited == 0 and PRINTED:find("no longer applying", 1, true), "97: a click on someone who just left invites nobody and says why")
+  RunTimers()
+  ok(not card("Birch"), "97: and the list catches up")
+  -- With Hide Poor on, one who turns Poor under the mouse isn't pulled away or counted as hidden.
+  change(function() APPLICANTS = crowd() end)
+  view.hidePoor = true; UI:Refresh()
+  OVER = ap.area; UI:Refresh()
+
+  ok(card("Cedar") and not card("Delta") and ap.count:GetText():find("2 applicants, 2 Poor hidden", 1, true), "97: the tank is hidden (" .. ap.count:GetText() .. ")")
+  change(function() ROSTER.party1 = { guid = "H", name = "Healy", class = "PRIEST", spec = 257, role = "HEALER" } end)
+  ok(card("Cedar") and card("Cedar").badge:GetText():find("POOR", 1, true) and cards() == "Cedar Birch" and ap.new:IsShown(),
+    "97: a healer joined: the healer on the list turns Poor in place, and one who is no longer Poor waits")
+  leave()
+  ok(not card("Cedar") and cards() == "Birch Anvil" and ap.count:GetText():find("2 applicants, 2 Poor hidden", 1, true), "97: and is hidden once the mouse left (" .. ap.count:GetText() .. ")")
+  ROSTER.party1 = nil; view.hidePoor = false; view.sort = "fit"
+  change(function() APPLICANTS = crowd() end)
+
+  -- (e) The rows under Composition's slots.
+  n.db.settings.compApplicants = "panel"
+  UI:SetTab("composition"); RunTimers()
+  local f = cp.appPanel
+  local function rows()
+    local t = {}
+    for _, r in ipairs(f.rows) do if r:IsShown() then t[#t + 1] = who(r.name:GetText()) end end
+    return table.concat(t, " ")
+  end
+  local function row(name) for _, r in ipairs(f.rows) do if r:IsShown() and who(r.name:GetText()) == name then return r end end end
+  ok(f:IsShown() and rows() ~= "" and f.title:IsShown() and not f.new:IsShown(), "97: Composition: the applicants under the slots (" .. rows() .. ")")
+  local held, stripH = rows(), cp.sumPanel:GetHeight()
+  OVER = f; UI:Refresh()
+  change(function() APPLICANTS[5] = person("Ember", "PRIEST", "HEALER", 257, 3400); APPLICANTS[6] = person("Flint", "HUNTER", "DAMAGER", 253, 3300); APPLICANTS[2] = nil end)
+  ok(rows() == held, "97: Composition: mouse over the rows: the same order (" .. rows() .. ", was " .. held .. ")")
+  ok(f.new:IsShown() and f.new.text:GetText():find("+ 2 new", 1, true) == 1 and not f.title:IsShown(), "97: Composition: + 2 new in the title's place")
+  ok(row("Birch").tag:GetText():find("GONE", 1, true) and not row("Birch").inv:IsEnabled(), "97: Composition: the one who left is marked")
+  invited = {}
+  row("Birch").inv:Click(); row("Birch"):Click(); RunTimers()
+  ok(#invited == 0 and cp.preview == nil, "97: Composition: no invite and no preview from that row")
+  row("Cedar").inv:Click()
+  ok(#invited == 1 and invited[1] == 3, "97: Composition: Invite is for the player on the row")
+  n.db.settings.view.composition = "essentials"; UI:Refresh()
+  n.db.settings.view.composition = "everything"; UI:Refresh()
+  ok(cp.chipRows > 0 and cp.chipBar:GetHeight() > 0, "97: Composition: Everything picked just after the mouse left: the chips have their line")
+  stripH = cp.sumPanel:GetHeight()
+  cp.chipRows = 9; UI:Refresh()
+  ok(cp.chipRows == 9 and cp.steady.pending, "97: Composition: the line of chips above keeps its height meanwhile")
+  leave()
+  ok(rows() ~= held and not rows():find("Birch") and rows():find("Flint") and f.title:IsShown() and cp.chipRows ~= 9, "97: Composition: in order once the mouse left (" .. rows() .. ")")
+  ok(cp.sumPanel:GetHeight() == stripH, "97: Composition: and the chips have their own height again")
+  -- List view: the same list, in the suggestions' place.
+  n.db.settings.compApplicants = "list"; UI:Refresh()
+  local function side() local t = {} for i = 1, cp.sideList.used do t[#t + 1] = tostring(cp.sideList.pool[i]:GetText()) end return t end
+  local function listed() local t = {} for _, x in ipairs(side()) do local w = who(x); if w ~= "?" then t[#t + 1] = w end end return table.concat(t, " ") end
+  held = listed()
+  local h = cp.sideList.y
+  OVER = cp.sideList.sf; UI:Refresh()
+  change(function() APPLICANTS[7] = person("Grove", "DRUID", "DAMAGER", 102, 3950); APPLICANTS[1] = nil end)
+  local text = table.concat(side(), "\n")
+  ok(listed() == held and text:find("+ 1 NEW, CLICK TO SHOW", 1, true) and text:find("GONE", 1, true), "97: List view holds still too (" .. listed() .. ", was " .. held .. ")")
+  ok(cp.sideList.y == h, "97: List view: nothing moved down (" .. cp.sideList.y .. ", was " .. h .. ")")
+  for i = 1, cp.sideList.bused do local b = cp.sideList.bpool[i]; if tostring(b.tip):find("The list holds still", 1, true) then b:Click() break end end
+  RunTimers()
+  ok(listed():find("Grove") and not listed():find("Anvil"), "97: List view: a click on that line sorts now")
+  n.db.settings.compApplicants = "panel"
+  OVER = nil
+
+  -- (f) The panel by the Group Finder.
+  UI:Hide()
+  change(function() APPLICANTS = crowd() end)
+  PVEFrame:Show(); RunTimers()
+  local fp = UI.fp
+  under(fp)
+  local function frows()
+    local t = {}
+    for _, r in ipairs(fp.rows) do if r:IsShown() then t[#t + 1] = who(r.top:GetText()) end end
+    return table.concat(t, " ")
+  end
+  held = frows()
+  ok(held ~= "" and not fp.new:IsShown(), "97: Group Finder panel: the list (" .. held .. ")")
+  OVER = fp; UI:RefreshFinderPanel()
+  local fpH = fp:GetHeight()
+  change(function() APPLICANTS[5] = person("Ember", "PRIEST", "HEALER", 257, 3400); APPLICANTS[2] = nil; APPLICANTS[6] = person("Flint", "HUNTER", "DAMAGER", 253, 3300) end)
+  ok(frows() == held and fp:GetHeight() == fpH and fp.new:IsShown() and fp.new.text:GetText():find("+ 2 new", 1, true) == 1,
+    "97: Group Finder panel: holds still, + 2 new (" .. frows() .. ")")
+  local g
+  for _, r in ipairs(fp.rows) do if r:IsShown() and who(r.top:GetText()) == "Birch" then g = r end end
+  ok(g and g.top:GetText():find("GONE", 1, true) and g._scripts.OnClick == nil, "97: Group Finder panel: the one who left is marked")
+  fp.new:Click(); RunTimers()
+  ok(frows() ~= held and frows():find("Ember") and not frows():find("Birch") and not fp.new:IsShown(), "97: Group Finder panel: a click on it sorts now (" .. frows() .. ")")
+  held = frows()
+  change(function() APPLICANTS[2] = person("Birch", "SHAMAN", "DAMAGER", 262, 2600) end)
+  ok(frows() == held and fp.new:IsShown(), "97: Group Finder panel: held again")
+  T:Acquire("test97")
+  PVEFrame:Hide(); RunTimers(); PVEFrame:Show(); RunTimers()
+  ok(frows():find("Birch") and not fp.new:IsShown(), "97: Group Finder panel: closed under the mouse and opened again: its own order")
+  T:Release("test97")
+  change(function() APPLICANTS[2] = nil end); fp.steady:Reset(); UI:RefreshFinderPanel()
+  -- Auto-fill found a group while the mouse is on the list: its plan waits as well.
+  local FG = n.FillGroup
+  FG:SetArmed(true)
+  local plan
+  change(function() APPLICANTS[7] = person("Grove", "MONK", "DAMAGER", 269, 3400); APPLICANTS[8] = person("Birch", "SHAMAN", "DAMAGER", 262, 3300); APPLICANTS[1] = nil end)
+  plan = FG:Current()
+  ok(plan and plan.status == "ready" and UI:FillAlertPlan() and true or false, "97: a full group passes (" .. tostring(plan and plan.status) .. ")")
+  ok(not fp.planView:IsShown() and fp.new:IsShown() and fp.new.text:GetText():find("Full group ready", 1, true) and frows():find("Ember") and true or false,
+    "97: Auto-fill's plan doesn't come up under the mouse; the line says it's there")
+  fp.new:Click(); RunTimers()
+  ok(fp.planView:IsShown() and not fp.new:IsShown(), "97: a click on it shows the plan")
+  UI:RefreshFinderPanel()
+  ok(fp.planView:IsShown(), "97: and it stays")
+  FG:SetArmed(false)
+  PVEFrame:Hide(); RunTimers()
+  -- The line also says when one who waits is in the Fill plan; tags on the cards follow the plan.
+  local grove = APPLICANTS[7]
+  change(function() APPLICANTS[7] = nil end)
+  OVER = nil; UI:Show("applicants"); RunTimers()
+  OVER = ap.area; UI:Refresh()
+  held = cards()
+  ok(FG:Current().status ~= "ready" and tag(card("Cedar")) ~= "IN PLAN", "97: no full group yet")
+  change(function() APPLICANTS[7] = grove end)
+  ok(FG:Current().status == "ready" and cards() == held and ap.new.text:GetText():find("+ 1 new applicant, 1 in the Fill plan", 1, true) == 1,
+    "97: the one who waits completes a group: the line says so (" .. ap.new.text:GetText() .. ")")
+  local planned = 0
+  for _, x in ipairs(ap.cards) do if x:IsShown() and tag(x) == "IN PLAN" then planned = planned + 1 end end
+  ok(planned == 3, "97: and the cards on screen are marked IN PLAN in place (" .. planned .. ")")
+  leave()
+  UI:Hide()
+  LISTING, APPLICANTS, APPLICANT_STATUS, ROSTER = nil, {}, {}, {}
+  C_LFGList.InviteApplicant = oldInvite
+end
 
 -- 98. Small fixes
 -- (slot 98 start)

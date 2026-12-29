@@ -987,6 +987,8 @@ function UI:SetTab(key)
   ns.db.lastTab = key
   for k, b in pairs(self.tabButtons) do b:SetActive(k == key) end
   for _, p in pairs(self.pages) do p:Hide() end
+  -- A list that opens under the mouse starts in its own order, never one held before.
+  self.ap.steady:Reset(); self.cp.steady:Reset()
   if key == "composition" or key == "plan" then
     local mode = self:CompMode()
     ns.state.mode = mode
@@ -1271,7 +1273,12 @@ function UI:BuildCompPage()
   cp.savedBtn.tooltip = "Load, delete or import saved comps"
   cp.liveStatus = Text(left, 11, C.muted)
   cp.liveStatus:SetPoint("BOTTOMLEFT", 10, 12); cp.liveStatus:SetPoint("BOTTOMRIGHT", -10, 12)
-  -- While you host: your best-fit applicants under the slots (see BuildAppPanel).
+  -- While you host: your best-fit applicants under the slots (see BuildAppPanel), either as rows
+  -- or in the list above (List view); both keep still under the mouse the same way.
+  cp.steady = UI.Steady:New({
+    area = function() return cp.appPanel:IsShown() and cp.appPanel or cp.sideList.sf end,
+    key = function() return tostring(ns.db.settings.compApplicants) .. "|" .. UI.Steady.PickKey() end,
+    redraw = function() UI:QueueRefresh() end })
   self:BuildAppPanel(left, listTop, colH)
 
   -- Right: Needs (every need, generic + dungeon, in one place). The plan has its own tab.
@@ -1512,6 +1519,7 @@ function UI:RefreshComp()
   local db = ns.db
   local settings = db.settings
   local members, slotMembers, slotRoles, live = self:GroupInputs(true)
+  if not (live and ns.Tracker.hosting) then cp.steady:Reset() end   -- no applicants to hold still
   cp.modeBtn.text:SetText(self:ModeLabel())
   local dungeonKey, source = ns:GetEffectiveDungeon()
   local r = Analysis:Analyze(members, dungeonKey, settings)
@@ -1644,17 +1652,27 @@ function UI:RefreshComp()
       side:Add(HEX.accent .. "> Show applicants here|r", { size = 11, gap = 3,
         onClick = function() ns.db.settings.compApplicants = "panel"; UI:QueueRefresh() end,
         tooltip = "Your best-fit applicants under the slots, with Invite and a preview in your group" })
-      side:Header("Applicants (" .. #T.applicants .. ")")
-      if #T.applicants == 0 then side:Add("No pending applicants.", { color = C.muted }) end
       local _, evals = ns.ApplicantFit:ForLiveGroup()
-      for _, ev in ipairs(evals) do
-        local id = ev.applicantID
-        side:Add(UI:RatingTag(ev) .. "  " .. UI:ApplicantNames(ev), {
+      local rows, waiting = self:ArrangeComp(evals)
+      if #waiting == 0 then side:Header("Applicants (" .. #T.applicants .. ")")
+      else
+        -- The header line itself says it, so the rows stay where they are.
+        side:Space(8)
+        side:Add(HEX.accent .. "APPLICANTS (" .. #T.applicants .. ")  -  + " .. #waiting .. " NEW, CLICK TO SHOW|r", { size = 11, gap = 5,
+          onClick = function() cp.steady:Release() end,
+          tooltip = "The list holds still while your mouse is over it. Click to sort in the new ones now; it also happens when your mouse leaves." })
+      end
+      if #rows == 0 then side:Add("No pending applicants.", { color = C.muted }) end
+      for _, row in ipairs(rows) do
+        local ev, id = row.ev, row.id
+        local goneTag, goneWhy
+        if row.gone then goneTag, goneWhy = self:GoneText(ev) end
+        side:Add((goneTag and (HEX.muted .. goneTag .. "|r") or UI:RatingTag(ev)) .. "  " .. UI:ApplicantNames(ev), {
           indent = 4, gap = 1,
-          onClick = function() UI.ap.selected = id; UI:SetTab("applicants") end,
-          tooltip = "Click for the full fit breakdown",
+          onClick = not row.gone and function() UI.ap.selected = id; UI:SetTab("applicants") end or nil,
+          tooltip = goneWhy or "Click for the full fit breakdown",
         })
-        side:Add(HEX.muted .. ev.headline .. "|r", { indent = 18, size = 11, gap = 4 })
+        side:Add(HEX.muted .. (row.head or "") .. "|r", { indent = 18, size = 11, gap = 4 })
       end
     end
   end
@@ -2628,6 +2646,9 @@ function UI:RenderSummaryStrip(r, ready, dungeonKey)
     end
   end
   local rows = row + 1
+  -- The slots and the applicants hang under this strip: while the mouse is over the applicants it
+  -- keeps its height (a chip that needs another line is cut off until the mouse leaves).
+  if (cp.chipRows or 0) > 0 and cp.chipRows ~= rows and cp.steady:Holding() then rows = cp.chipRows; cp.steady:Defer() end
   cp.chipBar:SetHeight(rows * (CHIP_H + GAP) - GAP)
   cp.sumPanel:SetHeight(25 + rows * (CHIP_H + GAP) - GAP + 7 + 20)
   cp.chipRows = rows
@@ -2928,6 +2949,150 @@ function UI:RenderReadiness(list, r, ready, members, dungeonKey)
 end
 
 ---------------------------------------------------------------------------
+-- Steady lists: while the mouse is over an applicant list, nothing in it moves, so an Invite
+-- button can't slide under a click. One mechanism for the cards on the Applicants tab, the rows
+-- under Composition's slots (and its List view) and the panel by the Group Finder.
+--   * Each draw keeps the order it used. While the mouse is over the list, and for DELAY after it
+--     leaves, the next draws reuse that order; ratings and texts still follow the live data.
+--   * An applicant who left keeps their place, marked, and can't be invited (UI:GoneText).
+--   * One who applied meanwhile waits behind a "+ 2 new" button that takes no room from the rows.
+--   * The list sorts again when the mouse has left, on that button, and at once when the player
+--     picks something that changes the order (key(): the sort, Hide Poor, the dungeon, the level).
+-- "Over the list" is the pointer inside its area (IsMouseOver), so buttons inside the rows, which
+-- take the mouse from them, still count, and a menu or window drawn over the list holds it too.
+-- opts: area() -> the frame the list fills; key() -> a string; redraw() -> queues a refresh.
+---------------------------------------------------------------------------
+UI.Steady = { DELAY = 0.5, POLL = 0.1 }   -- seconds: back in order after the mouse left; how often that's checked
+UI.Steady.__index = UI.Steady
+
+function UI.Steady:New(opts)
+  return setmetatable({ area = opts.area, key = opts.key, redraw = opts.redraw, rows = {}, waiting = {} }, self)
+end
+
+function UI.Steady.PointerIn(f) return f:IsVisible() == true and f:IsMouseOver() == true end
+function UI.Steady:Over()
+  local ok, over = pcall(self.PointerIn, self.area())
+  return ok and over or false
+end
+
+-- The order on screen has to stay: something is listed, and the mouse is over it or just left.
+function UI.Steady:Holding()
+  if #self.rows == 0 or self.released or self.key() ~= self.drawnKey then return false end
+  local now = GetTime and GetTime() or 0
+  if self:Over() then self.overAt = now; return true end
+  return self.overAt ~= nil and now - self.overAt < self.DELAY
+end
+
+-- evals: the applications in their own order, sorted and filtered. byID: every live application.
+-- Returns the rows to draw, { id, ev, gone, head }, and the applications that wait. A gone row's
+-- `ev` is its last evaluation; `head` is the row's first headline (List view, where a longer one
+-- would wrap and push the rows below).
+function UI.Steady:Arrange(evals, byID)
+  local holding = self:Holding()
+  local rows, waiting = {}, {}
+  self.pending = false
+  if holding then
+    local listed, live = {}, 0
+    for _, r in ipairs(self.rows) do
+      local ev = byID[r.id]
+      rows[#rows + 1] = { id = r.id, ev = ev or r.ev, gone = not ev, head = r.head }
+      listed[r.id] = true
+      if ev then
+        live = live + 1
+        if not (evals[live] and evals[live].applicantID == r.id) then self.pending = true end
+      else self.pending = true end
+    end
+    for _, ev in ipairs(evals) do if not listed[ev.applicantID] then waiting[#waiting + 1] = ev end end
+    if #waiting > 0 or live ~= #evals or self.deferred then self.pending = true end
+  else
+    for _, ev in ipairs(evals) do rows[#rows + 1] = { id = ev.applicantID, ev = ev, gone = false, head = ev.headline } end
+  end
+  self.rows, self.waiting, self.drawnKey = rows, waiting, self.key()
+  self.released, self.deferred = nil, nil
+  if self.pending then self:Watch() else self:StopWatch() end
+  return rows, waiting
+end
+
+-- Something beside the rows waits for the mouse as well (call it before Arrange).
+function UI.Steady:Defer() self.deferred = true end
+
+-- Only while a held list differs from a fresh one: redraw it once the mouse has been gone a moment.
+function UI.Steady:Watch()
+  if self.ticker or not (C_Timer and C_Timer.NewTicker) then return end
+  self.ticker = C_Timer.NewTicker(self.POLL, function()
+    if self:Holding() then return end
+    self:StopWatch()
+    self.redraw()
+  end)
+end
+function UI.Steady:StopWatch()
+  if self.ticker then self.ticker:Cancel(); self.ticker = nil end
+end
+
+-- The "+ 2 new" click: sort now, with the mouse still over the list.
+function UI.Steady:Release() self.released = true; self.redraw() end
+
+-- The list went away (tab, window or listing closed): the next one starts from its own order.
+function UI.Steady:Reset()
+  self:StopWatch()
+  self.rows, self.waiting = {}, {}
+  self.pending, self.overAt, self.released, self.deferred = false, nil, nil, nil
+end
+
+-- What the player picks that changes every list's order: the dungeon and the key level.
+function UI.Steady.PickKey() return tostring(ns:GetDungeonPick(true)) .. "|" .. tostring(ns.state.keyLevelOverride) end
+
+-- The "+ 2 new" button of a list: accent edge and the Fill group glow, so it's noticed with the
+-- mouse parked over the list. waiting: from Arrange. inPlan: applicantID -> true. long: the wide form.
+function UI:SteadyButton(parent, steady)
+  local b = Button(parent, "", 84, 18, function() steady:Release() end)
+  SetFontSize(b.text, 11)
+  UI.Glow(b, 2)
+  b:Hide()
+  return b
+end
+
+function UI:SyncSteadyButton(b, waiting, inPlan, long)
+  local n, planned = #waiting, 0
+  for _, ev in ipairs(waiting) do if inPlan[ev.applicantID] then planned = planned + 1 end end
+  b:SetGlow(n > 0)
+  b:SetShown(n > 0)
+  if n == 0 then return end
+  b:SetActive(true)
+  if long then
+    b.text:SetText("+ " .. n .. " new applicant" .. (n == 1 and "" or "s") .. (planned > 0 and (", " .. planned .. " in the Fill plan") or "")
+      .. HEX.muted .. "  -  |r" .. "click to show")
+  else
+    b.text:SetText("+ " .. n .. " new" .. (planned > 0 and (", " .. planned .. " in plan") or ""))
+  end
+  b.tooltip = "The list holds still while your mouse is over it, so an Invite button can't move under your click. "
+    .. "Click to sort in " .. (n == 1 and "the new one" or "the new ones") .. " now; it also happens when your mouse leaves the list."
+end
+
+-- The Fill plan's applicants, as a set.
+function UI:PlanIDs(plan)
+  local ids = {}
+  for _, ev in ipairs(plan and plan.picks or {}) do ids[ev.applicantID] = true end
+  return ids
+end
+
+-- An applicant who is no longer applying: the tag for their row and why, as far as the game says.
+UI.GONE_WHY = {
+  invitedeclined = "They turned down the invite.",
+  declined = "Declined.", declined_full = "Declined.", declined_delisted = "Declined.",
+  timedout = "Their application timed out.",
+}
+function UI:GoneText(ev)
+  local st = ns.Players:ApplicantStatus(ev.applicantID)
+  local joined = st == "inviteaccepted"
+  for _, m in ipairs(ev.members or {}) do
+    for _, p in ipairs(ns.Tracker.members) do if m.full and p.full == m.full then joined = true end end
+  end
+  if joined then return "JOINED", "Joined your group." end
+  return "GONE", UI.GONE_WHY[st] or "No longer applying."
+end
+
+---------------------------------------------------------------------------
 -- Applicants page: applicant fit cards (left) + full breakdown (right)
 ---------------------------------------------------------------------------
 local ROLE_WORD = { TANK = "Tank", HEALER = "Healer", DAMAGER = "DPS" }
@@ -3016,6 +3181,8 @@ end
 -- "Ensemble only invites when you click": every invite comes from one of our buttons.
 ---------------------------------------------------------------------------
 local FILL_BAND_H = 56
+UI.STRIP_H = 20   -- the line between the band and the cards: how many, in what order, "+ 2 new"
+UI.SORT_WORD = { fit = "best fit first", rating = "highest M+ rating first", ilvl = "highest item level first", past = "past keys with you first" }
 local FILL_LEVEL_RULE = {
   relaxed = "no critical need missing",
   standard = "no critical or high need missing",
@@ -4062,6 +4229,9 @@ function UI:BuildAppPanel(left, top, colH)
   f.title:SetWordWrap(false)
   MakeFit(f.title, function() return f.title:GetWidth() or 0 end)
   f.title:SetText("Applicants: best fit first")
+  -- "+ 2 new" takes the title's place, so the rows keep theirs.
+  f.new = self:SteadyButton(f, cp.steady)
+  f.new:SetPoint("TOPLEFT", 0, 2); f.new:SetPoint("RIGHT", f.open, "LEFT", -6, 0)
   f.rows = {}
   for i = 1, 6 do
     local row = CreateFrame("Button", nil, f, "BackdropTemplate")
@@ -4116,19 +4286,35 @@ function UI:PreviewApplicant()
   return nil
 end
 
+-- The Composition tab's applicants through its steady list.
+function UI:ArrangeComp(evals)
+  local byID = {}
+  for _, ev in ipairs(evals) do byID[ev.applicantID] = ev end
+  return self.cp.steady:Arrange(evals, byID)
+end
+
 function UI:RenderAppPanel()
   local f = self.cp.appPanel
   local ctx, evals = ns.ApplicantFit:ForLiveGroup()
+  local list, waiting = self:ArrangeComp(evals)
+  self:SyncSteadyButton(f.new, waiting, #waiting > 0 and self:PlanIDs(ns.FillGroup:Current()) or {})
+  f.title:SetShown(#waiting == 0)
   local h = f:GetHeight()
   h = math.max(h or 0, f.baseH - (H - UI.MIN_H))   -- at least what the smallest window leaves
   -- 20 = title row; 30 = the hint under the rows, which may wrap to two lines.
   local rowH = f.rowH or APP_ROW_H
   local fits = math.max(1, math.floor((h - 20 - 30) / rowH))
-  local n = math.min(#evals, fits, #f.rows)
+  local n = math.min(#list, fits, #f.rows)
   for i, row in ipairs(f.rows) do
-    local ev = i <= n and evals[i]
+    local item = i <= n and list[i]
+    local ev = item and item.ev
     row:SetShown(ev and true or false)
     if ev then
+      -- The button names nobody until this row is drawn in full (see SyncInviteButton).
+      row.inv:SetScript("OnClick", nil)
+      local goneTag, goneWhy
+      if item.gone then goneTag, goneWhy = self:GoneText(ev) end
+      row:SetAlpha(item.gone and 0.55 or 1)
       row.bar:SetColorTexture(unpack(ev.rating.color))
       local m1 = ev.members[1] or {}
       local p1 = m1.specID and UD:GetSpec(m1.specID)
@@ -4136,28 +4322,30 @@ function UI:RenderAppPanel()
       row.icon:SetDesaturated(p1 == nil)
       local spec = p1 and UI.ShortLabel(UD:SpecName(m1.specID) .. " " .. UD:ClassName(p1.class)) or UD:ClassName(m1.classFile)
       row.name:SetText(self:ApplicantNames(ev) .. HEX.muted .. "  " .. (#ev.members > 1 and (#ev.members .. " players") or spec) .. "|r")
-      row.head:SetText(ev.headline or "")
-      row.tag:SetText(ev.rating.hex .. ev.rating.word:upper() .. "|r")
-      row.after:SetText(ev.roleConflict and "" or self:GroupAfterText(ev.groupAfter, "short"))
+      row.head:SetText(goneWhy or ev.headline or "")
+      row.tag:SetText(goneTag and (HEX.muted .. goneTag .. "|r") or (ev.rating.hex .. ev.rating.word:upper() .. "|r"))
+      row.after:SetText((goneTag or ev.roleConflict) and "" or self:GroupAfterText(ev.groupAfter, "short"))
       self:SetAppRowTextEdge(row, math.max(APP_TAG_W, math.ceil(math.max(StatusWidth(row.tag), StatusWidth(row.after))) + 12))
       local id = ev.applicantID
       row.selected = self.cp.preview == id
       row:SetBackdropBorderColor(unpack(row.selected and C.accent or C.border))
-      row.tooltip = not ev.roleConflict and self:GroupAfterText(ev.groupAfter, "full") or nil
-      row:SetScript("OnClick", function()
+      row.tooltip = goneWhy or (not ev.roleConflict and self:GroupAfterText(ev.groupAfter, "full")) or nil
+      row:SetScript("OnClick", not item.gone and function()
         UI.cp.preview = (UI.cp.preview ~= id) and id or nil
         UI:QueueRefresh()
-      end)
-      self:SyncInviteButton(row.inv, ev, ctx)
+      end or nil)
+      self:SyncInviteButton(row.inv, ev, ctx, goneWhy)
     end
   end
   f.more:ClearAllPoints()
   f.more:SetPoint("TOPLEFT", 4, -20 - n * rowH - 2)
   f.more:SetPoint("RIGHT", f, "RIGHT", -4, 0)   -- wrap inside the column, never into Needs
-  if #evals == 0 then
+  local more = 0
+  for i = n + 1, #list do if not list[i].gone then more = more + 1 end end
+  if #list == 0 then
     f.more:SetText("No applicants yet. Ratings appear as soon as someone applies.")
-  elseif #evals > n then
-    f.more:SetText("+ " .. (#evals - n) .. " more on the Applicants tab. Click a row to preview.")
+  elseif more > 0 then
+    f.more:SetText("+ " .. more .. " more on the Applicants tab. Click a row to preview.")
   else
     f.more:SetText("Click a row to preview them in your group.")
   end
@@ -4261,6 +4449,21 @@ function UI:BuildApplicantsPage()
   band:Hide()
   ap.band = band
   ap.left = left   -- the tour's Applicants step outlines the card column
+  -- The line over the cards always has its room, so "+ 2 new" never pushes them down. It stays
+  -- put when the cards scroll.
+  ap.strip = CreateFrame("Frame", nil, left)
+  ap.strip:SetPoint("TOPLEFT", 8, -(8 + FILL_BAND_H + 4)); ap.strip:SetPoint("RIGHT", left, "RIGHT", -8, 0); ap.strip:SetHeight(UI.STRIP_H - 2)
+  ap.count = Text(ap.strip, 11, C.muted); ap.count:SetPoint("LEFT", 2, 0); ap.count:SetPoint("RIGHT", -2, 0); ap.count:SetWordWrap(false)
+  MakeFit(ap.count, function() return ap.count:GetWidth() or 0 end)
+  -- What the mouse has to be over for the cards to hold still: that line and the cards.
+  ap.area = CreateFrame("Frame", nil, left)
+  ap.area:SetPoint("TOPLEFT", ap.strip, "TOPLEFT"); ap.area:SetPoint("BOTTOMRIGHT", -4, 8)
+  ap.steady = UI.Steady:New({
+    area = function() return ap.area end,
+    key = function() return tostring(view().sort) .. "|" .. tostring(view().hidePoor) .. "|" .. UI.Steady.PickKey() end,
+    redraw = function() UI:QueueRefresh() end })
+  ap.new = self:SteadyButton(ap.strip, { Release = function() ap.sf:SetVerticalScroll(0); ap.steady:Release() end })
+  ap.new:SetAllPoints(ap.strip)
   local sf = CreateFrame("ScrollFrame", nil, left)
   sf:SetPoint("TOPLEFT", 8, -8); sf:SetPoint("BOTTOMRIGHT", -4, 8)
   ap.sf = sf
@@ -4349,12 +4552,12 @@ function UI:RefreshApplicants()
   local showBand = T.hosting and true or false
   ap.band:SetShown(showBand)
   ap.sf:ClearAllPoints()
-  ap.sf:SetPoint("TOPLEFT", 8, showBand and -(8 + FILL_BAND_H + 6) or -8); ap.sf:SetPoint("BOTTOMRIGHT", -4, 8)
+  ap.sf:SetPoint("TOPLEFT", 8, showBand and -(8 + FILL_BAND_H + 6 + UI.STRIP_H) or -8); ap.sf:SetPoint("BOTTOMRIGHT", -4, 8)
+  ap.strip:SetShown(showBand)
   if showBand then self:RenderFillBand(ap.band, plan) end
-  local inPlan, skippedWhy = {}, {}
+  local inPlan, skippedWhy = self:PlanIDs(plan), {}
   local closest, closestTip = {}, nil
   if plan then
-    for _, ev in ipairs(plan.picks) do inPlan[ev.applicantID] = true end
     for _, x in ipairs(plan.skipped) do skippedWhy[x.ev.applicantID] = x.reason end
     -- What Fill group leans toward while nothing passes (1.5.1).
     if plan.status ~= "ready" then closest = plan.closestIDs or {} end
@@ -4367,17 +4570,12 @@ function UI:RefreshApplicants()
   end
   if not showBand then ap.showPlan = false end
 
-  for _, c in ipairs(ap.cards) do c:Hide() end
   local msg
   if not T.hosting and T.listedOther then
     msg = "Your listing isn't for a dungeon (a raid, quest, PvP or custom group), so Ensemble doesn't rate its applicants.\n\nList a Mythic+ dungeon and applicants appear here, each rated against your current party and the key above."
   elseif not T.hosting then
     msg = "You're not hosting a Group Finder listing.\n\nList a group and applicants appear here, each rated against your current party and the key above."
-  elseif #evals == 0 then
-    msg = "No applicants yet. Ratings appear as soon as someone applies."
   end
-  ap.empty:SetText(msg or "")
-  ap.empty:SetShown(msg ~= nil)
 
   -- Sort and filter a copy (the evaluation list is shared with the Group Finder panel).
   local view = ns.db.settings.applicantView
@@ -4411,22 +4609,41 @@ function UI:RefreshApplicants()
       return ns.ApplicantFit.TieBefore(x, y)   -- the tiebreak chain (1.5.1)
     end)
   end
-  evals = shownList
   for k, b in pairs(ap.sortBtns) do b:SetActive(k == (view.sort or "fit")) end
   ap.hidePoor:Sync()
-  if hidden > 0 and #evals == 0 and T.hosting then
-    ap.empty:SetText(hidden .. " applicant" .. (hidden > 1 and "s" or "") .. " hidden by \"Hide Poor\".")
-    ap.empty:Show()
+  -- The cards to draw: the order above, or the one on screen while the mouse is over it. A
+  -- listing that ended takes its cards along at once (none of them could be invited).
+  if not T.hosting then ap.steady:Reset() end
+  local rows, waiting = ap.steady:Arrange(shownList, byID)
+  local listed = 0
+  for _, row in ipairs(rows) do if not row.gone then listed = listed + 1 end end
+  hidden = #allEvals - listed - #waiting   -- one that turned Poor under the mouse is still on screen
+  if not msg and #rows == 0 then
+    msg = hidden > 0 and (hidden .. " applicant" .. (hidden > 1 and "s" or "") .. " hidden by \"Hide Poor\".")
+      or "No applicants yet. Ratings appear as soon as someone applies."
   end
+  ap.empty:SetText(msg or "")
+  ap.empty:SetShown(msg ~= nil)
+  -- The line over them.
+  self:SyncSteadyButton(ap.new, waiting, inPlan, true)
+  local order = ap.steady.pending and "  -  sorts again when your mouse leaves"
+    or (listed > 1 and ("  -  " .. (UI.SORT_WORD[view.sort] or UI.SORT_WORD.fit)) or "")
+  ap.count:SetText(listed .. " applicant" .. (listed == 1 and "" or "s") .. (hidden > 0 and (", " .. hidden .. " Poor hidden") or "") .. order)
+  ap.count:SetShown(#rows > 0 and #waiting == 0)
 
   -- Compare pins: keep only applicants still in the list.
   ap.compare = ap.compare or {}
   for i = #ap.compare, 1, -1 do if not byID[ap.compare[i]] then table.remove(ap.compare, i) end end
 
-  local selectedEv
-  for i, ev in ipairs(evals) do
+  local selected
+  for i, row in ipairs(rows) do
+    local ev = row.ev
     local c = ap.cards[i]
     if not c then c = ApplicantCard(ap.content); ap.cards[i] = c end
+    -- The card invites nobody until it's drawn in full, so Invite is always for the player on it.
+    c.inv:SetScript("OnClick", nil)
+    local goneTag, goneWhy
+    if row.gone then goneTag, goneWhy = self:GoneText(ev) end
     c:ClearAllPoints()
     c:SetPoint("TOPLEFT", 0, -(i - 1) * (CARD_H + 6))
     c.bar:SetColorTexture(unpack(ev.rating.color))
@@ -4446,15 +4663,18 @@ function UI:RefreshApplicants()
         c.subBase = spec and (spec .. "  -  " .. pastText .. HEX.muted .. rest) or (c.subBase .. "  -  " .. pastText .. HEX.muted)
       end
     end
-    c.firstSeen = m1.firstSeen
+    c.firstSeen = not row.gone and m1.firstSeen or false
     c.sub:SetText(c.subBase)
     c.wait:SetText(UI:WaitText(c.firstSeen, true))
-    c.headline:SetText(ev.headline)
-    c.after:SetText(ev.roleConflict and "" or self:GroupAfterText(ev.groupAfter, "brief"))
+    c.headline:SetText(goneWhy and (HEX.muted .. goneWhy .. "|r") or ev.headline)
+    c.after:SetText((goneWhy or ev.roleConflict) and "" or self:GroupAfterText(ev.groupAfter, "brief"))
     local id = ev.applicantID
     -- Fill group: in the plan (tag and accent edge), or skipped by a filter (dimmed, tag, reason).
     c.inPlan = inPlan[id] or false
-    if skippedWhy[id] then
+    if row.gone then
+      c.chip:Set(goneTag, C.muted)
+      c:SetAlpha(0.55)
+    elseif skippedWhy[id] then
       c.chip:Set("SKIPPED", C.muted)
       c.headline:SetText(HEX.muted .. "Skipped: " .. skippedWhy[id] .. "|r")
       c:SetAlpha(0.55)
@@ -4464,28 +4684,38 @@ function UI:RefreshApplicants()
       elseif closest[id] then c.chip:Set("CLOSEST", C.warn)
       else c.chip:Hide() end
     end
-    c.chip.tip = (not skippedWhy[id] and not c.inPlan and closest[id]) and closestTip or nil
+    c.chip.tip = (not row.gone and not skippedWhy[id] and not c.inPlan and closest[id]) and closestTip or nil
     -- The name stops before the tag (or the rating when there's none).
     c.name:ClearAllPoints()
     c.name:SetPoint("TOPLEFT", c.icon, "TOPRIGHT", 8, 0)
     c.name:SetPoint("RIGHT", c.chip:IsShown() and c.chip or c.badge, "LEFT", -8, 0)
     c:SetScript("OnClick", function() ap.selected = id; ap.showPlan = false; UI:QueueRefresh() end)
-    if ap.selected == id then selectedEv = ev end
+    if ap.selected == id then selected = row end
     local pinned = false
     for _, x in ipairs(ap.compare) do if x == id then pinned = true end end
     c.cmp.text:SetText(pinned and "Pinned" or "Compare")
     c.cmp:SetActive(pinned)
-    c.cmp:SetScript("OnClick", function() UI:TogglePin(id) end)
-    UI:SyncInviteButton(c.inv, ev, ctx)
+    c.cmp:SetScript("OnClick", not row.gone and function() UI:TogglePin(id) end or nil)
+    if row.gone then c.cmp:Disable() else c.cmp:Enable() end
+    UI:SyncInviteButton(c.inv, ev, ctx, goneWhy)
     c:Show()
   end
-  if not selectedEv then selectedEv = evals[1]; ap.selected = selectedEv and selectedEv.applicantID end
+  -- Only the cards left over are hidden: hiding every card first would drop a click in progress.
+  for i = #rows + 1, #ap.cards do ap.cards[i]:Hide() end
+  if not selected then
+    for _, row in ipairs(rows) do if not row.gone then selected = row; break end end
+    ap.selected = selected and selected.id
+  end
+  local selectedEv = selected and selected.ev
   for i, c in ipairs(ap.cards) do
-    local isSel = c:IsShown() and evals[i] and evals[i] == selectedEv and not ap.showPlan
+    local isSel = c:IsShown() and rows[i] and rows[i] == selected and not ap.showPlan
     c.selected = isSel
     c:SetBackdropBorderColor(unpack((isSel or c.inPlan) and C.accent or C.border))
   end
-  ap.content:SetHeight(math.max(1, #evals * (CARD_H + 6)))
+  ap.content:SetHeight(math.max(1, #rows * (CARD_H + 6)))
+  -- A shorter list never leaves you scrolled past its end.
+  local maxScroll = math.max(0, #rows * (CARD_H + 6) - (ap.sf:GetHeight() or 0))
+  if ap.sf:GetVerticalScroll() > maxScroll then ap.sf:SetVerticalScroll(maxScroll) end
   self:EnsureWaitTicker()
   ap.detailTitle:SetText(ap.showPlan and "Fill plan" or "Applicant fit")
   if ap.showPlan then
@@ -4493,7 +4723,7 @@ function UI:RefreshApplicants()
   elseif #ap.compare == 2 then
     self:RenderApplicantCompare(ap.detail, ctx, byID[ap.compare[1]], byID[ap.compare[2]])
   else
-    self:RenderApplicantDetail(ap.detail, ctx, selectedEv, #ap.compare == 1 and byID[ap.compare[1]] or nil)
+    self:RenderApplicantDetail(ap.detail, ctx, selectedEv, #ap.compare == 1 and byID[ap.compare[1]] or nil, selected and selected.gone)
   end
 end
 
@@ -4538,8 +4768,23 @@ function UI:CanInvite(ev, ctx)
   return true
 end
 
+-- Still there to invite? Asked of the game at the click, since the card can be a moment behind.
+-- Returns false and why only on a clear answer.
+function UI:StillApplying(id)
+  if not (C_LFGList and C_LFGList.GetApplicantInfo) then return true end
+  local ok, info = pcall(C_LFGList.GetApplicantInfo, id)
+  if not ok then return true end
+  local st = type(info) == "table" and ns.Tracker.Readable(info.applicationStatus)
+  if type(info) == "table" and (st == nil or st == "applied") then return true end
+  return false, st == "invited" and "Already invited: waiting for them to accept." or "They're no longer applying."
+end
+
 function UI:InviteApplicant(ev, ctx)
   local can, why = self:CanInvite(ev, ctx)
+  if can then
+    can, why = self:StillApplying(ev.applicantID)
+    if not can then ns.Tracker:RequestUpdate(0) end   -- the card catches up
+  end
   if not can then ns:Print(why); return false end
   local ok, err = pcall(C_LFGList.InviteApplicant, ev.applicantID)
   if not ok then
@@ -4552,15 +4797,17 @@ function UI:InviteApplicant(ev, ctx)
   return true
 end
 
-function UI:SyncInviteButton(b, ev, ctx)
+-- gone: why this applicant can't be invited anymore (their row is only holding its place).
+function UI:SyncInviteButton(b, ev, ctx, gone)
   local can, why = self:CanInvite(ev, ctx)
-  local invited = ev.members and ev.members[1] and ev.members[1].status == "invited"
+  if gone then can, why = false, gone end
+  local invited = not gone and ev.members and ev.members[1] and ev.members[1].status == "invited"
   b.text:SetText(invited and "Invited" or "Invite")
   b:SetActive(invited and true or false)
   if can then b:Enable() else b:Disable() end
   b:SetAlpha(can and 1 or (invited and 0.9 or 0.5))
   b.tooltip = can and ("Invite " .. (#ev.members > 1 and ("these " .. #ev.members .. " players") or "this player") .. " to your group") or why
-  b:SetScript("OnClick", function() UI:InviteApplicant(ev, ctx) end)
+  b:SetScript("OnClick", not gone and function() UI:InviteApplicant(ev, ctx) end or nil)
 end
 
 -- Pin up to two applicants; pinning a third replaces the oldest pin.
@@ -4675,7 +4922,8 @@ function UI:RenderScoreBreakdown(list, ctx, ev)
   list:Space(3)
 end
 
-function UI:RenderApplicantDetail(list, ctx, ev, pinned)
+-- gone: they're no longer applying (their card keeps its place until the mouse leaves the list).
+function UI:RenderApplicantDetail(list, ctx, ev, pinned, gone)
   list:Clear()
   if pinned then
     list:Add(HEX.muted .. "Pinned " .. self:ApplicantNames(pinned) .. HEX.muted .. " - pin one more to compare side by side.|r",
@@ -4688,6 +4936,12 @@ function UI:RenderApplicantDetail(list, ctx, ev, pinned)
   list:Add(self:ApplicantNames(ev), { size = 15, gap = 2 })
   for i, m in ipairs(ev.members) do
     list:Add(HEX.muted .. ApplicantSub(m, ev.roles[i]) .. "|r", { size = 11, gap = 2 })
+  end
+  if gone then
+    -- Their fit was for the group as it was; what's left to say is that they went.
+    list:Space(2)
+    list:Add(select(2, self:GoneText(ev)), { size = 13 })
+    list:Finish(); return
   end
   local pastText = self:PastKeysText(ev)
   if pastText then
@@ -4895,6 +5149,15 @@ function UI:BuildFinderPanel()
   fp.gear = UI:GearButton(fp, "finder", "Group Finder settings")
   fp.sub = Text(fp, 10, C.muted); fp.sub:SetPoint("TOPLEFT", 10, -24); fp.sub:SetPoint("RIGHT", -10, 0)
   fp.sub:SetWordWrap(false)
+  -- "+ 2 new" (or "Full group ready") at the right end of that line, so the rows keep their place.
+  fp.steady = UI.Steady:New({ area = function() return fp end, key = UI.Steady.PickKey,
+    redraw = function() UI:QueueFinderRefresh() end })
+  fp:SetScript("OnHide", function(self) self.steady:Reset() end)
+  fp.new = self:SteadyButton(fp, { Release = function()
+    if fp.planWaits then UI.fpPlanNow = fp.planWaits; UI:QueueFinderRefresh() else fp.steady:Release() end
+  end })
+  fp.new:SetPoint("TOPRIGHT", -6, -23); fp.new:SetHeight(17)
+  fp.new.text.cmFit = nil   -- as wide as its label (RefreshFinderPanel), like the chips
   fp.rows = {}
   for i = 1, FP_ROWS do
     local r = CreateFrame("Button", nil, fp)
@@ -5005,11 +5268,20 @@ function UI:RenderFinderPlanView(ctx)
   if not v then return false end
   local plan = self:FillAlertPlan()
   local show = plan and self.fpListFor ~= plan.sig and true or false
+  -- With the mouse over the list the plan waits too (its Fill group button would come up under
+  -- a click on a row): the line at the top says "Full group ready", and a click on it shows it.
+  fp.planWaits = false
+  if show and not v:IsShown() and self.fpPlanNow ~= plan.sig and fp.steady:Holding() then
+    fp.planWaits, show = plan.sig, false
+    fp.steady:Defer()
+  end
   if not show then
     if v:IsShown() then v:Hide(); v.edge:SetGlow(false) end
     self.fpPlanSig = nil
     return false
   end
+  self.fpPlanNow = nil
+  fp.steady:Reset()   -- back to the list later: its own order
   local FG = ns.FillGroup
   local dname = DD.list[plan.dungeonKey] and DD.list[plan.dungeonKey].name or ""
   v.title:SetText(TEX_OK .. " " .. HEX.good .. UI:ReadyTitle() .. "|r" .. HEX.muted .. "  -  " .. dname
@@ -5053,6 +5325,7 @@ function UI:RenderFinderPlanView(ctx)
     for _, r in ipairs(v.rows) do r:SetWidth(width - 24) end
   end
   for _, r in ipairs(fp.rows) do r:Hide() end
+  fp.new:SetGlow(false); fp.new:Hide()
   fp.more:Hide(); fp.needs:Hide(); fp.open:Hide(); fp.title:Hide(); fp.sub:Hide()
   fp.dock:Hide(); fp.side:Hide(); fp.gear:Hide()   -- "Back to list" takes their corner
   v:Show()
@@ -5349,33 +5622,50 @@ function UI:RefreshFinderPanel()
   fp:Show()
   if self:RenderFinderPlanView(ctx) then return end
   fp.title:Show(); fp.sub:Show(); fp.more:Show(); fp.needs:Show(); fp.open:Show(); fp.gear:Show()
+  local byID = {}
+  for _, ev in ipairs(evals) do byID[ev.applicantID] = ev end
+  local list, waiting = fp.steady:Arrange(evals, byID)
   local limit = UI.fpExpanded and FP_ROWS or FP_SHOW
-  local shown = math.min(limit, #evals)
+  local shown = math.min(limit, #list)
   self:LayoutFinderPanel(shown)
+  self:SyncSteadyButton(fp.new, waiting, #waiting > 0 and self:PlanIDs(ns.FillGroup:Current()) or {})
+  if fp.planWaits then
+    fp.new.text:SetText(HEX.good .. "Full group ready|r")
+    fp.new.tooltip = "Fill group found a full group. Click to see the plan; it also shows when your mouse leaves the list."
+    fp.new:SetActive(true); fp.new:SetGlow(true); fp.new:Show()
+  end
+  fp.new:SetWidth(math.max(84, math.ceil(StatusWidth(fp.new.text)) + 14))
+  fp.sub:SetPoint("RIGHT", fp.new:IsShown() and -(fp.new:GetWidth() + 12) or -10, 0)
   for i = 1, FP_ROWS do
-    local r, ev = fp.rows[i], i <= shown and evals[i] or nil
+    local r, row = fp.rows[i], i <= shown and list[i] or nil
+    local ev = row and row.ev
     if ev then
+      local goneTag, goneWhy
+      if row.gone then goneTag, goneWhy = self:GoneText(ev) end
+      r:SetAlpha(row.gone and 0.55 or 1)
       r.bar:SetColorTexture(unpack(ev.rating.color))
-      r.topBase = self:RatingTag(ev) .. "  " .. self:ApplicantNames(ev)
-      r.firstSeen = ev.members[1] and ev.members[1].firstSeen
+      r.topBase = (goneTag and (HEX.muted .. goneTag .. "|r") or self:RatingTag(ev)) .. "  " .. self:ApplicantNames(ev)
+      r.firstSeen = not row.gone and ev.members[1] and ev.members[1].firstSeen or false
       r.top:SetText(r.topBase .. UI:WaitText(r.firstSeen))
-      r.bottom:SetText(ev.headline)
-      r.after:SetText(ev.roleConflict and "" or self:GroupAfterText(ev.groupAfter, "short"))
+      r.bottom:SetText(goneWhy or ev.headline)
+      r.after:SetText((row.gone or ev.roleConflict) and "" or self:GroupAfterText(ev.groupAfter, "short"))
       local id = ev.applicantID
-      r:SetScript("OnClick", function() UI:Show("applicants"); UI.ap.selected = id; UI:QueueRefresh() end)
+      r:SetScript("OnClick", not row.gone and function() UI:Show("applicants"); UI.ap.selected = id; UI:QueueRefresh() end or nil)
       r:Show()
     else
       r:Hide()
     end
   end
   self:EnsureWaitTicker()
-  if #evals == 0 then
+  local more = 0
+  for i = shown + 1, #list do if not list[i].gone then more = more + 1 end end
+  if #list == 0 then
     fp.more.text:SetText("No applicants yet."); fp.more:Disable(); fp.more.tooltip = nil
-  elseif UI.fpExpanded and #evals > FP_SHOW then
-    fp.more.text:SetText("- show fewer" .. (#evals > shown and ("  (" .. (#evals - shown) .. " more in Details)") or ""))
+  elseif UI.fpExpanded and #list > FP_SHOW then
+    fp.more.text:SetText("- show fewer" .. (more > 0 and ("  (" .. more .. " more in Details)") or ""))
     fp.more:Enable(); fp.more.tooltip = "Show fewer"
-  elseif #evals > shown then
-    fp.more.text:SetText("+ " .. (#evals - shown) .. " more"); fp.more:Enable(); fp.more.tooltip = "Show all"
+  elseif more > 0 then
+    fp.more.text:SetText("+ " .. more .. " more"); fp.more:Enable(); fp.more.tooltip = "Show all"
   else
     fp.more.text:SetText(""); fp.more:Disable(); fp.more.tooltip = nil
   end
