@@ -375,7 +375,7 @@ end
 
 local function CastNames(list)
   local t = {}
-  for _, e in ipairs(list) do t[#t + 1] = e.cast end
+  for _, e in ipairs(list) do t[#t + 1] = AS().RowCast(e.row) end
   return table.concat(t, ", ")
 end
 
@@ -629,7 +629,7 @@ function UI:RenderBigOnes(L, dungeonKey, r, plan)
     local key = "sheet:rest"
     local open = self:IsOpen(key, false)
     local names = {}
-    for _, e in ipairs(rest) do names[#names + 1] = e.row.cast end
+    for _, e in ipairs(rest) do names[#names + 1] = AS().RowCast(e.row) end
     L:Add(HEX.accent .. (open and "- " or "+ ") .. #rest .. " more assignment" .. (#rest == 1 and "" or "s") .. "|r"
       .. HEX.muted .. " (medium and low)" .. (open and "" or (": " .. table.concat(names, ", "))) .. "|r", { size = 11, gap = 4,
       onClick = function() UI:SetOpen(key, not open) end, tooltip = open and "Fold them" or "Show each one with who takes it" })

@@ -1999,12 +1999,12 @@ function UI:RenderYourJob(list, r, plan, live)
         .. (k.pos and (" " .. HEX.accent .. ns.Assignments.Ord(k.pos) .. " of " .. k.of .. "|r") or ""), ability = k.ability }
     end
     for _, st in ipairs(job.stops) do
-      stops[#stops + 1] = { text = st.cast .. (st.instead and (HEX.muted .. " (" .. st.instead .. ")|r") or ""), ability = st.ability }
+      stops[#stops + 1] = { text = ns.Assignments.RowCast(st.row) .. (st.instead and (HEX.muted .. " (" .. st.instead .. ")|r") or ""), ability = st.ability }
     end
     for _, d in ipairs(job.dispels) do
       dispels[#dispels + 1] = { text = d.cast .. HEX.muted .. " (" .. d.type .. ")|r", ability = d.ability }
     end
-    for _, bk in ipairs(job.backups) do backups[#backups + 1] = bk.cast .. (bk.type and (" (" .. bk.type .. ")") or "") end
+    for _, bk in ipairs(job.backups) do backups[#backups + 1] = ns.Assignments.RowCast(bk.row) .. (bk.type and (" (" .. bk.type .. ")") or "") end
   end
   block("Kick:", kicks); block("Stop:", stops); block("Dispel:", dispels)
   block("Backup for:", backups, HEX.muted)
@@ -2171,7 +2171,7 @@ function UI:OpenAssignMenu(anchor, row)
   elseif row.primary then current[1] = row.primary.index end
   local isIn = {}
   for pos, i in ipairs(current) do isIn[i] = pos end
-  local items = { { text = (kind == "kick" and "Who kicks " or "Who removes ") .. row.cast .. "?", header = true } }
+  local items = { { text = (kind == "kick" and "Who kicks " or "Who removes ") .. ns.Assignments.RowCast(row) .. "?", header = true } }
   for _, c in ipairs(choices) do
     local label = c.label .. "  " .. c.ability .. (c.cd and c.cd > 0 and (" " .. c.cd .. "s") or "")
     if kind == "kick" and isIn[c.index] then label = ns.Assignments.Ord(isIn[c.index]) .. ": " .. label end

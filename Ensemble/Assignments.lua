@@ -52,6 +52,26 @@ function AS.CastName(req)
   return ((src:match("^([^,(]+)") or src):gsub("%s+$", ""))
 end
 
+-- A row's cast as a list or a post names it. Two mobs can share a cast's name (The Blinding
+-- Vale has two Light Bolts): `row.twin` (set in Build) is then the mob to say with it, in
+-- every style, so two owners never seem to be sent to one cast.
+function AS.RowCast(row)
+  return row.twin and (row.cast .. " [" .. row.twin .. "]") or row.cast
+end
+
+-- Marks the rows of one kind (kicks, or dispels) that share their cast's name.
+local function MarkTwins(rows)
+  local first = {}
+  for _, row in ipairs(rows) do
+    local other = first[row.cast]
+    if other then
+      other.twin, row.twin = AS.MobName(other.req), AS.MobName(row.req)
+    else
+      first[row.cast] = row
+    end
+  end
+end
+
 -- Every member's best (shortest-cooldown) source of `key`.
 local function Candidates(r, key, settings)
   local UD = ns.UD
@@ -460,7 +480,7 @@ function AS:Build(r, settings)
           row.notes[#row.notes + 1] = "Nobody can " .. verb .. " this: use defensives (" .. table.concat(defs, ", ") .. ")."
           row.severe = it.status ~= "covered"
         else
-          row.notes[#row.notes + 1] = "Nobody in the group can remove this."
+          row.notes[#row.notes + 1] = "Nobody in the group can " .. (verb == "dispel" and "remove" or verb) .. " this."
           row.severe = it.status ~= "covered"
         end
       end
@@ -488,6 +508,8 @@ function AS:Build(r, settings)
       plan.others[#plan.others + 1] = row
     end
   end
+
+  MarkTwins(plan.kicks); MarkTwins(plan.dispels)
 
   -- Per-player summary. "Heavy" = clearly more kick load than the others carry.
   local sum, n = 0, 0
@@ -578,11 +600,12 @@ end
 function AS:Priority(plan)
   local tiers, seen = {}, {}
   for _, row in ipairs(plan.kicks) do
-    if row.severity ~= "low" and (#row.kickers > 0 or row.stoppers) and not seen[row.cast] then
-      seen[row.cast] = true
+    local cast = AS.RowCast(row)
+    if row.severity ~= "low" and (#row.kickers > 0 or row.stoppers) and not seen[cast] then
+      seen[cast] = true
       local r = SEV_RANK[row.severity] or 9
       tiers[r] = tiers[r] or {}
-      table.insert(tiers[r], row.cast)
+      table.insert(tiers[r], cast)
     end
   end
   local ranks = {}
@@ -592,26 +615,29 @@ function AS:Priority(plan)
   return table.concat(tiers[ranks[1]], " / ") .. " > " .. table.concat(tiers[ranks[2]], " / ")
 end
 
--- What nobody in the group can handle: { kicks = {cast}, dispels = {"Type (cast)"} }.
+-- What nobody in the group can handle: { kicks = {cast}, groups = {{ verb, what, defs, asked }} }.
+-- The dispels, purges and soothes are grouped by what to say about them, in first-seen order:
+-- the verb ("remove", "purge", "soothe") and the defensives the group has for them (the same
+-- list the sheet's note names; {} = none). `asked`: a defensive is worth naming at all. An
+-- enrage or an enemy's buff has none unless its row lists one.
 -- `only` ({ [requirement id] = true }): just those rows.
 function AS:Uncovered(plan, only)
-  -- dispelGroups: the uncovered dispels grouped by the defensives the group has for them
-  -- (the same list the sheet's note names), in first-seen order; defs = {} means none.
-  local out = { kicks = {}, dispels = {}, defensives = false, dispelGroups = {} }
+  local out = { kicks = {}, groups = {} }
   for _, row in ipairs(plan.kicks) do
-    if row.severity ~= "low" and #row.kickers == 0 and not row.stoppers and (not only or only[row.req.id]) then out.kicks[#out.kicks + 1] = row.cast end
+    if row.severity ~= "low" and #row.kickers == 0 and not row.stoppers and (not only or only[row.req.id]) then out.kicks[#out.kicks + 1] = AS.RowCast(row) end
   end
-  local byDefs = {}
+  local byKey = {}
   for _, row in ipairs(plan.dispels) do
     if row.severity ~= "low" and not row.primary and not row.stoppers and (not only or only[row.req.id]) then
-      local what = row.type .. " (" .. row.cast .. ")"
-      out.dispels[#out.dispels + 1] = what
-      if row.defensives then out.defensives = true end
+      local verb = (row.key == "soothe" or row.key == "purge") and row.key or "remove"
+      local asked = verb == "remove"
+      for _, a in ipairs(row.req.alt or {}) do asked = asked or DEFENSIVE[a] or false end
       local defs = row.defensives or {}
-      local k = table.concat(defs, ", ")
-      local g = byDefs[k]
-      if not g then g = { defs = defs, what = {} }; byDefs[k] = g; out.dispelGroups[#out.dispelGroups + 1] = g end
-      g.what[#g.what + 1] = what
+      local k = table.concat({ verb, tostring(asked), table.concat(defs, ", ") }, "\0")
+      local g = byKey[k]
+      if not g then g = { verb = verb, asked = asked, defs = defs, what = {} }; byKey[k] = g; out.groups[#out.groups + 1] = g end
+      local cast = AS.RowCast(row)
+      g.what[#g.what + 1] = verb == "remove" and (row.type .. " (" .. cast .. ")") or cast
     end
   end
   return out
@@ -620,21 +646,21 @@ end
 local VERB = { Purge = "PURGE", Soothe = "SOOTHE" }
 
 -- One player's line, without the name. style "full": casts with their mob, dispel types,
--- stop abilities and backups; "short": casts and dispel types only.
-function AS:JobText(job, style, drop)
+-- stop abilities and backups; "short": casts and dispel types only (and the mob where two
+-- share a cast's name).
+function AS:JobText(job, style)
   local full = style ~= "short"
-  drop = drop or {}
   local parts = {}
   if #job.kicks > 0 then
     local t = {}
     for _, k in ipairs(job.kicks) do
-      t[#t + 1] = k.cast .. ((full and k.mob and not drop.mobs) and (" [" .. k.mob .. "]") or "") .. (k.pos and (" " .. Ord(k.pos)) or "")
+      t[#t + 1] = ((full and k.mob) and (k.cast .. " [" .. k.mob .. "]") or AS.RowCast(k.row)) .. (k.pos and (" " .. Ord(k.pos)) or "")
     end
     parts[#parts + 1] = "KICK " .. table.concat(t, ", ")
   end
   if #job.stops > 0 then
     local t = {}
-    for _, st in ipairs(job.stops) do t[#t + 1] = st.cast .. (full and (" (" .. st.ability .. ")") or "") end
+    for _, st in ipairs(job.stops) do t[#t + 1] = AS.RowCast(st.row) .. (full and (" (" .. st.ability .. ")") or "") end
     parts[#parts + 1] = "STOP " .. table.concat(t, ", ")
   end
   local byVerb, verbs = {}, {}
@@ -643,19 +669,22 @@ function AS:JobText(job, style, drop)
     if not byVerb[v] then byVerb[v] = {}; verbs[#verbs + 1] = v end
     local list = byVerb[v]
     if full then
-      list[#list + 1] = d.cast .. (v == "DISPEL" and (" (" .. d.type .. ")") or "")
+      list[#list + 1] = AS.RowCast(d.row) .. (v == "DISPEL" and (" (" .. d.type .. ")") or "")
     elseif v == "DISPEL" then
       local dup = false
       for _, x in ipairs(list) do if x == d.type then dup = true end end
       if not dup then list[#list + 1] = d.type end
     else
-      list[#list + 1] = d.cast
+      list[#list + 1] = AS.RowCast(d.row)
     end
   end
   for _, v in ipairs(verbs) do parts[#parts + 1] = v .. " " .. table.concat(byVerb[v], ", ") end
-  if full and #job.backups > 0 and not drop.backups then
+  if full and #job.backups > 0 then
     local t, seen = {}, {}
-    for _, b in ipairs(job.backups) do if not seen[b.cast] then seen[b.cast] = true; t[#t + 1] = b.cast end end
+    for _, b in ipairs(job.backups) do
+      local cast = AS.RowCast(b.row)
+      if not seen[cast] then seen[cast] = true; t[#t + 1] = cast end
+    end
     parts[#parts + 1] = "Backup for " .. table.concat(t, ", ")
   end
   if #parts == 0 then return "no set assignments; help kick when free." end
@@ -763,37 +792,6 @@ local function Add(out, first, text, cont)
   for _, l in ipairs(ns.Util.ChatWrap(first, text, cont, LINE_MAX)) do out[#out + 1] = l end
 end
 
--- Party-chat post: a header, one line per player (their name first, so everyone finds
--- their own), then the kick priority and anything nobody can handle. Plain text only.
-function AS:ChatLines(plan, dungeonName, style)
-  if not plan or plan.empty then return {} end
-  local out = {}
-  local where = dungeonName and (" " .. dungeonName) or ""
-  if style == "short" then
-    out[1] = "[Ensemble]" .. where .. " assignments:"
-  else
-    out[1] = "[Ensemble]" .. where .. " assignments. Kick your own casts first, help when free. 1st/2nd = who takes the next cast:"
-  end
-  for _, job in ipairs(self:PlayerJobs(plan)) do
-    local name = ShortName(job.label)
-    Add(out, name .. ": ", self:JobText(job, style), name .. " (cont.): ")
-  end
-  local pri = self:Priority(plan)
-  if pri then Add(out, "Kick first if two cast at once: ", pri, "Kick first (cont.): ") end
-  local un = self:Uncovered(plan)
-  -- Name the defensives the group has (as the sheet's note does), or say there are none.
-  for _, g in ipairs(un.dispelGroups) do
-    local tail = #g.defs > 0 and (": use defensives (" .. table.concat(g.defs, ", ") .. ").")
-      or (", and nobody has a defensive for " .. (#g.what > 1 and "them." or "it."))
-    Add(out, "Nobody can remove ", table.concat(g.what, ", ") .. tail, "Nobody can remove (cont.): ")
-  end
-  if #un.kicks > 0 then
-    Add(out, "Nobody can kick ", table.concat(un.kicks, ", ") .. ": CC or defensives.", "Nobody can kick (cont.): ")
-  end
-  return out
-end
-
-
 -- Rows as statements for a post: casts with the same owners share one ("KICK Bolt + Blast: Ann,
 -- Bob"). `full` adds each cast's mob and the backup. Rows nobody answers are left out.
 -- Returns { { verb, text } }.
@@ -807,9 +805,8 @@ local function OwnerLines(rows, full)
       local key = verb .. "\0" .. names .. "\0" .. (backup or "")
       local g = byKey[key]
       if not g then g = { verb = verb, names = names, backup = backup, casts = {} }; byKey[key] = g; groups[#groups + 1] = g end
-      local cast = e.row.cast
       local mob = full and AS.MobName(e.row.req)
-      if mob then cast = cast .. " [" .. mob .. "]" end
+      local cast = mob and (e.row.cast .. " [" .. mob .. "]") or AS.RowCast(e.row)
       if verb == "DISPEL" then cast = cast .. " (" .. e.row.type .. ")"
       elseif verb == "STOP" and e.kind ~= "other" then
         cast = cast .. " (instead of " .. AS.InsteadOf(e.kind, e.kind == "dispel" and e.row.type or nil) .. ")"
@@ -824,14 +821,18 @@ local function OwnerLines(rows, full)
   return groups
 end
 
--- What nobody covers, as statements for a post: { { first, text } }. `only`: as in Uncovered.
+-- What nobody covers, as statements for a post: { { first, text } }. `big`: the critical and
+-- high rows it's about (their kicks and dispels come from Uncovered). `only`: as in Uncovered.
 local function NobodyLines(plan, big, only)
   local out = {}
   local un = AS:Uncovered(plan, only)
-  for _, g in ipairs(un.dispelGroups) do
-    local tail = #g.defs > 0 and (": use defensives (" .. table.concat(g.defs, ", ") .. ").")
-      or (", and nobody has a defensive for " .. (#g.what > 1 and "them." or "it."))
-    out[#out + 1] = { first = "Nobody can remove", text = table.concat(g.what, ", ") .. tail }
+  -- Name the defensives the group has (as the sheet's note does), or say there are none.
+  for _, g in ipairs(un.groups) do
+    local what = table.concat(g.what, ", ")
+    local tail = (#g.defs > 0 and (": use defensives (" .. table.concat(g.defs, ", ") .. ")."))
+      or (g.asked and (", and nobody has a defensive for " .. (#g.what > 1 and "them." or "it.")))
+      or (what:match("[%.!?]$") and "" or ".")
+    out[#out + 1] = { first = "Nobody can " .. g.verb, text = what .. tail }
   end
   if #un.kicks > 0 then
     out[#out + 1] = { first = "Nobody can kick", text = table.concat(un.kicks, ", ") .. ": CC or defensives." }
@@ -841,6 +842,31 @@ local function NobodyLines(plan, big, only)
     if e.kind == "other" and not AS:OwnerNames(e) then nobody[#nobody + 1] = AS:RowVerb(e) .. " " .. e.row.cast end
   end
   if #nobody > 0 then out[#out + 1] = { first = "Nobody covers", text = table.concat(nobody, ", ") .. ": plan defensives." } end
+  return out
+end
+
+-- Party-chat post: a header, one line per player (their name first, so everyone finds their
+-- own), the critical and high needs that aren't one player's kick or dispel (stops,
+-- defensives...: the same statements as the Essentials post), then the kick priority and
+-- anything nobody can handle. Plain text only.
+function AS:ChatLines(plan, dungeonName, style)
+  if not plan or plan.empty then return {} end
+  local out = {}
+  local where = dungeonName and (" " .. dungeonName) or ""
+  if style == "short" then
+    out[1] = "[Ensemble]" .. where .. " assignments:"
+  else
+    out[1] = "[Ensemble]" .. where .. " assignments. Kick your own casts first, help when free. 1st/2nd = who takes the next cast:"
+  end
+  for _, job in ipairs(self:PlayerJobs(plan)) do
+    local name = ShortName(job.label)
+    Add(out, name .. ": ", self:JobText(job, style), name .. " (cont.): ")
+  end
+  local others = self:BigRows({ others = plan.others })
+  for _, g in ipairs(OwnerLines(others, style ~= "short")) do Add(out, g.verb .. " ", g.text, g.verb .. " (cont.): ") end
+  local pri = self:Priority(plan)
+  if pri then Add(out, "Kick first if two cast at once: ", pri, "Kick first (cont.): ") end
+  for _, x in ipairs(NobodyLines(plan, others)) do Add(out, x.first .. " ", x.text, x.first .. " (cont.): ") end
   return out
 end
 

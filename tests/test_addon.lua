@@ -8471,7 +8471,8 @@ do
     and ess[6] == "KICK Lightning Bolt: Retribution Paladin, Restoration Shaman"
     and ess[7] == "STOP Arrow Barrage: anyone with CC" and ess[8]:find("^Lust: Merektha"), "the Essentials post: casts with the same owners share a line:\n  " .. table.concat(ess, "\n  "))
   for _, l in ipairs(ess) do ok(#l <= 250 and not l:find("|", 1, true) and not l:find("1st", 1, true), "Essentials line plain, short, no ordinals (" .. #l .. ")") end
-  ok(#AS:ChatLines(plan, "Temple of Sethraliss", "full") == 8 - 1, "the full post is the per-player post, unchanged (header, five players, priority)")
+  -- (1.8.0: it also has the big needs that are nobody's own kick or dispel, here Arrow Barrage.)
+  ok(#AS:ChatLines(plan, "Temple of Sethraliss", "full") == 8, "the full post is the per-player post (header, five players, the stop, priority)")
   -- Nobody can dispel the critical debuff: it is an uncovered-gap line, not an owner line.
   local r2 = A:Analyze({ { specID = 581, isPlayer = true }, { specID = 260 }, { specID = 253 } }, TOS, e.db.settings)   -- no healer: nobody removes Magic
   local ess2 = table.concat(AS:EssentialLines(AS:Build(r2), "Temple of Sethraliss", nil), "\n")
@@ -8581,7 +8582,7 @@ do
     "Post essentials sends the Essentials post to party chat (" .. #SENT .. " lines)")
   SENT = {}
   pl.postPlanBtn:Click(); pl.postPlanBtn:Click(); RunTimers()
-  ok(#SENT == 8 and SENT[1].msg:find("assignments. Kick your own casts first", 1, true) and SENT[2].msg:find("^Lust: "), "Post everything sends the per-player post, as before")
+  ok(#SENT == 9 and SENT[1].msg:find("assignments. Kick your own casts first", 1, true) and SENT[2].msg:find("^Lust: "), "Post everything sends the per-player post, with the stop anyone can take (1.8.0)")
   ROSTER.party1 = nil
   WT:HideRow(TOS, "TOS_ACCUMULATE", 3); RunTimers()
   ok(dump(pl.list):find("1 trash row hidden by you isn't in the plan or its posts: Accumulate Charge.", 1, true) and dump(pl.list):find("THE BIG ONES (6)", 1, true) and dump(pl.list):find("9 more assignments", 1, true),
@@ -13895,6 +13896,95 @@ do
   e.state.keyLevelOverride = nil
   ROSTER, INSPECT_CACHE, LISTING, APPLICANTS, APPLICANT_STATUS = ROSTER0, INSPECT0, LISTING0, APPLICANTS0, STATUS0
   EnsembleDB = nil
+end
+do
+  -- The posts (FP-6, FP-9 and the soothe and purge wording) and your brief (FP-7).
+  EnsembleDB = nil
+  local e = boot()
+  local AS, AN, UD, DD, BR, s = e.Assignments, e.Analysis, e.UD, e.Dungeons, e.Brief, e.db.settings
+  local NAMES = { "Ann", "Bob", "Cal", "Dee", "Eve" }
+  local function planOf(dk, specs, me)
+    local mem = {}
+    for i, id in ipairs(specs) do
+      local sp = UD:GetSpec(id)
+      mem[i] = { specID = id, classFile = sp.class, role = sp.role, label = NAMES[i], isPlayer = i == (me or 1) or nil }
+    end
+    local r = AN:Analyze(mem, dk, s)
+    return AS:Build(r, s), r
+  end
+  local function text(lines) return table.concat(lines, "\n") end
+  local state = 7
+  local function rnd(n) state = (state * 1103515245 + 12345) % 2147483648; return math.floor(state / 65536) % n + 1 end
+  local tanks, healers, dps = UD:SpecsForRole("TANK"), UD:SpecsForRole("HEALER"), UD:SpecsForRole("DAMAGER")
+  local function randomGroup() return { tanks[rnd(#tanks)], healers[rnd(#healers)], dps[rnd(#dps)], dps[rnd(#dps)], dps[rnd(#dps)] } end
+
+  -- FP-6: Post everything has every critical and high cast that Post essentials has.
+  local missing, uncovered, oddLine = {}, 0, nil
+  for _, dk in ipairs(DD.order) do
+    for _ = 1, 40 do
+      local plan = planOf(dk, randomGroup())
+      local ess = text(AS:EssentialLines(plan, "D"))
+      for _, style in ipairs({ "full", "short" }) do
+        local lines = AS:ChatLines(plan, "D", style)
+        local all = text(lines)
+        for _, x in ipairs((AS:BigRows(plan))) do
+          -- (The short style names a player's dispels by type.)
+          if ess:find(x.row.cast, 1, true) and not all:find(x.row.cast, 1, true) and not (style == "short" and x.kind == "dispel" and x.row.primary) then missing[x.row.cast] = true end
+          if x.kind == "other" and not AS:OwnerNames(x) then uncovered = uncovered + 1 end
+        end
+        for _, l in ipairs(lines) do
+          if #l > 255 or l:find("|", 1, true) or l:find("remove Soothe", 1, true) or l:find("remove Purge", 1, true) or l:find("[%.!?]%.$") then oddLine = l end
+        end
+      end
+    end
+  end
+  ok(next(missing) == nil, "FP-6: Post everything leaves out no critical or high cast: " .. tostring((next(missing))))
+  ok(oddLine == nil, "every line of it is plain and fits a chat message: " .. tostring(oddLine))
+  local rlp = planOf("RubyLifePools", { 73, 65, 253, 63, 260 })
+  ok(text(AS:ChatLines(rlp, "RLP", "full")):find("\nSTOP Flaming Barrage [Ashseer Flamelasher]: anyone with CC\n", 1, true)
+    and text(AS:ChatLines(rlp, "RLP", "short")):find("\nSTOP Flaming Barrage: anyone with CC\n", 1, true), "FP-6: a stop anyone can take is a line of its own")
+  for _, row in ipairs(rlp.others) do row.who = {} end
+  ok(text(AS:ChatLines(rlp, "RLP", "full")):find("\nNobody covers STOP Flaming Barrage: plan defensives.", 1, true), "FP-6: and so is one nobody can take")
+
+  -- FP-9: two mobs of The Blinding Vale cast a Light Bolt. The mob is named wherever the cast is.
+  local bv = planOf("TheBlindingVale", { 73, 65, 253, 63, 260 })
+  local bare, both = nil, true
+  local posts = { AS:EssentialLines(bv, "BV"), AS:ChatLines(bv, "BV", "full"), AS:ChatLines(bv, "BV", "short") }
+  for i, lines in ipairs(posts) do
+    for _, l in ipairs(lines) do
+      if (l:gsub("Light Bolt Volley", ""):gsub("Light Bolt %[", "")):find("Light Bolt", 1, true) then bare = l end
+    end
+    local t = text(lines)
+    both = both and t:find("Light Bolt [Kezkitt]", 1, true) and (i == 1 or t:find("Light Bolt [Radiant Spellsower]", 1, true)) and true or false
+  end
+  ok(both and not bare, "FP-9: a post says which Light Bolt: " .. tostring(bare))
+  ok(posts[3][2]:find("Disorienting Screech 1st, Light Bolt [Radiant Spellsower] 1st", 1, true), "FP-9: the short style adds a mob only there: " .. posts[3][2])
+  local pri = AS:Priority(bv) or "none"
+  ok(pri:find("Light Bolt [Kezkitt]", 1, true) and pri:find(" > Light Bolt [Radiant Spellsower]", 1, true), "FP-9: kick first ranks both: " .. pri)
+  local job = { kicks = {}, stops = {}, dispels = {}, backups = {} }
+  for _, row in ipairs(bv.kicks) do if row.cast == "Light Bolt" then job.backups[#job.backups + 1] = { row = row, cast = row.cast, kick = true } end end
+  ok(AS:JobText(job, "full") == "Backup for Light Bolt [Kezkitt], Light Bolt [Radiant Spellsower]." or AS:JobText(job, "full") == "Backup for Light Bolt [Radiant Spellsower], Light Bolt [Kezkitt].",
+    "FP-9: backing up both says both: " .. AS:JobText(job, "full"))
+  local nokick = planOf("TheBlindingVale", { 257 })
+  for _, row in ipairs(nokick.kicks) do row.kickers, row.stoppers = {}, nil end
+  local un = text(AS:ChatLines(nokick, "BV", "full"))
+  ok(un:find("Nobody can kick [^\n]*Light Bolt %[Kezkitt%]") and un:find("Nobody can kick [^\n]*Light Bolt %[Radiant Spellsower%]"), "FP-9: so does what nobody can kick: " .. un)
+
+  -- Soothes and purges read as such, and only talk of defensives when their row lists one.
+  local function nobody(dk, specs)
+    local out = {}
+    for _, l in ipairs(AS:ChatLines((planOf(dk, specs)), "D", "full")) do if l:find("^Nobody can") then out[#out + 1] = l end end
+    return text(out)
+  end
+  local va = nobody("VoidscarArena", { 73, 65, 258, 63, 252 })
+  ok(va:find("Nobody can soothe Bolster.", 1, true) and not va:find("Soothe (", 1, true), "an enrage nobody can soothe: " .. va)
+  local mr = nobody("MurderRow", { 73, 270, 251, 260, 71 })
+  ok(mr:find("Nobody can purge Fel Crazed.", 1, true), "a buff nobody can purge: " .. mr)
+  ok((mr .. "\n"):find("Nobody can soothe Back to Work!\n", 1, true) or not mr:find("Back to Work", 1, true), "no second full stop after a cast that ends in one")
+  local dn = nobody("DenOfNalorakk", { 66, 65, 70, 258, 252 })
+  ok(dn:find("Nobody can soothe Mother's Wrath: use defensives (Blessing of Protection).", 1, true), "a soothe whose row lists a defensive names yours: " .. dn)
+  local trash = AS:SectionLines(planOf("MurderRow", { 66, 65, 70, 258, 252 }), DD.list.MurderRow.requirements, "[Ensemble] On the way - ", "full")
+  ok(text(trash):find("Nobody can soothe Back to Work!", 1, true) and not text(trash):find("remove Soothe", 1, true), "the trash post says the same")
 end
 
 -- 108. Review fixes D
