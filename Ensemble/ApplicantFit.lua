@@ -678,6 +678,13 @@ function Fit:Evaluate(ctx, group)
     end
   end
   ev.roles, ev.pending, ev.roleConflict = roles, pendingAny, #conflicts > 0
+  -- The friend a slot is reserved for, whatever they apply as: Hide Poor keeps this card (1.5.0
+  -- review, R6) and Fill group leaves the invite to you.
+  for _, a in ipairs(group.members) do
+    for _, m in ipairs(ctx.members) do
+      if m.reserved and m.full and a.full and m.full:lower() == a.full:lower() then ev.reservedFriend = tostring(a.name) end
+    end
+  end
 
   local after = A:Analyze(Concat(ctx.members, adds), ctx.dungeonKey, ctx.settings, ctx.opts)
   ev.after = after
@@ -926,15 +933,8 @@ function Fit:Evaluate(ctx, group)
     local free, want = ctx.open[r] or 0, 0
     for _, x in ipairs(roles) do if x == r then want = want + 1 end end
     ev.tooMany = free > 0 or nil   -- a slot is open, just not one for each of them
-    local mine
-    for _, a in ipairs(group.members) do
-      for _, m in ipairs(ctx.members) do
-        if m.reserved and m.full and a.full and m.full:lower() == a.full:lower() then mine = a end
-      end
-    end
-    if mine then
-      ev.reservedFriend = true   -- Hide Poor keeps this card (1.5.0 review, R6)
-      ev.headline = "Your reserved slot is for " .. tostring(mine.name) .. ": invite them yourself"
+    if ev.reservedFriend then
+      ev.headline = "Your reserved slot is for " .. ev.reservedFriend .. ": invite them yourself"
     elseif free > 0 then
       ev.headline = "Only " .. free .. " " .. ROLE_NAME[r] .. " slot" .. (free == 1 and "" or "s") .. " open, and " .. want .. " of them are " .. ROLE_NAME[r]
     elseif held > 0 then
@@ -1332,7 +1332,7 @@ local function ContextSig(dungeonKey, level, levelSource, comp, settings)
     ns.Affixes and ns.Affixes:Signature() or "", A:SettingsSig(settings), Fit.PastSig(settings) }
   for _, m in ipairs(comp) do
     -- The label shows up in the notes ("Second Battle rez, backing up Hal").
-    parts[#parts + 1] = tostring(m.specID or m.classFile) .. ":" .. tostring(m.role) .. ":" .. tostring(m.label) .. (m.reserved and ":R" or "")
+    parts[#parts + 1] = tostring(m.specID or m.classFile) .. ":" .. tostring(m.role) .. ":" .. tostring(m.label) .. (m.reserved and ":R" .. tostring(m.full) or "")
   end
   return table.concat(parts, ";")
 end

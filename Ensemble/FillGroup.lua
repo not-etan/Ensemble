@@ -762,9 +762,11 @@ function FG:Plan(ctx, evals, settings, opts)
   local classRule = FillSettings(settings).oneClassPerRole ~= false and not opts.ignoreClassRule
   plan.classRule = classRule
   local held = {}
+  -- The spec's role first, as for the open slots (ApplicantFit): an Elemental Shaman assigned as
+  -- healer holds Shaman among the DPS, where he counts.
   local function MemberRoleClass(m)
     local p = m.specID and UD:GetSpec(m.specID)
-    return m.role or (p and p.role), m.classFile or (p and p.class)
+    return p and p.role or m.role, m.classFile or (p and p.class)
   end
   for _, m in ipairs(fixed) do
     local r, cl = MemberRoleClass(m)
@@ -801,7 +803,10 @@ function FG:Plan(ctx, evals, settings, opts)
   local cands = {}
   for _, ev in ipairs(evals or {}) do
     if Status(ev) ~= "invited" then
-      local why = FG.FilterApplication(ev, plan.filters)
+      -- A friend you hold a slot for (1.8.0): planning them for another one would count them twice
+      -- and leave theirs empty after the click.
+      local why = ev.reservedFriend and ("you're holding a slot for " .. (#ev.members > 1 and ev.reservedFriend or "them") .. ": invite them yourself")
+        or FG.FilterApplication(ev, plan.filters)
       local adj, tie, failedWho, timedN = PastOf(ev)
       if not why and failedWho and past.mode == "skip" then
         why = "past keys" .. (#(ev.members or {}) > 1 and (" with " .. tostring(failedWho.m.name)) or "")
