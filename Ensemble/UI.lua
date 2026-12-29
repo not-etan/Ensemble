@@ -555,7 +555,7 @@ for k, v in pairs({ Panel = Panel, Tab = Tab, Dropdown = Dropdown, AccentText = 
 local menu, catcher
 local menuButtons = {}
 local MENU_ROWS = 16
-local MENU_COL_W = 190
+local MENU_COL_W, MENU_MAX_W, MENU_MAX_COLS_W = 190, 460, 260   -- a column; the widest one alone, and beside others
 
 local function EnsureMenu()
   if menu then return end
@@ -584,11 +584,11 @@ function UI:ShowMenu(anchor, items)
   for _, b in ipairs(menuButtons) do b:Hide() end
   local cols = math.max(1, math.ceil(#items / MENU_ROWS))
   local rows = math.min(#items, MENU_ROWS)
+  local widest = 0
   for i, item in ipairs(items) do
     local b = menuButtons[i]
     if not b then
       b = CreateFrame("Button", nil, menu)
-      b:SetSize(MENU_COL_W - 8, 20)
       local hl = b:CreateTexture(nil, "BACKGROUND")
       hl:SetAllPoints(); Accent(hl, "tex", 0.16)
       b:SetHighlightTexture(hl)
@@ -597,10 +597,6 @@ function UI:ShowMenu(anchor, items)
       b.text:SetWordWrap(false)
       menuButtons[i] = b
     end
-    local col = math.floor((i - 1) / MENU_ROWS)
-    local row = (i - 1) % MENU_ROWS
-    b:ClearAllPoints()
-    b:SetPoint("TOPLEFT", menu, "TOPLEFT", 4 + col * MENU_COL_W, -4 - row * 20)
     if item.specID or item.classFile then
       SetSpecIcon(b.icon, item.specID, item.classFile); b.icon:Show()
     elseif item.icon then
@@ -617,17 +613,28 @@ function UI:ShowMenu(anchor, items)
       UI:HideMenu()
       if item.onClick then item.onClick() end
     end)
-    -- Optional hover text (string, or a function computed only when hovered).
-    b:SetScript("OnEnter", item.tooltip and function(btn)
-      local tip = type(item.tooltip) == "function" and item.tooltip() or item.tooltip
+    b.textW = b.text.GetUnboundedStringWidth and b.text:GetUnboundedStringWidth() or b.text:GetStringWidth() or 0
+    widest = math.max(widest, b.textW)
+    b:Show()
+  end
+  -- As wide as the longest row needs (1.8.0: it was cut at 190 px), up to a limit.
+  local colW = math.max(MENU_COL_W, math.min(cols == 1 and MENU_MAX_W or MENU_MAX_COLS_W, math.ceil(widest) + 38))
+  for i, item in ipairs(items) do
+    local b = menuButtons[i]
+    b:SetWidth(colW - 8); b:SetHeight(20)
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", menu, "TOPLEFT", 4 + math.floor((i - 1) / MENU_ROWS) * colW, -4 - ((i - 1) % MENU_ROWS) * 20)
+    -- Hover text (string, or a function computed only when hovered); a row that's still cut shows itself.
+    local hover = item.tooltip or (b.textW > colW - 38 and item.text) or nil
+    b:SetScript("OnEnter", hover and function(btn)
+      local tip = type(hover) == "function" and hover() or hover
       if tip and GameTooltip then
         GameTooltip:SetOwner(btn, "ANCHOR_RIGHT"); GameTooltip:SetText(tip, 1, 1, 1, 1, true); GameTooltip:Show()
       end
     end or nil)
-    b:SetScript("OnLeave", item.tooltip and function() if GameTooltip then GameTooltip:Hide() end end or nil)
-    b:Show()
+    b:SetScript("OnLeave", hover and function() if GameTooltip then GameTooltip:Hide() end end or nil)
   end
-  menu:SetSize(math.max(cols * MENU_COL_W + 4, anchor.GetWidth and anchor:GetWidth() or 0), rows * 20 + 8)
+  menu:SetSize(math.max(cols * colW + 4, anchor.GetWidth and anchor:GetWidth() or 0), rows * 20 + 8)
   menu:ClearAllPoints()
   menu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
   catcher:Show()
@@ -844,7 +851,7 @@ function UI:Build()
     UI:UpdateFillPopup()
   end)
   f:SetScript("OnHide", function()
-    UI:HideMenu()
+    UI:HideMenu(); UI:ShowPopup(nil)
     if ns.Tracker then ns.Tracker:Disable() end
     UI:UpdateFillPopup()
   end)
@@ -2006,6 +2013,15 @@ end
 -- Suggested classes for EMPTY slots, best fit first, each with why.
 local SUGGEST_REASONS = 3
 local ROLE_PLURAL = { TANK = "Tank", HEALER = "Healer", DAMAGER = "DPS" }
+-- An empty planner with no dungeon: nothing to go by yet, so one line says so instead of "any class
+-- works" under every role (1.8.0). Returns true when it did.
+function UI:NothingToSuggest(side, groups, slotMembers, live)
+  if live or next(slotMembers) ~= nil then return false end
+  for _, g in ipairs(groups) do if #g.classes > 0 then return false end end
+  side:Add(HEX.muted .. "Pick a dungeon or a first spec to get suggestions.|r", { size = 11 })
+  return true
+end
+
 function UI:RenderSuggestions(side, slotMembers, slotRoles, dungeonKey, settings, live)
   local groups = Analysis:SuggestClasses(slotMembers, slotRoles, dungeonKey, settings, 4)
   if #groups == 0 then
@@ -2016,6 +2032,7 @@ function UI:RenderSuggestions(side, slotMembers, slotRoles, dungeonKey, settings
     return
   end
   side:Header("Suggested for open slots")
+  if self:NothingToSuggest(side, groups, slotMembers, live) then return end
   local totalOpen = 0
   for _, g in ipairs(groups) do totalOpen = totalOpen + g.open end
   for _, g in ipairs(groups) do
@@ -2155,7 +2172,8 @@ function UI:OpenAssignMenu(anchor, row)
     local label = c.label .. "  " .. c.ability .. (c.cd and c.cd > 0 and (" " .. c.cd .. "s") or "")
     if kind == "kick" and isIn[c.index] then label = ns.Assignments.Ord(isIn[c.index]) .. ": " .. label end
     items[#items + 1] = { text = label, selected = isIn[c.index] ~= nil,
-      tooltip = kind == "kick" and (isIn[c.index] and "Click to take them out of the rotation" or "Click to add them to the rotation")
+      tooltip = kind == "kick" and (isIn[c.index] and #current == 1 and (#choices > 1 and "The only kicker on this one: add another first" or "Nobody else here can kick it")
+          or isIn[c.index] and "Click to take them out of the rotation" or "Click to add them to the rotation")
         or "Click to make them the dispeller",
       onClick = function()
         local list = {}
@@ -4755,8 +4773,10 @@ function UI:RefreshApplicants()
       pool = "   -   " .. HEX.good .. "Pool covers every need|r"
     end
   end
-  ap.context:SetText(string.format("Your party: %d/5   -   Open: %s", #ctx.base.members,
-    #openParts > 0 and table.concat(openParts, ", ") or "none (group is full)") .. pool)
+  local held = 0   -- reserved slots count as members in the ratings, not as players who are here
+  for _, m in ipairs(ctx.base.members) do if m.reserved then held = held + 1 end end
+  ap.context:SetText(string.format("Your party: %d/5%s   -   Open: %s", #ctx.base.members - held, held > 0 and (" (" .. held .. " reserved)") or "",
+    #openParts > 0 and table.concat(openParts, ", ") or held > 0 and "none" or "none (group is full)") .. pool)
   local showBand = T.hosting and true or false
   ap.band:SetShown(showBand)
   ap.sf:ClearAllPoints()
@@ -5996,6 +6016,17 @@ function UI:OpenSavedMenu(anchor)
 end
 
 
+-- The window's own pop-ups share its middle: opening one closes the others, and closing the window
+-- closes them all, so none waits behind it for the next time (1.8.0). nil = just close them.
+UI.POPUPS = { "bestKey", "glossary", "whatsNew", "sources", "bestClasses", "share" }
+function UI:ShowPopup(p)
+  for _, key in ipairs(self.POPUPS) do
+    local other = self[key]
+    if other and other ~= p and other:IsShown() then other:Hide() end
+  end
+  if p then p:Show() end
+end
+
 -- "Best key for this group": every Season dungeon ranked for the current comp. Click a
 -- dungeon to check the group against it.
 function UI:ShowBestKey()
@@ -6014,7 +6045,7 @@ function UI:ShowBestKey()
   end
   self:RenderBestKey()
   self.frame:Show()
-  self.bestKey:Show()
+  self:ShowPopup(self.bestKey)
 end
 
 function UI:RenderBestKey()
@@ -6094,7 +6125,7 @@ function UI:ShowGlossary()
   end
   L:Finish()
   self.frame:Show()
-  self.glossary:Show()
+  self:ShowPopup(self.glossary)
 end
 
 -- What's new (1.6.0): each version's highlights from ns.HIGHLIGHTS (CHANGELOG.md's
@@ -6151,7 +6182,7 @@ function UI:ShowWhatsNew()
   L:Finish()
   if WN then WN:MarkSeen() end
   self.frame:Show()
-  self.whatsNew:Show()
+  self:ShowPopup(self.whatsNew)
   return self.whatsNew
 end
 
@@ -6197,7 +6228,7 @@ function UI:ShowSources()
     self.sources = p
   end
   self.frame:Show()
-  self.sources:Show()
+  self:ShowPopup(self.sources)
   return self.sources
 end
 
@@ -6241,7 +6272,7 @@ function UI:ShowShare(title, value)
   p.box:SetText(value)
   p.hint:SetText("Ctrl+C to copy.")
   p.import:Hide()
-  p:Show()
+  self:ShowPopup(p)
   p.box:SetFocus(); p.box:HighlightText()
 end
 
@@ -6256,7 +6287,7 @@ function UI:ShowImport()
   p.box:SetText("")
   p.hint:SetText("Paste an ENS1: string (Ctrl+V), then Import.")
   p.import:Show()
-  p:Show()
+  self:ShowPopup(p)
   p.box:SetFocus()
 end
 
@@ -6271,7 +6302,7 @@ function UI:AskText(title, hint, value, label, onAccept)
   p.hint:SetText(hint or "")
   p.import.text:SetText(label or "OK")
   p.import:Show()
-  p:Show()
+  self:ShowPopup(p)
   p.box:SetFocus(); p.box:HighlightText()
 end
 
@@ -6695,7 +6726,7 @@ function UI:ShowBestClasses()
     p.list = LineList(p, 420, 430):Fill(8, -34, -8, 8)
     self.bestClasses = p
   end
-  self.bestClasses:Show()
+  self:ShowPopup(self.bestClasses)
   self:RenderBestClasses()
 end
 
@@ -7555,13 +7586,15 @@ function UI:BuildSettings_fill(f)
     sf:SetVerticalScroll(math.min(max, math.max(0, sf:GetVerticalScroll() - d * 22)))
   end)
   self.fillMustRows, self.fillMustHeads, self.fillMustInner = {}, {}, inner
-  for i = 1, 16 do
+  -- One more row whenever a dungeon needs it: with needs you added there can be over 20.
+  self.fillMustRows.add = function(i)
     local row = {}
     local c = Check(inner, "", function() return row.get and row.get() end, function(v) if row.set then row.set(v) end end)
     c:SetWidth(296)
     c.label:SetPoint("RIGHT", c, "RIGHT", 0, 0); c.label:SetWordWrap(false)
     row.check = c
     self.fillMustRows[i] = row
+    return row
   end
   for i = 1, 2 do
     local h = Text(inner, 10, C.muted); self.fillMustHeads[i] = h
@@ -7792,8 +7825,7 @@ function UI:RefreshFillSettings()
   local y, i = 0, 0
   local function place(get, set, label, sub, tip)
     i = i + 1
-    local row = rows[i]
-    if not row then return end
+    local row = rows[i] or rows.add(i)
     row.get, row.set = get, set
     row.check.label:SetText(label .. (sub and (HEX.muted .. "  -  " .. sub .. "|r") or ""))
     row.check.tip = tip
@@ -7921,9 +7953,10 @@ function UI:BuildSettings_data(f)
     end
   end)
   SubHead(f, 8, -144, "Everything")
-  Note(f, 8, -162, 520, "Wipes " .. ns.RESET_WIPES .. ". Can't be undone.")
-  local reset = Button(f, "Reset all Ensemble data", 260, 26)
-  reset:SetPoint("TOPLEFT", 8, -184)
+  -- Everything from here hangs from what's above it: the warning takes two to four lines.
+  local function Under(piece, above, gap) piece:ClearAllPoints(); piece:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 0, -gap); return piece end
+  local wipes = Note(f, 8, -162, 520, "Wipes " .. ns.RESET_WIPES .. ". Can't be undone.")
+  local reset = Under(Button(f, "Reset all Ensemble data", 260, 26), wipes, 8)
   reset:SetScript("OnClick", function(btn)
     if btn.armed then
       btn.armed = nil; btn.text:SetText("Reset all Ensemble data")
@@ -7933,15 +7966,13 @@ function UI:BuildSettings_data(f)
       C_Timer.After(4, function() if btn.armed then btn.armed = nil; btn.text:SetText("Reset all Ensemble data") end end)
     end
   end)
-  SubHead(f, 8, -232, "Report a problem")
-  local rn = Note(f, 8, -250, 520, "Opens a copyable report with your version, setup and recent errors. Add what happened at the top, then paste it with your issue.")
-  local rep = Button(f, "Copy a bug report", 180, 24, function() if ns.Report then ns.Report:Run() end end)
-  rep:SetPoint("TOPLEFT", rn, "BOTTOMLEFT", 0, -8)
+  local rh = Under(SubHead(f, 8, 0, "Report a problem"), reset, 22)
+  local rn = Under(Note(f, 8, 0, 520, "Opens a copyable report with your version, setup and recent errors. Add what happened at the top, then paste it with your issue."), rh, 6)
+  local rep = Under(Button(f, "Copy a bug report", 180, 24, function() if ns.Report then ns.Report:Run() end end), rn, 8)
   rep.tooltip = "Same as /ens report: checks the addon against your game and builds a report to copy. Specs and settings, never player names."
-  SubHead(f, 8, -334, "Game data")
-  Note(f, 8, -352, 420, "Ensemble " .. tostring(ns.VERSION) .. ". " .. DD:FreshnessText())
+  local gn = Under(Note(f, 8, 0, 420, "Ensemble " .. tostring(ns.VERSION) .. ". " .. DD:FreshnessText()), Under(SubHead(f, 8, 0, "Game data"), rep, 22), 6)
   local src = Button(f, "Sources", 90, 24, function() UI:ShowSources() end)
-  src:SetPoint("TOPLEFT", 440, -350)
+  src:SetPoint("TOPLEFT", gn, "TOPRIGHT", 12, 2)
   src.tooltip = "The guides this data comes from"
   self.sourcesBtn = src
 end

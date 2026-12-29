@@ -112,6 +112,7 @@ function UI:RenderBestForSlot(side, slotMembers, slotRoles, dungeonKey, settings
     return
   end
   side:Header(totalOpen > 1 and "Best for the open slots" or "Best for the open slot")
+  if self:NothingToSuggest(side, groups, slotMembers, live) then return end
   for _, g in ipairs(groups) do
     if #groups > 1 or g.open > 1 then
       side:Add(HEX.accent .. ROLE[g.role] .. "|r" .. HEX.muted .. "  -  " .. g.open .. " open|r", { size = 10, gap = 2 })

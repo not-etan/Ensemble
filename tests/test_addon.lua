@@ -12819,6 +12819,139 @@ do
   ok((ns8.BossWindow:Current()) == "KingsRest", "UI-21: it opened " .. tostring((ns8.BossWindow:Current())))
   ns8.BossWindow:Hide(true); UI:Hide(); RunTimers()
 
+  -- UI-19: a menu is as wide as its longest row; a row that's cut anyway shows itself on hover.
+  do
+    local F
+    for i = 1, 5 do local n, v = debug.getupvalue(getmetatable(UIParent).__index, i); if n == "Frame" then F = v end end
+    F.GetUnboundedStringWidth = function(self)
+      return 6 * #((tostring(rawget(self, "_text") or ""):gsub("|T.-|t", "++"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")))
+    end
+    fresh()
+    OWNED_KEY, OWNED_LEVEL = 249, 12
+    UI:Show("composition"); RunTimers()
+    local function row(text) for _, b in ipairs(ALLFRAMES) do if b.text and b:IsShown() and type(b.text) == "table" and tostring(b.text:GetText()):find(text, 1, true) then return b end end end
+    local anchor = CreateFrame("Button"); anchor:SetSize(100, 20)
+    local long = "Trash before Kystia Manaheart  (where the guides have it)"   -- 57 letters: 342 px here
+    UI:ShowMenu(anchor, { { text = "Short" }, { text = long } })
+    local b = row(long)
+    ok(b:GetWidth() >= 342 + 30 and row("Short"):GetWidth() == b:GetWidth() and not b._scripts.OnEnter, "UI-19: the menu fits its longest row: " .. b:GetWidth())
+    UI:ShowMenu(anchor, { { text = "Short" } })
+    ok(row("Short"):GetWidth() == 182, "UI-19: a short menu keeps its width")
+    local very = ("A very long name "):rep(8)
+    UI:ShowMenu(anchor, { { text = very }, { text = very .. "!", tooltip = "Its own tip" } })
+    local tip
+    local set0 = GameTooltip.SetText
+    GameTooltip.SetText = function(_, t) tip = t end
+    b = row(very); (b._scripts.OnEnter or print)(b)
+    ok(b:GetWidth() == 452 and tip == very, "UI-19: past the limit the row says itself in full on hover")
+    b = row(very .. "!"); (b._scripts.OnEnter or print)(b)
+    ok(tip == "Its own tip", "UI-19: a row's own tooltip stays")
+    GameTooltip.SetText = set0
+    local many = {}
+    for i = 1, 20 do many[i] = { text = "Row " .. i .. (" and more"):rep(6) } end
+    UI:ShowMenu(anchor, many)
+    b = row("Row 20 ")
+    ok(b:GetWidth() == 252 and rawget(b, "_point")[4] == 4 + 260 and b._scripts.OnEnter ~= nil, "UI-19: two columns share the screen: " .. b:GetWidth())
+    UI:HideMenu(); UI:Hide()
+    F.GetUnboundedStringWidth = nil
+  end
+
+  -- UI-24: every must is drawn, however many were added.
+  fresh()
+  UI.fillMustsDk = nil
+  UI:OpenSettings("fill"); RunTimers()
+  UI.fillMustsDk = "KingsRest"
+  for _, q in ipairs(ns8.FillGroup:OtherNeeds("KingsRest")) do ns8.FillGroup:SetMust("KingsRest", q.id, true) end
+  UI:RefreshSettings()
+  local drawn, last = 0, nil
+  for _, r in ipairs(UI.fillMustRows) do if r.check:IsShown() then drawn, last = drawn + 1, r end end
+  local want = 1 + #ns8.FillGroup:Musts("KingsRest").rows
+  ok(want > 16 and drawn == want, "UI-24: " .. drawn .. " of " .. want .. " musts drawn")
+  last.check:Click(); RunTimers()
+  ok(#ns8.FillGroup:Musts("KingsRest").rows == want - 2, "UI-24: the last one can be unticked")
+  UI:Hide()
+
+  -- UI-26: one pop-up at a time, and none behind a closed window.
+  fresh()
+  UI:Show("composition"); RunTimers()
+  local function up() local t = {} for _, k in ipairs({ "bestKey", "glossary", "whatsNew", "sources", "bestClasses", "share" }) do if UI[k] and UI[k]:IsShown() then t[#t + 1] = k end end return table.concat(t, " ") end
+  for _, x in ipairs({ { "bestKey", "ShowBestKey" }, { "glossary", "ShowGlossary" }, { "sources", "ShowSources" }, { "whatsNew", "ShowWhatsNew" },
+    { "bestClasses", "ShowBestClasses" }, { "share", "ShowImport" } }) do
+    UI[x[2]](UI); RunTimers()
+    ok(up() == x[1], "UI-26: only the last one opened shows: " .. up())
+  end
+  UI:Hide(); UI:Show(); RunTimers()
+  ok(up() == "", "UI-26: the window opens again without it: " .. up())
+  UI:Hide()
+
+  -- UI-27: an empty planner without a dungeon has nothing to suggest yet, and says that.
+  fresh()
+  UI:Show("composition"); RunTimers()
+  local function side() UI:Refresh(); return lines(UI.cp.sideList) end
+  for _, view in ipairs({ "essentials", "everything" }) do
+    ns8.db.settings.view.composition = view
+    ns8.db.currentComp = { 0, 0, 0, 0, 0 }
+    local t = side()
+    ok(t:find("Pick a dungeon or a first spec to get suggestions.", 1, true) and not t:find("nothing left that this slot", 1, true), "UI-27: " .. view .. ": " .. t)
+    ns8.db.currentComp = { 73, 0, 0, 0, 0 }
+    ok(not side():find("Pick a dungeon or a first spec", 1, true), "UI-27: one player is enough (" .. view .. ")")
+  end
+  ns8.db.currentComp = { 0, 0, 0, 0, 0 }
+  ns8:SetManualDungeon("KingsRest"); RunTimers()
+  ok(not side():find("Pick a dungeon or a first spec", 1, true), "UI-27: so is a dungeon")
+  UI:Hide()
+
+  -- UI-28: reserved slots aren't players who are here.
+  fresh()
+  LISTING = "Temple of Sethraliss (Mythic Keystone)"
+  UI:Show("applicants"); RunTimers()
+  for _, id in ipairs({ 73, 264, 63, 102 }) do ns8.Players:Reserve(id) end
+  RunTimers(); UI:Refresh()
+  ok(#ns8.Players:Reservations() == 4 and UI.ap.context:GetText():find("Your party: 1/5 (4 reserved)   -   Open: none", 1, true) and not UI.ap.context:GetText():find("full", 1, true),
+    "UI-28: " .. UI.ap.context:GetText())
+  ns8.Players:ClearReservations("test"); RunTimers(); UI:Refresh()
+  ok(UI.ap.context:GetText():find("Your party: 1/5   -   Open: Tank", 1, true) ~= nil, "UI-28: none reserved: " .. UI.ap.context:GetText())
+  LISTING = nil
+  UI:Hide(); RunTimers()
+
+  -- UI-30: the only kicker's row says why a click does nothing.
+  fresh()
+  UI:Show("plan"); ns8:SetManualDungeon("KingsRest"); RunTimers()
+  local function kick(comp)
+    ns8.db.currentComp = comp; ns8.db.settings.view.plan = "everything"; UI:Refresh()
+    for _, r in ipairs(UI.cp.lastPlan.kicks) do if #r.kickers > 0 then return r end end
+  end
+  local solo = kick({ 73, 257, 0, 0, 0 })
+  local items = UI:OpenAssignMenu(nil, solo)
+  ok(#solo.kickers == 1 and items[2].tooltip == "Nobody else here can kick it", "UI-30: alone: " .. tostring(items[2].tooltip))
+  local pair = kick({ 73, 257, 63, 0, 0 })
+  ns8.Assignments:SetOverride(UI.cp.lastAnalysis, pair.req.id, "kick", { pair.kickers[1].index }); RunTimers()
+  for _, r in ipairs(UI.cp.lastPlan.kicks) do if r.req.id == pair.req.id then pair = r end end
+  local on, off
+  for _, it in ipairs(UI:OpenAssignMenu(nil, pair)) do if it.selected then on = it elseif it.tooltip then off = it end end
+  ok(on.tooltip == "The only kicker on this one: add another first" and off.tooltip == "Click to add them to the rotation", "UI-30: " .. tostring(on.tooltip))
+  off.onClick(); RunTimers()
+  for _, r in ipairs(UI.cp.lastPlan.kicks) do if r.req.id == pair.req.id then pair = r end end
+  ok(#pair.kickers == 2 and UI:OpenAssignMenu(nil, pair)[2].tooltip == "Click to take them out of the rotation", "UI-30: with two, either can go")
+  UI:Hide()
+
+  -- UI-17: on Settings > Data everything hangs from the warning above it, however many lines that takes.
+  do
+    fresh()
+    UI:OpenSettings("data"); RunTimers()
+    local function above(text)   -- what the piece with this text hangs from
+      for _, f in ipairs(ALLFRAMES) do
+        local label = type(rawget(f, "text")) == "table" and rawget(f.text, "_text") or rawget(f, "_text")
+        if label == text then local p = rawget(f, "_point"); return p[1] == "TOPLEFT" and p[3] == "BOTTOMLEFT" and type(p[2]) == "table" and p[2] or nil end
+      end
+    end
+    local note = above("Reset all Ensemble data")
+    ok(note and note:GetText():find("^Wipes saved comps"), "UI-17: the reset button hangs from its warning")
+    ok(above("Report a problem") and above("Report a problem").text:GetText() == "Reset all Ensemble data" and above("Game data") and above("Game data").text:GetText() == "Copy a bug report",
+      "UI-17: and the rest from what's above it")
+    UI:Hide()
+  end
+
   UnitIsGroupLeader = lead0
   ROSTER, LISTING, LISTING_INFO, APPLICANTS, INSPECT_CACHE, OWNED_KEY, OWNED_LEVEL, KEEP_VIEW = ROSTER0, LISTING0, INFO0, APPLICANTS0, INSPECT0, KEY0, LEVEL0, KEEP0
   EnsembleDB = nil
